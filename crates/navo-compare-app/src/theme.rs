@@ -122,6 +122,7 @@ fn navo_theme(palette: PaletteId, mode: Mode, m: &ModeTokens) -> Theme {
     t.spacing.xxl = DIMS.inset_x;
     t.motion = Motion {
         fade: Duration::from_millis(MOTION.theme_ms),
+        ..t.motion
     };
     t.rows = Rows {
         height: DIMS.row_h,

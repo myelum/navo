@@ -5,12 +5,13 @@ use gpui_kit::{
 use navo_core::{AppState, Command, Direction, PaneId, apply};
 use navo_fs::FakeFs;
 
-use super::{open_options_sized, options_for};
+use super::{open_options_sized, options_for, switched_on};
+use crate::settings::Field;
 use crate::tokens::{self, Mode};
 use crate::window_view::NavoWindow;
 
 const DEEP: &str = "home/vehicle-calibration-measurements-2026/powertrain-control-unit-variants/endurance-test-campaign-exports/thermal-soak-and-cold-start-logs";
-const COLUMNS: [&str; 4] = ["Name", "Ext", "Size", "Date"];
+const COLUMNS: [&str; 4] = ["Name", "Ext", "Size", "Modified"];
 pub(super) const ROWS: usize = 30;
 const TABS: usize = 20;
 const SLACK: f32 = 1.;
@@ -59,7 +60,8 @@ fn layout_state(fs: &FakeFs) -> AppState {
 fn open_at(cx: &mut TestAppContext, width: f32) -> (AnyWindowHandle, Entity<NavoWindow>) {
     let fs = layout_fs();
     let state = layout_state(&fs);
-    let (window, view) = open_options_sized(cx, options_for(fs, state), px(width));
+    let options = switched_on(options_for(fs, state), Field::WindowExtColumn);
+    let (window, view) = open_options_sized(cx, options, px(width));
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
         .expect("window");
     (window, view)
@@ -372,10 +374,11 @@ fn tabs_fit(cx: &mut TestAppContext, width: f32) {
 }
 
 fn missing_crumbs(window: &mut Window, pane: PaneId, needs_menu: bool) -> Vec<String> {
-    let last = crate::pane_chrome::path_segments(&FakeFs::new().location(DEEP)).len() - 1;
+    // The current folder is the pane's title, so the crumbs end at its parent.
+    let parent = crate::pane_chrome::path_segments(&FakeFs::new().location(DEEP)).len() - 2;
     let path = window.within(("path", pane.get()));
     let mut required = vec![("root crumb", ElementId::from(("segment", 0usize)))];
-    required.push(("last crumb", ElementId::from(("segment", last))));
+    required.push(("parent crumb", ElementId::from(("segment", parent))));
     if needs_menu {
         required.push(("\u{2026} crumb", ElementId::from("path-more")));
     }
@@ -504,16 +507,13 @@ fn pane_tabs_have_a_gap_above_the_path_bar(cx: &mut TestAppContext) {
             cx.update(|cx| tokens::apply(mode, cx));
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
-                let pane = window.find(("pane", id)).bounds();
                 let tabs = window.find(("tabs", id)).bounds();
                 let path = window.find(("path", id)).bounds();
-                // The tabs are centered vertically within the header.
-                let header_inset = tabs.top() - pane.top();
-                let gap = path.top() - tabs.bottom() - header_inset;
-                let expected = tokens::current(cx).spacing.xs;
+                let gap = path.top() - tabs.bottom();
+                let least = tokens::current(cx).spacing.xs;
                 assert!(
-                    x(gap - expected).abs() <= SLACK,
-                    "expected a {expected:?} gap below the tabs header, got {gap:?} at {width}px in {mode:?}"
+                    x(gap) >= x(least) - SLACK,
+                    "expected at least {least:?} below the tabs, got {gap:?} at {width}px in {mode:?}"
                 );
             })
             .expect("window");

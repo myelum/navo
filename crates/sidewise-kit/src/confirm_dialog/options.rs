@@ -203,11 +203,16 @@ pub(super) fn options_block(
 ) -> Option<impl IntoElement + use<>> {
     let warning = options.warning.clone().map(|text| warning_line(t, text));
     let row = options_row(t, options, keys, window)?;
+    // A choice only appears when something needs deciding, so it sits in a warning frame.
     Some(
         div()
             .flex()
             .flex_col()
             .gap(t.spacing.xxs)
+            .p(t.spacing.md)
+            .rounded(t.radii.pane)
+            .border_1()
+            .border_color(t.colors.warn.opacity(0.5))
             .child(row)
             .children(warning),
     )

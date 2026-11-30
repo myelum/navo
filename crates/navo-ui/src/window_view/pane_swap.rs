@@ -38,18 +38,13 @@ impl PaneSwap {
 }
 
 impl NavoWindow {
-    pub(super) fn pane_swap_header(
-        pane: PaneId,
-        (header, path): (Option<Div>, Option<AnyElement>),
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(super) fn pane_swap_header(pane: PaneId, header: Div, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
             .flex_none()
             .child(Self::tab_bounds_reset(pane, cx))
-            .children(header)
-            .children(path)
+            .child(header)
             .capture_any_mouse_down(
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     let is_editing = this
@@ -130,7 +125,7 @@ impl NavoWindow {
             div()
                 .absolute()
                 .inset_0()
-                .rounded(t.radii.card)
+                .rounded(t.radii.pane)
                 .border_2()
                 .border_color(t.colors.accent)
                 .id(("pane-swap-outline", pane.get()))

@@ -54,6 +54,7 @@ pub(super) fn run_with(
         return JobOutcome::Cancelled;
     };
     let namespace = namespace_of(ctx);
+    let _running = namespace.as_deref().map(super::Running::new);
     let job = Job {
         plan,
         aside: &aside,

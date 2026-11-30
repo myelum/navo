@@ -146,7 +146,7 @@ impl DrivesPage {
                 let menu = DriveMenu::new(("drive-menu", side), drives, 1)
                     .current(current)
                     .track_focus(&self.menu_focus);
-                d.child(menu.into_popover(px(0.)))
+                d.child(menu.into_popover())
             });
         let bar = div().flex().justify_end().px(px(8.)).py(px(6.)).child(pill);
         let path_row = if side == 0 && self.shows == Shows::PathError {

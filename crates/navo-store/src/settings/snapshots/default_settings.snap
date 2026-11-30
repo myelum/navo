@@ -54,7 +54,7 @@ bell = "tab"
 [editor]
 
 [window.view]
-tabs-with-one = true
+tabs-with-one = false
 path-bar = true
 drive-button = true
 title-search = true
@@ -62,7 +62,7 @@ fkey-bar = false
 button-bar = false
 button-bar-names = false
 icons = true
-ext-column = true
+ext-column = false
 size-column = true
 date-column = true
 free-space = true

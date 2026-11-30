@@ -1,4 +1,4 @@
-use chrono::{Local, TimeZone};
+use chrono::{Datelike, Local, TimeZone};
 
 pub fn bytes(count: u64) -> String {
     let digits = count.to_string();
@@ -83,6 +83,33 @@ where
     }
 }
 
+/// A file row's short age: the time today, `yesterday`, the weekday within the last week, the
+/// day and month within this year, else with the year.
+pub fn recent_date_in<Zone: TimeZone>(
+    at_ms: i64,
+    now_ms: i64,
+    zone: &Zone,
+    yesterday: &str,
+) -> Option<String>
+where
+    Zone::Offset: std::fmt::Display,
+{
+    let at = zone.timestamp_millis_opt(at_ms).single()?;
+    let now = zone.timestamp_millis_opt(now_ms).single()?;
+    let days = now
+        .date_naive()
+        .signed_duration_since(at.date_naive())
+        .num_days();
+    let shown = match days {
+        0 => return clock_in(at_ms, zone),
+        1 => return Some(yesterday.to_owned()),
+        2..=6 => at.format("%a"),
+        _ if at.year() == now.year() => at.format("%-d %b"),
+        _ => at.format("%-d %b %Y"),
+    };
+    Some(shown.to_string())
+}
+
 pub fn count(amount: u64, one: &str, many: &str) -> String {
     let noun = if amount == 1 { one } else { many };
     format!("{} {noun}", bytes(amount))
@@ -93,8 +120,38 @@ mod tests {
     use chrono::{FixedOffset, Utc};
 
     use super::{
-        bytes, clock_in, clock_seconds_in, count, date_in, exact_bytes, read_time_in, size,
+        bytes, clock_in, clock_seconds_in, count, date_in, exact_bytes, read_time_in,
+        recent_date_in, size,
     };
+
+    /// 2026-10-13 19:40 UTC, a Tuesday.
+    const NOW: i64 = 1_791_920_400_000;
+    const DAY: i64 = 86_400_000;
+
+    fn recent(at_ms: i64) -> String {
+        recent_date_in(at_ms, NOW, &Utc, "Yesterday").unwrap_or_default()
+    }
+
+    #[test]
+    fn recent_dates_get_shorter_words_the_closer_they_are() {
+        assert_eq!(recent(NOW - 3_600_000), "18:40");
+        assert_eq!(recent(NOW - DAY), "Yesterday");
+        assert_eq!(recent(NOW - 2 * DAY), "Sun");
+        assert_eq!(recent(NOW - 6 * DAY), "Wed");
+        assert_eq!(recent(NOW - 7 * DAY), "6 Oct");
+        assert_eq!(recent(NOW - 300 * DAY), "17 Dec 2025");
+    }
+
+    #[test]
+    fn yesterday_is_a_calendar_day_not_24_hours() {
+        assert_eq!(recent(NOW - 20 * 3_600_000), "Yesterday");
+    }
+
+    #[test]
+    fn a_time_ahead_of_the_clock_still_reads_as_a_date() {
+        assert_eq!(recent(NOW + 3_600_000), "20:40");
+        assert_eq!(recent(NOW + 3 * DAY), "16 Oct");
+    }
 
     #[test]
     fn exact_bytes_group_thousands_and_end_in_b() {

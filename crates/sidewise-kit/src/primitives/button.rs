@@ -8,11 +8,13 @@ use gpui_kit::component::{Disableable, Icon, Selectable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     App, ClickEvent, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled, Window,
+    Styled, Window, div,
 };
 
 use super::access_label::{access_label, plain_text};
 use crate::tokens;
+
+const HINT_OPACITY: f32 = 0.7;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -36,6 +38,7 @@ pub struct Button {
     /// Set when the label holds an `&` access-key marker; true while Alt is held.
     show_keys: Option<bool>,
     focus: Option<FocusHandle>,
+    key_hint: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -50,8 +53,16 @@ impl Button {
             tooltip: None,
             show_keys: None,
             focus: None,
+            key_hint: None,
             on_click: None,
         }
+    }
+
+    /// Names the key that presses the button, small and faded after the label.
+    #[must_use]
+    pub fn key_hint(mut self, key: impl Into<SharedString>) -> Self {
+        self.key_hint = Some(key.into());
+        self
     }
 
     /// Reads the label's `&` access-key marker and underlines the key while `show_keys` is true.
@@ -104,7 +115,15 @@ impl RenderOnce for Button {
                 .child(access_label(&self.label, show)),
             None => KitButton::new(self.id).label(self.label),
         };
+        let hint = self.key_hint.map(|key| {
+            div()
+                .ml(t.spacing.sm)
+                .opacity(HINT_OPACITY)
+                .text_size(t.typography.tiny)
+                .child(key)
+        });
         let button = button
+            .children(hint)
             .small()
             .font_family(t.typography.ui_font.clone())
             .text_size(t.typography.small)
@@ -134,6 +153,7 @@ pub struct IconButton {
     label: SharedString,
     is_selected: bool,
     is_disabled: bool,
+    is_tab_stop: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -145,6 +165,7 @@ impl IconButton {
             label: label.into(),
             is_selected: false,
             is_disabled: false,
+            is_tab_stop: true,
             on_click: None,
         }
     }
@@ -156,6 +177,14 @@ impl IconButton {
 
     pub fn disabled(mut self, is_disabled: bool) -> Self {
         self.is_disabled = is_disabled;
+        self
+    }
+
+    /// Whether Tab can reach the button. Title bar buttons stay out, so Tab never leaves a
+    /// dialog for them; every one has a key and a command of its own.
+    #[must_use]
+    pub fn tab_stop(mut self, is_tab_stop: bool) -> Self {
+        self.is_tab_stop = is_tab_stop;
         self
     }
 
@@ -184,6 +213,7 @@ impl RenderOnce for IconButton {
             .text_color(color)
             .selected(self.is_selected)
             .disabled(self.is_disabled)
+            .tab_stop(self.is_tab_stop)
             .accessibility_label(self.label.clone())
             .tooltip(self.label)
             .when_some(self.on_click, |button, handler| {

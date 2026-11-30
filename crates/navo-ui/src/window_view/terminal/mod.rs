@@ -267,7 +267,7 @@ impl NavoWindow {
         cx.notify();
     }
 
-    fn show_and_focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_and_focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_terminal_drawer(window, cx);
         self.terminal_host.is_open = true;
         if self.terminal_host.placement == TerminalPlacement::Window {

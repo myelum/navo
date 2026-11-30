@@ -83,7 +83,7 @@ fn list_cursor_bar(cx: &mut TestAppContext, rig: &Rig) -> bool {
         window.render_frame(cx);
         window
             .within(("list", pane))
-            .try_find("cursor-bar")
+            .try_find("cursor-ring")
             .is_some()
     })
     .expect("window")

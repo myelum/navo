@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use super::keys::{self, Keys};
 use super::{Choice, ConfirmDialog, Handler};
-use crate::primitives::{IconName, icon};
+use crate::primitives::{IconName, icon, switch_face};
 use crate::tokens::Theme;
 
 impl ConfirmDialog {
@@ -62,6 +62,22 @@ pub(super) fn check_rows(
     (!rows.is_empty()).then(|| div().flex().flex_col().gap(t.spacing.xxs).children(rows))
 }
 
+/// The tick box of a check row.
+fn check_box(t: &Theme, is_on: bool) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(t.radii.sm)
+        .border_1()
+        .border_color(t.colors.line)
+        .when(is_on, |mark| {
+            mark.child(icon(IconName::Check, px(12.), t.colors.accent_text))
+        })
+}
+
 /// Draws one focusable checkbox row; a click runs its handler, the focus ring follows `handle`.
 fn check_row(t: &Theme, row: CheckRow, handle: &FocusHandle, window: &Window) -> impl IntoElement {
     let CheckRow {
@@ -74,18 +90,11 @@ fn check_row(t: &Theme, row: CheckRow, handle: &FocusHandle, window: &Window) ->
     } else {
         gpui_kit::transparent_black()
     };
-    let mark = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(16.))
-        .rounded(t.radii.sm)
-        .border_1()
-        .border_color(t.colors.line)
-        .when(choice.on, |mark| {
-            mark.child(icon(IconName::Check, px(12.), t.colors.accent_text))
-        });
+    let mark = if id == "switch" {
+        switch_face(t, choice.on)
+    } else {
+        check_box(t, choice.on)
+    };
     div()
         .id(id)
         .role(Role::CheckBox)

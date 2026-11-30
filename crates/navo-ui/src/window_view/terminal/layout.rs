@@ -207,6 +207,16 @@ impl NavoWindow {
         );
     }
 
+    /// Turns the terminal module on from its off notice and opens the drawer.
+    fn turn_on_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = Change {
+            field: Field::ModuleTerminal,
+            value: Value::Flag(true),
+        };
+        self.change_setting(on, window, cx);
+        self.show_and_focus_terminal(window, cx);
+    }
+
     /// Renders the module-off notice overlay when `Ctrl+\`` was pressed while the module is off.
     pub(in crate::window_view) fn terminal_off_notice_layer(
         &self,
@@ -221,11 +231,7 @@ impl NavoWindow {
         let dismiss = cx.weak_entity();
         let notice = TerminalOffNotice::new(
             move |window, cx| {
-                let _ = turn_on.update(cx, |view, cx| {
-                    view.terminal_host.off_notice = false;
-                    view.open_settings_at(Field::ModuleTerminal, window, cx);
-                    cx.notify();
-                });
+                let _ = turn_on.update(cx, |view, cx| view.turn_on_terminal(window, cx));
             },
             move |window, cx| {
                 let _ = external.update(cx, |view, cx| {

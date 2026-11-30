@@ -84,6 +84,7 @@ pub struct FileList {
     on_list_action: Option<ActionHandler>,
     on_page_rows: Option<PageRowsHandler>,
     cover: Option<crate::modifier_hints::Cover>,
+    covered_bottom: Option<Pixels>,
     parts: ListParts,
     drag: drop::Wiring,
     known_width: Option<KnownWidth>,
@@ -107,6 +108,7 @@ impl FileList {
             on_list_action: None,
             on_page_rows: None,
             cover: None,
+            covered_bottom: None,
             parts: ListParts::default(),
             drag: drop::Wiring::default(),
             known_width: None,
@@ -358,7 +360,7 @@ impl RenderOnce for FileList {
         let scroll = watch::follow_scroll(&state, wanted, row_height, cx);
         let lift = lift::lift_for(
             &state,
-            (self.props.view.cursor, self.cover),
+            (self.props.view.cursor, self.cover, self.covered_bottom),
             row_height,
             (window, cx),
         );
@@ -396,7 +398,6 @@ impl RenderOnce for FileList {
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .bg(t.surfaces.card)
             .text_size(t.typography.body)
             .when_some(ctx.props.filter.clone(), |list, text| {
                 list.child(row::filter_bar(&t, text, ctx.props.rows.len()))

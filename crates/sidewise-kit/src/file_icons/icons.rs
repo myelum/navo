@@ -36,7 +36,7 @@ pub(super) static GROUPS: &[Group] = &[
     group(
         &["json", "jsonc", "toml", "yml", "yaml", "xml"],
         IconName::FileBraces,
-        |c| c.kind_code,
+        |c| c.kind_data,
     ),
     group(
         &["html", "htm", "css", "scss", "svelte", "vue"],
@@ -74,8 +74,10 @@ pub(super) static GROUPS: &[Group] = &[
     group(&["ppt", "pptx", "odp"], IconName::Presentation, |c| {
         c.kind_slides
     }),
-    group(&["txt", "log"], IconName::FileText, |c| c.muted),
-    group(&["md", "markdown", "rst"], IconName::BookOpen, |c| c.muted),
+    group(&["txt", "log"], IconName::FileText, |c| c.kind_text),
+    group(&["md", "markdown", "rst"], IconName::BookOpen, |c| {
+        c.kind_text
+    }),
     group(
         &["mp3", "flac", "wav", "ogg", "m4a", "aac", "opus", "wma"],
         IconName::FileMusic,
@@ -102,7 +104,7 @@ pub(super) static GROUPS: &[Group] = &[
     group(
         &["db", "sqlite", "sqlite3", "mdb", "accdb"],
         IconName::Database,
-        |c| c.muted,
+        |c| c.kind_data,
     ),
     group(
         &["elf", "hex", "s19", "s28", "s37", "srec", "mot", "bin"],

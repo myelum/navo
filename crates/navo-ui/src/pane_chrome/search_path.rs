@@ -2,6 +2,7 @@ use std::time::Instant;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::base::animation::ease_out_cubic;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Role,
     StatefulInteractiveElement, Styled, Window, div, px,
@@ -29,35 +30,39 @@ impl Edge {
 
 pub(super) fn render(
     id: ElementId,
-    (text, running): (gpui_kit::SharedString, bool),
+    (text, running, is_bare): (gpui_kit::SharedString, bool, bool),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let t = tokens::current(cx).clone();
     let opacity = edge_opacity(id.clone(), running, window, cx);
+    let line = div()
+        .id("find-path")
+        .role(Role::Navigation)
+        .aria_label(text.clone())
+        .test_support()
+        .flex()
+        .items_center()
+        .text_color(t.colors.muted)
+        .child(div().min_w_0().truncate().child(text));
+    let line = if is_bare {
+        line.h(px(super::path_bar::BARE_HEIGHT))
+            .px(t.spacing.xs)
+            .text_size(t.typography.small)
+    } else {
+        line.h(super::path_bar::bar_height(&t))
+            .px(t.spacing.sm)
+            .rounded(t.radii.md)
+            .bg(t.colors.background)
+            .border_1()
+            .border_color(t.colors.line)
+    };
     div()
         .id(id)
         .flex_none()
         .relative()
-        .mx(t.spacing.md)
-        .mb(t.spacing.sm)
-        .child(
-            div()
-                .id("find-path")
-                .role(Role::Navigation)
-                .aria_label(text.clone())
-                .test_support()
-                .flex()
-                .items_center()
-                .h(super::path_bar::bar_height(&t))
-                .px(t.spacing.sm)
-                .rounded(t.radii.md)
-                .bg(t.colors.background)
-                .border_1()
-                .border_color(t.colors.line)
-                .text_color(t.colors.muted)
-                .child(div().min_w_0().truncate().child(text)),
-        )
+        .when(!is_bare, |bar| bar.mx(t.spacing.md).mb(t.spacing.sm))
+        .child(line)
         .child(
             div()
                 .id("find-progress")

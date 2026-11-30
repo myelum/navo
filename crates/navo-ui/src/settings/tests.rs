@@ -275,16 +275,19 @@ fn the_markdown_split_and_both_preview_parts_default_to_on() {
 }
 
 #[test]
-fn every_window_part_but_the_fkey_bar_is_on_by_default_and_reads_back() {
+fn the_extra_chrome_is_off_by_default_and_the_rest_reads_back() {
     let values = Values::default();
     assert_eq!(WindowParts::of(&values), WindowParts::default());
-    assert!(!WindowParts::default().fkey_bar);
-    assert!(!WindowParts::default().button_bar);
+    let defaults = WindowParts::default();
+    assert!(!defaults.fkey_bar && !defaults.button_bar);
+    assert!(!defaults.tabs_with_one && !defaults.ext_column);
     assert_eq!(
         WindowParts {
             fkey_bar: true,
             button_bar: true,
-            ..WindowParts::default()
+            tabs_with_one: true,
+            ext_column: true,
+            ..defaults
         },
         WindowParts::all(true)
     );

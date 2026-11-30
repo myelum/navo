@@ -7,11 +7,9 @@ use super::fields::{Choice, Field, Look};
 use super::values::{Change, Value};
 use super::{Handler, SheetEvent};
 use crate::prelude::*;
-use crate::primitives::{IconName, icon};
+use crate::primitives::{IconName, icon, switch_face};
 use crate::tokens::{ColorTheme, Colors, Density, Mode, Surfaces, Theme, ThemeLook};
 
-const TOGGLE: (f32, f32) = (34., 18.);
-const KNOB: f32 = 10.;
 pub(super) const SEGMENT_HEIGHT: f32 = 24.;
 /// Three thumbs fit one line of the 300 px inspector.
 const THUMB_WIDTH: f32 = 80.;
@@ -105,36 +103,12 @@ pub(super) fn segments(picks: &Picks) -> impl IntoElement + use<> {
 }
 
 pub(super) fn toggle(t: &Theme, is_on: bool, send: Option<&Handler>, field: Field) -> AnyElement {
-    let (track, edge, knob) = if is_on {
-        (t.colors.accent, t.colors.accent, t.colors.background)
-    } else {
-        (t.surfaces.field, t.colors.faint, t.colors.muted)
-    };
-    let inset = (px(TOGGLE.1) - px(KNOB)) / 2. - px(1.);
-    let switch = div()
+    let switch = switch_face(t, is_on)
         .id("settings-toggle")
         .role(Role::Switch)
         .aria_selected(is_on)
         .test_support()
-        .relative()
-        .flex_none()
-        .w(px(TOGGLE.0))
-        .h(px(TOGGLE.1))
-        .rounded(t.radii.full)
-        .border_1()
-        .border_color(edge)
-        .bg(track)
-        .cursor_pointer()
-        .child(
-            div()
-                .absolute()
-                .top(inset)
-                .when(is_on, |knob| knob.right(inset))
-                .when(!is_on, |knob| knob.left(inset))
-                .size(px(KNOB))
-                .rounded(t.radii.full)
-                .bg(knob),
-        );
+        .cursor_pointer();
     let change = Change {
         field,
         value: Value::Flag(!is_on),

@@ -101,7 +101,7 @@ fn build(c: &Colors, t: &Tokens, scrim: Hsla) -> Surfaces {
     let (surface, line, accent) = (c.surface, c.line, c.accent);
     Surfaces {
         mica_from: c.rail,
-        mica_to: t.bg.mix(t.selected, 0.3).color(),
+        mica_to: c.rail,
         card: surface,
         card_edge: line,
         card_ring: t.accent.mix(t.surface, 0.2).color(),

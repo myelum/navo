@@ -21,6 +21,8 @@ pub struct WindowParts {
 impl Default for WindowParts {
     fn default() -> Self {
         let mut parts = Self::all(true);
+        parts.tabs_with_one = false;
+        parts.ext_column = false;
         parts.fkey_bar = false;
         parts.button_bar = false;
         parts

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext as _, SharedString, TestAppContext, VisualTestContext, px, size};
 
-use super::app_menu::{Rig, Target, rig_updates};
+use super::app_menu::{Rig, Target, rig_sized, rig_updates};
 use crate::settings::{Change, Field, Section};
 use crate::tokens::{self, Mode, ThemeChoice};
 use crate::window_view::{
@@ -326,6 +326,29 @@ fn label_in(
 
 fn label(cx: &mut TestAppContext, rig: &Rig, id: impl Into<gpui_kit::ElementId>) -> Option<String> {
     label_in(cx, rig, Target::Settings, id)
+}
+
+/// 800 px is the smallest window. Tests draw no caption buttons, which take 102 px of it, so
+/// the bar gets the rest and every one of its buttons must fit in that.
+#[gpui_kit::test]
+fn the_title_bar_keeps_every_button_at_the_minimum_width(cx: &mut TestAppContext) {
+    let (ready, _, _) = hooks(UpdateView::Ready {
+        version: "0.10.0".into(),
+    });
+    let values = crate::settings::Values::default().with(&Change {
+        field: Field::ModuleTerminal,
+        value: crate::settings::Value::Flag(true),
+    });
+    let width = px(800. - 102.);
+    let rig = rig_sized(cx, values, ready, width);
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        for id in ["title-update-pill", "window-settings"] {
+            let right = window.find(id).bounds().right();
+            assert!(right <= width, "{id} ends at {right:?} of {width:?}");
+        }
+    })
+    .expect("window");
 }
 
 #[gpui_kit::test]

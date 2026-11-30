@@ -125,6 +125,6 @@ impl NavoWindow {
                 }),
             );
         let (hover, drop) = Self::drive_landing(pane, Over::Menu, cx);
-        Some(view.on_hover(hover).on_drop(drop).into_popover(px(0.)))
+        Some(view.on_hover(hover).on_drop(drop).into_popover())
     }
 }

@@ -227,18 +227,12 @@ fn the_text_and_image_views_read_their_own_tables() {
 }
 
 #[test]
-fn every_window_part_but_the_fkey_bar_is_shown_by_default() {
+fn a_fresh_window_hides_the_extra_chrome_and_shows_the_rest() {
     let view = Settings::default().window.view;
     assert_eq!(view, crate::WindowView::default());
-    assert!(
-        view.tabs_with_one
-            && view.path_bar
-            && view.drive_button
-            && view.title_search
-            && !view.fkey_bar
-            && view.icons
-    );
-    assert!(view.ext_column && view.size_column && view.date_column);
+    assert!(!view.tabs_with_one && !view.ext_column && !view.fkey_bar && !view.button_bar);
+    assert!(view.path_bar && view.drive_button && view.title_search && view.icons);
+    assert!(view.size_column && view.date_column);
     assert!(view.free_space && view.marked_totals && view.contents);
 }
 
@@ -249,7 +243,7 @@ fn the_window_view_reads_its_own_table() {
     assert!(unknown.is_empty(), "{unknown:?}");
     let view = settings.window.view;
     assert!(!view.path_bar && !view.ext_column && !view.contents);
-    assert!(view.tabs_with_one && view.size_column && view.free_space);
+    assert!(view.drive_button && view.size_column && view.free_space);
 }
 
 #[test]

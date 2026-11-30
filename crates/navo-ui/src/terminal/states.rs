@@ -182,7 +182,7 @@ pub struct TerminalOffNotice {
 }
 
 impl TerminalOffNotice {
-    /// Builds the module-off notice with callbacks for Turn on…, External terminal, and Dismiss.
+    /// Builds the module-off notice with callbacks for Turn on, External terminal, and Dismiss.
     pub fn new(
         on_turn_on: impl Fn(&mut Window, &mut App) + 'static,
         on_external: impl Fn(&mut Window, &mut App) + 'static,
@@ -285,7 +285,6 @@ pub fn title_bar_terminal_button(
     let tip = SharedString::from(navo_l10n::tr("terminal-title-button-tip"));
     let active_bg = t.colors.selection;
     let active_fg = t.colors.accent_text;
-    let rest_fg = t.colors.text;
     let hover_bg = t.colors.hover;
     let glyph = if is_open && is_popped_out {
         IconName::AppWindow
@@ -296,17 +295,14 @@ pub fn title_bar_terminal_button(
     div()
         .id("title-terminal-button")
         .role(Role::Button)
-        .aria_label(label.clone())
+        .aria_label(label)
         .test_support()
         .flex()
         .flex_none()
         .items_center()
-        .gap(t.spacing.xs)
-        .px(t.spacing.sm)
-        .h(t.spacing.button_size)
+        .justify_center()
+        .size(t.spacing.button_size)
         .rounded(t.radii.md)
-        .text_size(t.typography.small)
-        .text_color(if is_open { active_fg } else { rest_fg })
         .when(is_open, |el| el.bg(active_bg))
         .cursor_pointer()
         .hover(move |el| el.bg(hover_bg))
@@ -314,8 +310,7 @@ pub fn title_bar_terminal_button(
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(icon(
             glyph,
-            px(HEADER_ICON_SIZE),
+            t.spacing.icon,
             if is_open { active_fg } else { t.colors.muted },
         ))
-        .child(label)
 }

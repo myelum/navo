@@ -192,6 +192,20 @@ pub(super) fn rig_git_sized(
     )
 }
 
+pub(super) fn rig_sized(
+    cx: &mut TestAppContext,
+    values: Values,
+    updates: UpdateHooks,
+    width: gpui_kit::Pixels,
+) -> Rig {
+    rig_built(
+        cx,
+        (values, None),
+        (SearchHooks::none(), None),
+        (updates, width),
+    )
+}
+
 fn rig_built(
     cx: &mut TestAppContext,
     (values, load_error): (Values, Option<&str>),

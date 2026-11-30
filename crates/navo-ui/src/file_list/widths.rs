@@ -8,8 +8,25 @@ use super::SortBy;
 use super::header::label;
 use crate::tokens::Theme;
 
-const DATE_SHAPE: &str = "0000-00-00 00:00";
-const SIZE_SHAPES: [&str; 9] = [
+/// Every shape a short date takes besides the localised "Yesterday": a time, a weekday and a
+/// day with each month and year.
+const DATE_SHAPES: [&str; 14] = [
+    "00:00",
+    "Wed",
+    "00 Jan 0000",
+    "00 Feb 0000",
+    "00 Mar 0000",
+    "00 Apr 0000",
+    "00 May 0000",
+    "00 Jun 0000",
+    "00 Jul 0000",
+    "00 Aug 0000",
+    "00 Sep 0000",
+    "00 Oct 0000",
+    "00 Nov 0000",
+    "00 Dec 0000",
+];
+const SIZE_SHAPES: [&str; 8] = [
     "0000 B",
     "0000.0 KB",
     "0000.0 MB",
@@ -17,8 +34,7 @@ const SIZE_SHAPES: [&str; 9] = [
     "0000.0 TB",
     "0000.0 PB",
     "0000.0 EB",
-    "<DIR>",
-    "<LNK>",
+    "—",
 ];
 const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 // Multiples of spacing.xxl: 40, 120 and 320 px at 100 % scale.
@@ -152,6 +168,8 @@ fn measure_numbers(t: &Theme, window: &Window) -> (Pixels, Pixels) {
         .1;
     let shaped = |shape: &str| shape.replace('0', widest);
     let size_texts = SIZE_SHAPES.map(shaped);
+    let mut date_texts = DATE_SHAPES.map(shaped).to_vec();
+    date_texts.push(navo_l10n::tr("files-date-yesterday"));
     (
         fit_texts(
             t,
@@ -163,7 +181,7 @@ fn measure_numbers(t: &Theme, window: &Window) -> (Pixels, Pixels) {
             t,
             window,
             SortBy::Date,
-            std::iter::once(shaped(DATE_SHAPE).as_str()),
+            date_texts.iter().map(String::as_str),
         ),
     )
 }
@@ -239,8 +257,23 @@ mod tests {
     }
 
     #[test]
-    fn the_date_shape_matches_the_date_format() {
-        assert_eq!(shape(&format::date(1_791_920_400_000)), DATE_SHAPE);
+    fn every_short_date_has_a_shape() {
+        const DAY: i64 = 86_400_000;
+        let now = 1_791_920_400_000;
+        // Times today, weekdays and every month of this and past years.
+        for days in [
+            0, 3, 8, 40, 70, 100, 130, 160, 190, 220, 250, 280, 310, 340, 400,
+        ] {
+            let at = now - days * DAY;
+            let text = format::recent_date_in(at, now, &chrono::Utc, "Yesterday").expect("a date");
+            let text = shape(&text);
+            assert!(
+                DATE_SHAPES.iter().any(|known| {
+                    known.len() >= text.len() && known.split(' ').count() >= text.split(' ').count()
+                }),
+                "{text}"
+            );
+        }
     }
 
     #[test]

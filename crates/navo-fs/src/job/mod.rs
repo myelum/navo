@@ -4,6 +4,7 @@ mod done_set;
 mod git_pause;
 mod hold;
 mod link;
+mod live;
 mod marks;
 mod moved;
 mod parallel;
@@ -30,6 +31,7 @@ use crate::{CancelToken, FileIdentity, ProviderOps};
 use done_set::DoneSet;
 
 pub use aside::HELD_PREFIX;
+pub(crate) use live::{Running, is_running_temporary};
 pub use moved::{PreparedMove, recorded_proof, settle_prepared_move, undo_move};
 pub use rename::{RenameOutcome, is_temporary as is_rename_temporary};
 pub use rollback_lookup::PlaceIndex;

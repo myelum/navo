@@ -320,7 +320,14 @@ fn every_theme() -> impl Iterator<Item = (ColorTheme, Mode, tokens::Theme)> {
 #[test]
 fn state_colours_stay_three_to_one_on_the_row_and_the_selected_row() {
     for (color_theme, mode, t) in every_theme() {
-        for (ground, row) in [("row", t.surfaces.card), ("selected", t.surfaces.current)] {
+        let panes = t.panes;
+        let grounds = [
+            ("active row", panes.active),
+            ("idle row", panes.idle),
+            ("cursor row", panes.active.blend(panes.cursor)),
+            ("marked row", panes.active.blend(panes.mark)),
+        ];
+        for (ground, row) in grounds {
             for (name, color) in [
                 ("conflict", t.git.conflict),
                 ("modified", t.git.modified),

@@ -5,7 +5,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use navo_core::PaneId;
 
-use super::{open, press};
+use super::{fake, open, open_options, options_for, press, switched_on, two_panes};
+use crate::settings::Field;
 use crate::window_view::NavoWindow;
 
 struct Look {
@@ -29,7 +30,7 @@ fn looks(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<NavoWin
                 is_ringed: window.find(("pane", pane.get())).selected(),
                 has_cursor_bar: window
                     .within(("list", pane.get()))
-                    .try_find("cursor-bar")
+                    .try_find("cursor-ring")
                     .is_some(),
             })
             .collect()
@@ -88,7 +89,10 @@ fn the_cards_are_named_left_and_right(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_plus_button_opens_a_new_tab_in_its_pane(cx: &mut TestAppContext) {
-    let (window, view) = open(cx, Rc::default());
+    let fs = fake();
+    let state = two_panes(&fs);
+    let options = switched_on(options_for(fs, state), Field::WindowTabsWithOne);
+    let (window, view) = open_options(cx, options);
     let panes = view.read_with(cx, |view, _| view.panes());
     let tabs = |cx: &mut TestAppContext| {
         view.read_with(cx, |view, _| {

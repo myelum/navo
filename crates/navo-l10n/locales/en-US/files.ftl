@@ -333,7 +333,27 @@ pane-empty-filter-hint = Items in this folder are hidden by the active filter.
 pane-empty-clear-filter = Clear filter
 pane-error-title = Could not open this folder
 pane-error-retry = Retry
+pane-nav-back = Back
+pane-nav-forward = Forward
+pane-nav-up = Parent folder
+pane-nav-tip = { $label } ({ $keys })
+
+# The bar over a pane's list while items are marked.
+selection-bar-label = Marked items
+selection-bar-count = { $count } marked
+selection-bar-copy = Copy
+selection-bar-move = Move
+selection-bar-rename = Rename
+selection-bar-delete = Delete
+selection-bar-clear = Unmark all
+selection-bar-tip = { $label } ({ $keys })
+pane-git-changed = { $count } changed
+pane-git-conflicts = { $count ->
+    [one] { $count } conflict
+   *[other] { $count } conflicts
+}
 files-cloud-placeholder = Online-only file — opens after download
+files-date-yesterday = Yesterday
 
 archive-unsafe-parent = Unsafe name: it leads out of the archive (..)
 archive-unsafe-absolute = Unsafe name: it starts at a disk root

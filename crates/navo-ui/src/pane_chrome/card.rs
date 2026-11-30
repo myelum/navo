@@ -3,14 +3,16 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, BoxShadow, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Role, SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
+    transparent_black,
 };
 
-use crate::primitives::{IconName, icon};
+use crate::primitives::{IconName, Tooltip, icon};
 use crate::tokens::{self, Theme};
 
 const HEADER_HEIGHT: f32 = 42.;
+const TARGET_ARROW: f32 = 11.;
 const STATE_CARD_MAX_WIDTH: f32 = 360.;
-const STATE_ICON_BOX: f32 = 44.;
+const STATE_ICON: f32 = 34.;
 
 /// Content for a calm centered empty, filtered, or error state card inside a pane.
 pub struct StateCard {
@@ -22,45 +24,28 @@ pub struct StateCard {
     pub action: Option<AnyElement>,
 }
 
-/// Builds a calm centered `surfaces.card` card for empty, no-match, or error pane states.
+/// Builds the centred empty, no-match or error message of a pane.
 #[must_use]
 pub fn state_card(t: &Theme, card: StateCard) -> AnyElement {
-    let (icon_bg, icon_edge, icon_color) = if card.is_error {
-        (
-            t.colors.mark.opacity(0.1),
-            t.colors.mark.opacity(0.35),
-            t.colors.mark,
-        )
+    let glyph_color = if card.is_error {
+        t.colors.mark
     } else {
-        (t.surfaces.field, t.colors.line, t.colors.muted)
+        t.colors.faint
     };
-    let badge = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(STATE_ICON_BOX))
-        .rounded(t.radii.sheet)
-        .bg(icon_bg)
-        .border_1()
-        .border_color(icon_edge)
-        .child(icon(card.icon, t.spacing.icon + t.spacing.xs, icon_color));
     let card_box = div()
         .id(card.card_id)
         .test_support()
         .flex()
         .flex_col()
         .items_center()
-        .gap(t.spacing.md)
+        .gap(t.spacing.sm)
         .max_w(px(STATE_CARD_MAX_WIDTH))
         .p(t.spacing.xxl)
-        .rounded(t.radii.card)
-        .bg(t.surfaces.card)
-        .border_1()
-        .border_color(t.colors.line)
-        .child(badge)
+        .child(icon(card.icon, px(STATE_ICON), glyph_color))
         .child(
             div()
+                .pt(t.spacing.xs)
+                .font_family(t.typography.brand_font.clone())
                 .text_size(t.typography.body + px(1.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.colors.text)
@@ -75,7 +60,7 @@ pub fn state_card(t: &Theme, card: StateCard) -> AnyElement {
                 .child(card.subtitle),
         )
         .when_some(card.action, |d, action| {
-            d.child(div().pt(t.spacing.xs).child(action))
+            d.child(div().pt(t.spacing.sm).child(action))
         });
     div()
         .flex()
@@ -97,6 +82,7 @@ pub fn card_shadow(t: &Theme, is_active: bool) -> Vec<BoxShadow> {
     }
 }
 
+/// A pane's surface: the focused one is lit and carries an accent line along its top edge.
 pub fn pane_card(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -104,6 +90,11 @@ pub fn pane_card(
     cx: &App,
 ) -> ObservedElement<Stateful<Div>> {
     let t = tokens::current(cx);
+    let (ground, edge) = if is_active {
+        (t.panes.active, t.panes.edge)
+    } else {
+        (t.panes.idle, transparent_black())
+    };
     div()
         .id(id)
         .role(Role::Group)
@@ -116,9 +107,10 @@ pub fn pane_card(
         .min_w_0()
         .min_h_0()
         .overflow_hidden()
-        .rounded(t.radii.card)
-        .bg(t.surfaces.card)
-        .shadow(card_shadow(t, is_active))
+        .rounded(t.radii.pane)
+        .bg(ground)
+        .border_t_2()
+        .border_color(edge)
 }
 
 #[must_use]
@@ -134,89 +126,43 @@ pub fn card_header(t: &Theme) -> Div {
         .rounded_t(t.radii.card)
 }
 
-/// Builds the pane footer container, matching [`pane_card`] bottom corners when tinted.
-#[must_use]
-pub fn card_footer(t: &Theme, is_active: bool) -> Div {
-    div()
-        .flex_none()
-        .when(!is_active, |d| d.bg(t.colors.rail).rounded_b(t.radii.card))
-}
-
+/// What a pane's header says about its place in the layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PaneMarks {
+    /// The pane's key number, shown once there are three panes or more.
     pub number: Option<usize>,
-    pub is_filled: bool,
+    /// F5 and F6 send files here.
     pub is_target: bool,
 }
 
 impl PaneMarks {
     #[must_use]
-    pub fn new(shown: usize, number: usize, is_active: bool, is_target: bool) -> Self {
-        let is_tiled = shown >= 3;
+    pub fn new(shown: usize, number: usize, is_target: bool) -> Self {
         Self {
-            number: is_tiled.then_some(number),
-            is_filled: is_tiled && is_active,
+            number: (shown >= 3).then_some(number),
             is_target: shown >= 2 && is_target,
         }
     }
-
-    #[must_use]
-    pub fn has_target_tag(self) -> bool {
-        self.is_target && self.number.is_some()
-    }
 }
 
-#[must_use]
-pub fn on_accent(t: &Theme) -> Theme {
-    let mut theme = t.clone();
-    let ink = t.colors.background;
-    let c = &mut theme.colors;
-    c.text = ink;
-    c.muted = ink;
-    c.accent = ink;
-    c.accent_text = ink;
-    c.hover = ink.opacity(0.2);
-    theme
-}
-
-#[must_use]
-pub fn marked_header(t: &Theme, id: u64, marks: PaneMarks) -> Div {
-    let header = card_header(t).when(marks.is_filled, |header| {
-        header.bg(t.colors.accent).text_color(t.colors.background)
-    });
-    match marks.number {
-        Some(number) => header.child(number_badge(t, id, number, marks.is_filled)),
-        None => header,
-    }
-}
-
-fn marker_box(t: &Theme) -> Div {
+/// The pane's key number, in a small box.
+pub fn number_badge(t: &Theme, id: u64, number: usize) -> impl IntoElement {
     div()
+        .id(("pane-number", id))
+        .test_support()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .h(t.spacing.icon + t.spacing.xxs)
+        .size(t.spacing.icon + t.spacing.xxs)
         .rounded(t.radii.sm)
+        .border_1()
+        .border_color(t.colors.line)
+        .font_family(t.typography.numbers_font.clone())
         .text_size(t.typography.tiny)
         .line_height(t.spacing.icon)
         .font_weight(FontWeight::SEMIBOLD)
-}
-
-fn number_badge(t: &Theme, id: u64, number: usize, is_filled: bool) -> impl IntoElement {
-    let (ink, edge) = match is_filled {
-        true => (t.colors.background, t.colors.background),
-        false => (t.colors.muted, t.colors.line),
-    };
-    marker_box(t)
-        .id(("pane-number", id))
-        .test_support()
-        .w(t.spacing.icon + t.spacing.xxs)
-        .border_1()
-        .border_color(edge)
-        .when(!is_filled, |badge| badge.bg(t.colors.rail))
-        .font_family(t.typography.numbers_font.clone())
-        .text_color(ink)
+        .text_color(t.colors.muted)
         .child(number.to_string())
 }
 
@@ -234,45 +180,35 @@ pub fn target_keys(cx: &App) -> Option<String> {
     }
 }
 
+/// The "Target" pill on the pane that copy and move send files to.
 #[must_use]
-pub fn marker_tag(t: &Theme, id: u64, marks: PaneMarks, cx: &App) -> Option<AnyElement> {
-    let keys = target_keys(cx);
-    let tag = if marks.is_filled {
-        marker_box(t)
-            .id(("pane-tag-active", id))
-            .bg(t.colors.background)
-            .text_color(t.colors.accent_text)
-            .child(navo_l10n::tr("pane-strip-active"))
-    } else if marks.has_target_tag() {
-        marker_box(t)
-            .id(("pane-tag-target", id))
-            .border_1()
-            .border_dashed()
-            .border_color(t.colors.faint)
-            .text_color(t.colors.text)
-            .child(match keys {
-                Some(keys) => navo_l10n::t!("pane-target-here", keys = keys),
-                None => navo_l10n::tr("pane-target-here-plain"),
-            })
-    } else {
-        return None;
-    };
-    Some(tag.test_support().px(t.spacing.sm).into_any_element())
-}
-
-#[must_use]
-pub fn target_outline(t: &Theme, id: u64) -> impl IntoElement {
-    dashed_outline(t)
-        .id(("pane-target-outline", id))
-        .test_support()
-}
-
-pub(super) fn dashed_outline(t: &Theme) -> Div {
+pub fn target_pill(t: &Theme, id: u64, cx: &App) -> AnyElement {
+    let tip: Option<SharedString> =
+        target_keys(cx).map(|keys| navo_l10n::t!("pane-target-here", keys = keys).into());
     div()
-        .absolute()
-        .inset_0()
-        .rounded(t.radii.card)
+        .id(("pane-tag-target", id))
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(t.spacing.xs)
+        .h(t.spacing.icon + t.spacing.xxs)
+        .px(t.spacing.md)
+        .rounded_full()
         .border_1()
-        .border_dashed()
-        .border_color(t.colors.faint)
+        .border_color(t.panes.cursor_edge)
+        .text_size(t.typography.tiny)
+        .line_height(t.spacing.icon)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.colors.accent_text)
+        .when_some(tip, |d, tip| {
+            d.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        })
+        .child(icon(
+            IconName::ArrowRight,
+            px(TARGET_ARROW),
+            t.colors.accent_text,
+        ))
+        .child(navo_l10n::tr("pane-target-here-plain"))
+        .into_any_element()
 }

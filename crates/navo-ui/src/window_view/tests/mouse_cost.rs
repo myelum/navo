@@ -8,7 +8,8 @@ use gpui_kit::{
 
 use super::offline::{enter_slow, stalled, wait};
 use super::pane_popups::{NARROW, Rig};
-use super::{open_options_sized, options_for, settle, two_panes};
+use super::{open_options_sized, options_for, settle, switched_on, two_panes};
+use crate::settings::Field;
 use crate::window_view::NavoWindow;
 use crate::window_view::input_trace::InputTrace;
 
@@ -31,7 +32,8 @@ fn open_two_panes(
     cx.update(InputTrace::hooks(trace));
     let fs = super::fake();
     let state = two_panes(&fs);
-    let opened = open_options_sized(cx, options_for(fs, state), px(1000.));
+    let options = switched_on(options_for(fs, state), Field::WindowTabsWithOne);
+    let opened = open_options_sized(cx, options, px(1000.));
     VisualTestContext::from_window(opened.0, cx).simulate_resize(size(px(1000.), px(600.)));
     cx.run_until_parked();
     cx.update_window(opened.0, |_, window, cx| window.render_frame(cx))

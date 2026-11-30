@@ -338,7 +338,7 @@ impl NavoWindow {
         }
     }
 
-    pub(super) fn open_settings_at(
+    pub(crate) fn open_settings_at(
         &mut self,
         field: Field,
         window: &mut Window,

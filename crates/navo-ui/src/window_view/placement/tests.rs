@@ -185,7 +185,7 @@ fn an_enlarged_window_in_a_display_corner_moves_back_onto_the_display() {
     else {
         panic!("windowed bounds stay windowed");
     };
-    assert_eq!(kept.size, size(px(480.), px(360.)));
+    assert_eq!(kept.size, size(px(800.), px(360.)));
     assert!(kept.right() <= area.right() && kept.bottom() <= area.bottom());
     assert!(kept.left() >= area.left() && kept.top() >= area.top());
 }

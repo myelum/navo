@@ -101,6 +101,30 @@ impl JobLog for Strict {
 }
 
 #[test]
+fn a_strict_job_counts_its_temporaries_as_running() {
+    for workers in MODES {
+        let fs = three_files();
+        let plan = copy_three(&fs);
+        let (cancel, mut log) = (CancelToken::new(), Strict::default());
+        let mut seen = false;
+        let mut ctx = JobContext {
+            ops: &fs,
+            log: &mut log,
+            cancel: &cancel,
+            progress: &mut |_: &Progress| {
+                seen |= crate::job::is_running_temporary(".navo-part-ab12-1");
+            },
+        };
+        let outcome = match workers {
+            0 => run_job(&plan, &[], &mut ctx),
+            n => super::super::parallel::run(&plan, &[], &mut ctx, n),
+        };
+        assert_eq!(outcome, JobOutcome::Done, "{workers} workers");
+        assert!(seen, "{workers} workers");
+    }
+}
+
+#[test]
 fn a_strict_job_retries_before_its_temporary_exists() {
     for workers in MODES {
         let fs = three_files();

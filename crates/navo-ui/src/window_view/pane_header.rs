@@ -1,10 +1,72 @@
-use navo_core::PaneId;
+//! A pane's header: the tab row (two tabs or more), a line with the history buttons and
+//! breadcrumbs, and a title line with the folder's name, Git state and totals.
+
+use gpui_kit::base::TestSupportExt;
+use gpui_kit::{Background, Role, linear_color_stop, linear_gradient};
+use navo_core::{Command, PaneId};
+use navo_l10n::{t, tr};
 
 use super::NavoWindow;
-use crate::pane_chrome::{PaneMarks, marked_header, marker_tag};
+use crate::pane_chrome::{PaneMarks, number_badge, path_segments, target_pill};
 use crate::prelude::*;
+use crate::primitives::{IconName, Tooltip, icon};
 use crate::settings::WindowParts;
-use crate::tokens;
+use crate::status_bar::StatusBar;
+use crate::tokens::{self, Theme};
+
+const CRUMB_LINE: f32 = 22.;
+const NAV_SIZE: f32 = 22.;
+const NAV_GLYPH: f32 = 14.;
+const DISABLED_NAV: f32 = 0.35;
+
+/// What the pane built before its header.
+pub(super) struct HeaderParts {
+    pub marks: PaneMarks,
+    pub path: Option<AnyElement>,
+    pub status: Option<StatusBar>,
+}
+
+#[derive(Clone, Copy)]
+enum Nav {
+    Back,
+    Forward,
+    Up,
+}
+
+impl Nav {
+    /// The element id, glyph, label key and command id of this button.
+    fn spec(self) -> (&'static str, IconName, &'static str, &'static str) {
+        match self {
+            Self::Back => (
+                "pane-back",
+                IconName::ArrowLeft,
+                "pane-nav-back",
+                "pane.go_back",
+            ),
+            Self::Forward => (
+                "pane-forward",
+                IconName::ArrowRight,
+                "pane-nav-forward",
+                "pane.go_forward",
+            ),
+            Self::Up => (
+                "pane-up",
+                IconName::ArrowUp,
+                "pane-nav-up",
+                "files.open_parent",
+            ),
+        }
+    }
+}
+
+/// The accent wash that falls from the top of the focused pane.
+fn lift(t: &Theme) -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(t.panes.lift, 0.),
+        linear_color_stop(t.panes.lift.opacity(0.), 1.),
+    )
+}
 
 impl NavoWindow {
     pub(super) fn pane_marks(&self, pane: PaneId, window: &Window) -> PaneMarks {
@@ -13,73 +75,172 @@ impl NavoWindow {
             .numbered()
             .iter()
             .position(|p| *p == pane);
-        let is_active = self.browser.state().focused_pane() == pane;
         let is_target = self.browser.target_pane() == Some(pane);
         let shown = self.shown_panes(window).len();
-        PaneMarks::new(shown, number.map_or(0, |n| n + 1), is_active, is_target)
+        PaneMarks::new(shown, number.map_or(0, |n| n + 1), is_target)
     }
 
     pub(super) fn pane_header(
         &self,
         pane: PaneId,
-        marks: PaneMarks,
-        has_path: bool,
+        parts: HeaderParts,
         cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    ) -> Div {
         let t = tokens::current(cx).clone();
         let is_active = self.browser.state().focused_pane() == pane;
+        let tabs = self.tab_row(pane, cx);
+        let has_tabs = tabs.is_some();
+        let crumbs = self.crumb_line(pane, (parts.marks, parts.path), cx);
+        let title = self.title_line(pane, parts.status, cx);
+        let head = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(t.spacing.xxs)
+            .pt(t.spacing.sm)
+            .pb(t.spacing.sm)
+            .pl(t.spacing.md)
+            .pr(t.spacing.lg)
+            .when(!has_tabs, |head| head.rounded_t(t.radii.pane - px(2.)))
+            .when(is_active, |head| head.bg(lift(&t)))
+            .child(crumbs)
+            .child(title);
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .children(tabs)
+            .child(head)
+    }
+
+    /// The tab row, drawn only with two tabs or more unless the window asks for one too.
+    fn tab_row(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<Div> {
         let parts = WindowParts::of(&self.values);
-        let (titles, active_index): (Vec<SharedString>, usize) = self
+        let state = self.browser.state().pane(pane)?;
+        if !parts.tabs_with_one && state.tabs().len() < 2 {
+            return None;
+        }
+        let titles: Vec<SharedString> =
+            state.tabs().iter().map(|tab| self.tab_title(tab)).collect();
+        let active = state.active_index();
+        let pinned = state
+            .tabs()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| tab.is_pinned().then_some(index))
+            .collect();
+        let is_active = self.browser.state().focused_pane() == pane;
+        let menu = self.chrome.get(pane).map(|chrome| chrome.tabs.clone());
+        let tabs = Self::tabs(pane, titles, active, cx)
+            .search_tabs(self.search_tabs(pane))
+            .pinned_tabs(pinned)
+            .highlighted(is_active)
+            .when_some(menu, |tabs, menu| tabs.menu(menu));
+        let t = tokens::current(cx);
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .min_w_0()
+                .px(t.spacing.sm)
+                .pt(t.spacing.sm)
+                .child(div().flex_1().min_w_0().child(tabs)),
+        )
+    }
+
+    fn crumb_line(
+        &self,
+        pane: PaneId,
+        (marks, path): (PaneMarks, Option<AnyElement>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let parts = WindowParts::of(&self.values);
+        let navs = [Nav::Back, Nav::Forward, Nav::Up].map(|nav| self.nav_button(pane, nav, cx));
+        // The crumbs start at the drive, so the button beside them needs no name. A search
+        // or a hidden path bar does not show it.
+        let is_search = self
             .browser
             .state()
             .pane(pane)
-            .map(|p| {
-                (
-                    p.tabs().iter().map(|tab| self.tab_title(tab)).collect(),
-                    p.active_index(),
-                )
+            .is_some_and(|p| self.browser.find_results(p.active().id()).is_some());
+        let is_named = path.is_none() || is_search;
+        let drive = self.drive_pill(pane, (parts.drive_button, is_named), cx);
+        let pill = marks
+            .is_target
+            .then(|| target_pill(tokens::current(cx), pane.get(), cx));
+        let t = tokens::current(cx);
+        div()
+            .flex()
+            .items_center()
+            .gap(t.spacing.xxs)
+            .min_w_0()
+            .min_h(px(CRUMB_LINE))
+            .children(navs)
+            .child(drive)
+            .child(div().flex_1().min_w_0().ml(t.spacing.xs).children(path))
+            .children(marks.number.map(|number| {
+                div()
+                    .ml(t.spacing.sm)
+                    .child(number_badge(t, pane.get(), number))
+            }))
+            .children(pill.map(|pill| div().ml(t.spacing.sm).child(pill)))
+    }
+
+    fn nav_button(&self, pane: PaneId, nav: Nav, cx: &mut Context<Self>) -> AnyElement {
+        let enabled = self.can_go(pane, nav);
+        let (id, glyph, label, command) = nav.spec();
+        let name = tr(label);
+        let tip: SharedString = match crate::commands::active(cx).shown_in(command, "FileList") {
+            Some(keys) => t!("pane-nav-tip", label = name.as_str(), keys = keys).into(),
+            None => name.clone().into(),
+        };
+        let go = cx.listener(move |this: &mut Self, _, window, cx| this.go(pane, nav, window, cx));
+        let t = tokens::current(cx);
+        let hover = t.colors.hover;
+        div()
+            .id((id, pane.get()))
+            .role(Role::Button)
+            .aria_label(name)
+            .test_support()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(NAV_SIZE))
+            .rounded(t.radii.md)
+            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .when(!enabled, |button| button.opacity(DISABLED_NAV))
+            .when(enabled, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .on_click(go)
             })
-            .unwrap_or_default();
-        let shows_tabs = parts.tabs_with_one || titles.len() > 1;
-        let drive = self.drive_pill(pane, parts.drive_button, cx);
-        if !shows_tabs && !parts.drive_button && marks.number.is_none() {
-            let is_menu_open = self.drive_menu.is_some();
-            return is_menu_open.then(|| div().relative().h_0().flex_none().child(drive));
+            .child(icon(glyph, px(NAV_GLYPH), t.colors.muted))
+            .into_any_element()
+    }
+
+    fn can_go(&self, pane: PaneId, nav: Nav) -> bool {
+        let Some(tab) = self.browser.state().pane(pane).map(|p| p.active()) else {
+            return false;
+        };
+        match nav {
+            Nav::Back => !tab.history().back().is_empty(),
+            Nav::Forward => !tab.history().forward().is_empty(),
+            Nav::Up => path_segments(tab.location()).len() > 1,
         }
-        let menu = self.chrome.get(pane).map(|chrome| chrome.tabs.clone());
-        let tabs = shows_tabs.then(|| {
-            let tabs = Self::tabs(pane, titles, active_index, cx)
-                .search_tabs(self.search_tabs(pane))
-                .pinned_tabs(
-                    self.browser
-                        .state()
-                        .pane(pane)
-                        .map(|p| {
-                            p.tabs()
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(i, t)| t.is_pinned().then_some(i))
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                )
-                .highlighted(is_active)
-                .on_accent(marks.is_filled)
-                .when_some(menu, |tabs, menu| tabs.menu(menu));
-            div().flex_1().min_w_0().child(tabs)
-        });
-        let drive = drive.when(marks.is_filled && parts.drive_button, |drive| {
-            drive.rounded(t.radii.md).bg(t.surfaces.card)
-        });
-        let header = marked_header(&t, pane.get(), marks)
-            .when(!marks.is_filled && (shows_tabs || !is_active), |header| {
-                header.bg(t.colors.rail)
-            })
-            .when(!is_active, |header| header.text_color(t.colors.muted))
-            .when(shows_tabs && has_path, |header| header.mb(t.spacing.xs))
-            .children(tabs)
-            .when(!shows_tabs, |header| header.child(div().flex_1()))
-            .children(marker_tag(&t, pane.get(), marks, cx));
-        Some(header.child(drive))
+    }
+
+    fn go(&mut self, pane: PaneId, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_pane(pane);
+        match nav {
+            Nav::Back => self.apply(&Command::PaneBack, window, cx),
+            Nav::Forward => self.apply(&Command::PaneForward, window, cx),
+            Nav::Up => {
+                self.browser.go_up();
+            }
+        }
+        self.focus_core_pane(window, cx);
+        cx.notify();
     }
 }

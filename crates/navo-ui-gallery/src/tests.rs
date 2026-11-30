@@ -166,6 +166,13 @@ fn the_operate_page_shows_both_dialogs_and_every_job_state(cx: &mut TestAppConte
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("Operate", cx);
+    })
+    .expect("window");
+    // The dialogs rise in, so they are still transparent on their first frame.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
         for id in ["confirm-permanent", "confirm-protected"] {
             assert_eq!(window.find(id).role(), Some(Role::AlertDialog), "{id}");
             assert!(window.find(id).visible(), "{id} is not on screen");

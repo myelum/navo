@@ -104,7 +104,9 @@ fn date_text_width(window: &Window, row: usize, cx: &gpui_kit::App) -> Pixels {
     let mut font = gpui_kit::font(t.typography.numbers_font.clone());
     font.features = t.typography.numbers_font_features.clone();
     font.weight = FontWeight::SEMIBOLD;
-    let text = format::date(modified(row));
+    let now = chrono::Utc::now().timestamp_millis();
+    let text = format::recent_date_in(modified(row), now, &chrono::Local, "Yesterday")
+        .expect("a short date");
     let run = TextRun {
         len: text.len(),
         font,

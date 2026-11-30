@@ -4,8 +4,8 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, BoxShadow, Div, ElementId, FocusHandle, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Pixels, RenderOnce, Role, Stateful,
-    StatefulInteractiveElement, Styled, Window, deferred, div, point, px,
+    IntoElement, KeyDownEvent, ParentElement, RenderOnce, Role, Stateful,
+    StatefulInteractiveElement, Styled, Window, anchored, deferred, div, point, px,
 };
 
 use navo_core::Location;
@@ -20,6 +20,8 @@ use crate::tokens::{self, Theme};
 const CONTEXT: &str = "DriveMenu";
 const WIDTH: f32 = 400.;
 const BAR_WIDTH: f32 = 56.;
+const POPOVER_GAP: f32 = 4.;
+const WINDOW_MARGIN: f32 = 8.;
 
 gpui_kit::actions!(drive_menu, [MenuUp, MenuDown, MenuOpen, MenuClose]);
 
@@ -102,14 +104,18 @@ impl DriveMenu {
         self
     }
 
-    pub fn into_popover(self, right: Pixels) -> AnyElement {
-        let anchored = div()
+    /// The list floating under its host, from the host's left edge, kept inside the window.
+    pub fn into_popover(self) -> AnyElement {
+        let menu = anchored()
+            .offset(point(px(0.), px(POPOVER_GAP)))
+            .snap_to_window_with_margin(px(WINDOW_MARGIN))
+            .child(self);
+        div()
             .absolute()
             .top_full()
-            .right(right)
-            .mt(px(4.))
-            .child(self);
-        deferred(anchored).with_priority(1).into_any_element()
+            .left_0()
+            .child(deferred(menu).with_priority(1))
+            .into_any_element()
     }
 }
 

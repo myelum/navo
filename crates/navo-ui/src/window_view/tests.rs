@@ -107,6 +107,7 @@ mod placement;
 mod prefetch;
 mod recent_sheet;
 mod screen_access;
+mod selection_bar;
 mod settings_dialog;
 mod settings_find;
 mod settings_fold;
@@ -192,6 +193,15 @@ pub(super) fn with_fkey_bar(values: Values) -> Values {
         field: Field::WindowFkeyBar,
         value: Value::Flag(true),
     })
+}
+
+/// `options` with a window part that is off by default switched on, for tests that act on it.
+pub(super) fn switched_on(mut options: StartOptions, field: Field) -> StartOptions {
+    options.settings.values = options.settings.values.with(&Change {
+        field,
+        value: Value::Flag(true),
+    });
+    options
 }
 
 pub(crate) fn options_for(fs: Arc<FakeFs>, state: AppState) -> StartOptions {

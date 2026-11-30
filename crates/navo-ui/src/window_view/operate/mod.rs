@@ -9,7 +9,7 @@ use navo_l10n::{t, tr};
 use super::NavoWindow;
 use crate::activity::ActivityId;
 use crate::browser::{KeepOld, PendingOp, UndoOffer};
-use crate::confirm_dialog::{Choice, ConfirmDialog, ConfirmProps, SHOWN_LINES};
+use crate::confirm_dialog::{Choice, ConfirmDialog, ConfirmProps, Destination, SHOWN_LINES};
 use crate::format;
 use crate::prelude::*;
 
@@ -89,6 +89,35 @@ fn question(pending: &PendingOp) -> (String, String) {
             tr("files-link-label"),
         ),
     }
+}
+
+/// The short heading and target of a plain copy or move question. Other questions keep their
+/// full title.
+fn destination_of(pending: &PendingOp) -> Option<Destination> {
+    if pending.undo.is_some() || pending.keep_old == KeepOld::Skip {
+        return None;
+    }
+    let (one, many) = match pending.plan.kind {
+        OpKind::Copy => ("job-sheet-copy-one", "job-sheet-copy-many"),
+        OpKind::Move => ("job-sheet-move-one", "job-sheet-move-many"),
+        _ => return None,
+    };
+    let target = pending.target.as_ref()?;
+    let heading = match pending.sources.as_slice() {
+        [only] => {
+            let name = only.name()?.to_text();
+            t!(one, name = name.as_str())
+        }
+        sources => {
+            let counted = items(sources.len());
+            t!(many, items = counted.as_str())
+        }
+    };
+    Some(Destination {
+        heading: heading.into(),
+        label: tr("job-sheet-to").into(),
+        path: target.as_str().to_owned().into(),
+    })
 }
 
 fn capacity_warning(pending: &PendingOp) -> String {
@@ -226,6 +255,10 @@ impl NavoWindow {
                     cx.notify();
                 });
             });
+        let dialog = match destination_of(pending) {
+            Some(destination) => dialog.destination(destination),
+            None => dialog,
+        };
         let dialog = self.conflict_row(dialog, pending, cx);
         self.verify_switch(dialog, pending.id, cx)
     }

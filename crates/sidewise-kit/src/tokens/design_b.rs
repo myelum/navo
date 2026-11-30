@@ -39,7 +39,7 @@ pub(super) fn spacing() -> Spacing {
         tab_height: px(28.),
         pinned_tab_label: px(96.),
         path_height: px(28.),
-        header_height: px(46.),
+        header_height: px(44.),
         status_height: px(30.),
         fkey_height: px(34.),
         button_bar_height: px(32.),
@@ -49,8 +49,8 @@ pub(super) fn spacing() -> Spacing {
         rail_width: px(236.),
         rail_item_height: px(30.),
         drawer_height: px(220.),
-        size_column: px(80.),
-        date_column: px(96.),
+        size_column: px(82.),
+        date_column: px(86.),
     }
 }
 
@@ -66,5 +66,6 @@ pub(super) fn radii() -> Radii {
         keycap: px(6.),
         sheet: px(12.),
         job_card: px(12.),
+        pane: px(10.),
     }
 }

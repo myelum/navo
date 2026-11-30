@@ -263,6 +263,15 @@ fn a_range_selection_scrolls_its_end_into_view() {
 }
 
 #[test]
+fn a_resize_leaves_a_view_scrolled_away_from_the_cursor_alone() {
+    let mut state = at_work(files(100));
+    page_rows(&mut state, 10);
+    run(&mut state, &Command::PaneScroll { to: 50 });
+    page_rows(&mut state, 9);
+    assert_eq!(scrolled_to(&state), 50);
+}
+
+#[test]
 fn shrinking_the_page_keeps_the_cursor_visible() {
     let mut state = at_work(files(100));
     page_rows(&mut state, 30);

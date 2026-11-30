@@ -4,8 +4,9 @@ use std::ops::Range;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Div, FontWeight, HighlightStyle, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
-    Role, SharedString, Stateful, StatefulInteractiveElement, Styled, StyledText, div, px,
+    AnyElement, Div, FontWeight, HighlightStyle, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    StyledText, div, px,
 };
 use navo_fs::{EntryKind, FsEntry};
 
@@ -14,7 +15,7 @@ use super::git_cell::{self, GitSlot};
 use super::widths::ColumnWidths;
 use super::{ListParts, SortBy, kind};
 use crate::name_match::{Needle, Scratch};
-use crate::primitives::{IconName, icon};
+use crate::primitives::{IconName, folder_icon, icon};
 use crate::tokens::Theme;
 pub(crate) use sidewise_kit::row_look::{cursor_bar, inset_ring};
 
@@ -34,6 +35,8 @@ pub(super) struct RowLook<'a> {
     pub note: Option<&'a SharedString>,
     /// The entry's display name, computed once per row by the caller.
     pub display: &'a str,
+    /// The frame's clock and the localised "Yesterday", for the short dates.
+    pub now: (i64, &'a str),
     /// The filter's fold buffers, shared by every visible row of one frame.
     pub scratch: &'a RefCell<Scratch>,
 }
@@ -43,7 +46,7 @@ fn fixed_width(look: &RowLook, by: SortBy) -> Pixels {
 }
 
 pub(super) fn check_column(t: &Theme) -> Pixels {
-    t.spacing.xxl + t.spacing.xs
+    t.spacing.xxl + t.spacing.xxs
 }
 
 pub(super) fn columns(t: &Theme) -> Div {
@@ -52,8 +55,7 @@ pub(super) fn columns(t: &Theme) -> Div {
         .items_center()
         .gap(t.spacing.md)
         .mx(t.spacing.xs)
-        .pl(t.rows.inset)
-        .pr(t.spacing.xxl)
+        .px(t.rows.inset)
 }
 
 fn check_cell(look: &RowLook) -> Div {
@@ -65,9 +67,9 @@ fn check_cell(look: &RowLook) -> Div {
         .justify_center()
         .when(look.is_marked, |d| {
             d.child(icon(
-                IconName::CircleCheck,
+                IconName::Check,
                 t.spacing.icon - px(1.),
-                t.colors.mark,
+                t.colors.accent,
             ))
         })
 }
@@ -91,77 +93,141 @@ fn right_cell(column: usize, width: Pixels, text: impl Into<SharedString>) -> im
         )
 }
 
-pub(super) fn name_text(
-    (name, extension): (&str, &str),
+/// What a name cell shows: the stem, which truncates, and the extension kept beside it. The
+/// tail is empty for folders and while the Ext column shows the extension.
+pub(super) fn name_parts<'a>(
+    (stem, extension): (&'a str, &str),
     is_folder: bool,
-    shows_ext: bool,
-) -> String {
-    match (is_folder, shows_ext || extension.is_empty()) {
-        (true, _) => format!("[{name}]"),
-        (false, true) => name.to_owned(),
-        (false, false) => format!("{name}.{extension}"),
-    }
+    has_ext_column: bool,
+) -> (&'a str, String) {
+    let tail = if is_folder || has_ext_column || extension.is_empty() {
+        String::new()
+    } else {
+        format!(".{extension}")
+    };
+    (stem, tail)
 }
 
-type Run = (Range<usize>, HighlightStyle);
-
-/// Finds the filter's first match in the name `full` and maps it onto the shown text: a folder's
-/// `[` moves it one byte right, and the shown length `text_len` cuts it. None when nothing shows.
+/// Finds the filter's first match in the name `full` and cuts it to the shown length
+/// `text_len`. None when nothing shows.
 pub(super) fn found_range(
     needle: &Needle,
     full: &str,
-    (text_len, is_folder): (usize, bool),
+    text_len: usize,
     scratch: &mut Scratch,
 ) -> Option<Range<usize>> {
     let found = needle.find(full, scratch).unwrap_or(0..0);
-    let shift = usize::from(is_folder);
-    let range = found.start + shift..(found.end + shift).min(text_len);
+    let range = found.start..found.end.min(text_len);
     (!range.is_empty()).then_some(range)
 }
 
-fn match_runs(look: &RowLook, text: &str) -> Vec<Run> {
-    let Some(needle) = look.needle.filter(|_| !look.is_find) else {
-        return Vec::new();
-    };
-    let is_folder = look.entry.kind == EntryKind::Folder;
+/// The match's part inside the stem and its part inside the extension after `stem_len`.
+fn split_range(
+    range: &Range<usize>,
+    stem_len: usize,
+) -> (Option<Range<usize>>, Option<Range<usize>>) {
+    let in_stem = range.start..range.end.min(stem_len);
+    let in_tail = range.start.max(stem_len) - stem_len..range.end.max(stem_len) - stem_len;
+    (
+        (!in_stem.is_empty()).then_some(in_stem),
+        (!in_tail.is_empty()).then_some(in_tail),
+    )
+}
+
+fn match_range(look: &RowLook, text_len: usize) -> Option<Range<usize>> {
+    let needle = look.needle.filter(|_| !look.is_find)?;
     let mut scratch = look.scratch.borrow_mut();
-    let Some(range) = found_range(needle, look.display, (text.len(), is_folder), &mut scratch)
-    else {
-        return Vec::new();
+    found_range(needle, look.display, text_len, &mut scratch)
+}
+
+fn highlighted(look: &RowLook, text: String, range: Option<Range<usize>>) -> AnyElement {
+    let Some(range) = range else {
+        return text.into_any_element();
     };
     let style = HighlightStyle {
         color: Some(look.theme.colors.accent_text),
-        font_weight: Some(FontWeight::MEDIUM),
+        font_weight: Some(FontWeight::SEMIBOLD),
         ..HighlightStyle::default()
     };
-    vec![(range, style)]
+    StyledText::new(text)
+        .with_highlights(vec![(range, style)])
+        .into_any_element()
 }
 
-fn name_label(look: &RowLook, text: String, runs: Vec<Run>) -> impl IntoElement {
-    let is_bold = look.entry.kind == EntryKind::Folder || look.is_marked;
+fn name_label(look: &RowLook, (stem, tail): (&str, String)) -> impl IntoElement {
+    let t = look.theme;
+    let (in_stem, in_tail) = match_range(look, stem.len() + tail.len())
+        .map_or((None, None), |range| split_range(&range, stem.len()));
+    let tail_color = if look.is_marked {
+        t.panes.mark_text
+    } else {
+        t.colors.muted
+    };
     div()
         .id("find-name")
-        .aria_label(text.clone())
+        .aria_label(format!("{stem}{tail}"))
         .test_support()
+        .flex()
         .min_w_0()
-        .truncate()
-        .when(is_bold, |d| d.font_weight(FontWeight::SEMIBOLD))
-        .child(if runs.is_empty() {
-            text.into_any_element()
-        } else {
-            StyledText::new(text)
-                .with_highlights(runs)
-                .into_any_element()
+        .overflow_hidden()
+        .when(look.entry.kind == EntryKind::Folder, |d| {
+            d.font_weight(FontWeight::MEDIUM)
+        })
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(highlighted(look, stem.to_owned(), in_stem)),
+        )
+        .when(!tail.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_color(tail_color)
+                    .child(highlighted(look, tail, in_tail)),
+            )
         })
 }
 
+/// The opaque colour under the row, which rings the git mark so it reads on the folder: the
+/// pane's ground with the row's wash composited over it.
 fn row_ground(look: &RowLook) -> Hsla {
-    let s = &look.theme.surfaces;
-    if look.is_cursor && look.is_active_pane {
-        s.current
+    let panes = &look.theme.panes;
+    let ground = if look.is_active_pane {
+        panes.active
     } else {
-        s.card
+        panes.idle
+    };
+    if look.is_cursor && look.is_active_pane {
+        ground.blend(panes.cursor)
+    } else if look.is_marked {
+        ground.blend(panes.mark)
+    } else {
+        ground
     }
+}
+
+fn kind_mark(look: &RowLook, extension: &str) -> impl IntoElement {
+    let t = look.theme;
+    let entry = look.entry;
+    let mark = if entry.kind == EntryKind::Folder {
+        let size = t.spacing.icon + t.spacing.xxs;
+        folder_icon(size, t.panes.folder, t.panes.folder_back).into_any_element()
+    } else {
+        let (name, color) = kind::icon(entry.kind, extension, &t.colors);
+        icon(name, t.spacing.icon + px(1.), color).into_any_element()
+    };
+    div()
+        .id("row-icon")
+        .test_support()
+        .flex()
+        .flex_none()
+        .justify_center()
+        .w(check_column(t))
+        .when(entry.attributes.hidden && !t.is_contrast, |d| {
+            d.opacity(HIDDEN_ICON_OPACITY)
+        })
+        .child(mark)
 }
 
 fn name_cell(
@@ -170,24 +236,17 @@ fn name_cell(
     (grip, zone): (Stateful<Div>, Div),
 ) -> impl IntoElement {
     let t = look.theme;
-    let c = &t.colors;
     let entry = look.entry;
-    let (glyph, glyph_color) = kind::icon(entry.kind, extension, c);
     let is_folder = entry.kind == EntryKind::Folder;
-    let text = name_text((name, extension), is_folder, look.parts.ext);
-    let runs = match_runs(look, &text);
+    let shown = name_parts((name, extension), is_folder, look.parts.ext);
     let glyph = div()
-        .id("row-icon")
-        .test_support()
+        .relative()
         .flex_none()
-        .when(entry.attributes.hidden && !t.is_contrast, |d| {
-            d.opacity(HIDDEN_ICON_OPACITY)
-        })
-        .child(icon(glyph, t.spacing.icon - px(1.), glyph_color));
-    let glyph = div().relative().flex_none().child(glyph).children(
-        look.git
-            .map(|slot| git_cell::overlay(t, &slot, row_ground(look))),
-    );
+        .child(kind_mark(look, extension))
+        .children(
+            look.git
+                .map(|slot| git_cell::overlay(t, &slot, row_ground(look))),
+        );
     div()
         .id(("cell", 0usize))
         .test_support()
@@ -205,7 +264,7 @@ fn name_cell(
                 .min_w_0()
                 .h_full()
                 .when(look.parts.icons, |d| d.child(glyph))
-                .child(name_label(look, text, runs))
+                .child(name_label(look, shown))
                 .children(cloud_badge::badge(t, entry))
                 .children(look.note.map(|text| super::note::note(t, text))),
         )
@@ -215,7 +274,7 @@ fn name_cell(
 fn name_color(look: &RowLook) -> Hsla {
     let c = &look.theme.colors;
     match (look.is_marked, look.entry.attributes.hidden) {
-        (true, _) => c.mark,
+        (true, _) => look.theme.panes.mark_text,
         (false, true) => c.muted,
         (false, false) => c.text,
     }
@@ -223,9 +282,13 @@ fn name_color(look: &RowLook) -> Hsla {
 
 fn numbers(look: &RowLook) -> Div {
     let t = look.theme;
-    let c = &t.colors;
     let entry = look.entry;
-    let number_color = if look.is_marked { c.mark } else { c.muted };
+    let number_color = if look.is_marked {
+        t.panes.mark_text
+    } else {
+        t.colors.muted
+    };
+    let (now_ms, yesterday) = look.now;
     div()
         .flex()
         .items_center()
@@ -235,7 +298,6 @@ fn numbers(look: &RowLook) -> Div {
         .font_features(t.typography.numbers_font_features.clone())
         .text_size(t.typography.small)
         .text_color(number_color)
-        .when(look.is_marked, |d| d.font_weight(FontWeight::SEMIBOLD))
         .when(look.parts.size, |d| {
             d.child(right_cell(
                 2,
@@ -247,20 +309,38 @@ fn numbers(look: &RowLook) -> Div {
             d.child(right_cell(
                 3,
                 fixed_width(look, SortBy::Date),
-                kind::date_text(entry),
+                kind::date_text(entry, now_ms, yesterday),
             ))
         })
 }
 
 fn ext_cell(look: &RowLook, extension: &str) -> impl IntoElement {
+    let t = look.theme;
     div()
         .id(("cell", 1usize))
         .test_support()
         .w(fixed_width(look, SortBy::Ext))
         .flex_none()
         .truncate()
-        .when(look.is_marked, |d| d.font_weight(FontWeight::SEMIBOLD))
+        .text_color(if look.is_marked {
+            t.panes.mark_text
+        } else {
+            t.colors.muted
+        })
         .child(extension.to_owned())
+}
+
+/// The ring around the focused pane's cursor row, over its wash. An idle pane's cursor is
+/// only a quiet inset ring.
+fn cursor_ring(t: &Theme) -> impl IntoElement {
+    div()
+        .id("cursor-ring")
+        .test_support()
+        .absolute()
+        .inset_0()
+        .rounded(t.radii.lg)
+        .border_1()
+        .border_color(t.panes.cursor_edge)
 }
 
 pub(super) fn cells(look: &RowLook, zones: (Stateful<Div>, Div)) -> Div {
@@ -272,7 +352,6 @@ pub(super) fn cells(look: &RowLook, zones: (Stateful<Div>, Div)) -> Div {
         ..*look
     };
     let t = look.theme;
-    let c = &t.colors;
     let entry = look.entry;
     let (display, folder) = if look.is_find {
         super::find::split(look.display)
@@ -287,12 +366,16 @@ pub(super) fn cells(look: &RowLook, zones: (Stateful<Div>, Div)) -> Div {
         .flex_1()
         .min_w_0()
         .h_full()
-        .rounded(t.radii.md)
+        .rounded(t.radii.lg)
         .text_color(name_color(look))
+        // No hover tint: moving the pointer over the list must not redraw anything.
+        .when(look.is_marked, |d| d.bg(t.panes.mark))
         .when(is_active_cursor, |d| {
-            d.bg(t.surfaces.current).child(cursor_bar(t))
+            d.bg(t.panes.cursor).child(cursor_ring(t))
         })
-        .when(is_idle_cursor, |d| d.shadow(inset_ring(c.line)))
+        .when(is_idle_cursor, |d| {
+            d.shadow(inset_ring(t.panes.line_strong))
+        })
         .child(check_cell(look))
         .child(name_cell(look, (name, extension), zones))
         .when(look.is_find, |d| {

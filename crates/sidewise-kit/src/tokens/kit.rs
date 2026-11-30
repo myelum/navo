@@ -156,6 +156,7 @@ impl Theme {
         radii.keycap *= factor;
         radii.sheet *= factor;
         radii.job_card *= factor;
+        radii.pane *= factor;
         let rows = &mut self.rows;
         rows.height *= factor;
         rows.inset *= factor;

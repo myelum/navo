@@ -9,6 +9,7 @@ mod marks;
 mod memory;
 mod motion;
 mod palette;
+mod panes;
 mod shadows;
 mod surfaces;
 mod syntax;
@@ -34,6 +35,7 @@ pub use marks::MarkColors;
 pub use memory::{MemColors, MemKind};
 pub use motion::Motion;
 pub use palette::ColorTheme;
+pub use panes::PaneLook;
 pub use shadows::Shadows;
 pub use surfaces::Surfaces;
 pub use syntax::{SyntaxTheme, TintLook, highlight_theme, on_tint};
@@ -129,6 +131,10 @@ pub struct Colors {
     pub kind_audio: Hsla,
     pub kind_video: Hsla,
     pub kind_auto: Hsla,
+    /// Structured data: JSON, TOML, YAML, XML, databases.
+    pub kind_data: Hsla,
+    /// Plain text and Markdown.
+    pub kind_text: Hsla,
     pub ok: Hsla,
     pub warn: Hsla,
     pub terminal_background: Hsla,
@@ -190,6 +196,8 @@ pub struct Radii {
     pub keycap: Pixels,
     pub sheet: Pixels,
     pub job_card: Pixels,
+    /// The two file panes' corners.
+    pub pane: Pixels,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -209,6 +217,7 @@ pub struct Theme {
     /// Find hit colours; see [`FindColors`].
     pub find: FindColors,
     pub surfaces: Surfaces,
+    pub panes: PaneLook,
     pub shadows: Shadows,
     pub motion: Motion,
     pub density: Density,
@@ -257,6 +266,7 @@ impl Theme {
             find: find::find_colors(&tokens, mode),
             shadows: shadows::shadows(mode, &surfaces),
             surfaces,
+            panes: panes::pane_look(mode, &tokens),
             motion: motion::motion(),
             syntax: look.syntax,
         }
@@ -340,8 +350,10 @@ impl Colors {
         ]
     }
 
-    fn kind_entries(&self) -> [(&'static str, Hsla); 7] {
+    fn kind_entries(&self) -> [(&'static str, Hsla); 9] {
         [
+            ("kind_data", self.kind_data),
+            ("kind_text", self.kind_text),
             ("kind_pdf", self.kind_pdf),
             ("kind_doc", self.kind_doc),
             ("kind_sheet", self.kind_sheet),

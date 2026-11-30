@@ -1,14 +1,15 @@
-//! The window title bar: the search field and the trailing "View" button, put together into
-//! the `NavoTitleBar` drawn at the top of every window.
+//! The window title bar: workspace pills, the search field and the trailing buttons, put
+//! together into the `NavoTitleBar` drawn at the top of every window.
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::Icon;
 use gpui_kit::{FontWeight, Hsla, MouseButton, Role, canvas};
+use navo_l10n::{t, tr};
 
 use super::keys::OpenViewMenu;
 use super::{NavoWindow, UpdateView};
 use crate::prelude::*;
-use crate::primitives::{Button, ButtonVariant, IconName, Tooltip, icon};
+use crate::primitives::{IconButton, IconName, Tooltip, icon};
 use crate::settings::{Field, WindowParts};
 use crate::title_bar::{HeaderSearch, NavoTitleBar};
 
@@ -58,10 +59,19 @@ fn dismiss_button(cx: &mut Context<NavoWindow>) -> impl IntoElement {
         .child(Icon::new(IconName::Close).size(icon_size).flex_none())
 }
 
-/// The title-bar "View" button. `compare_open` is true while the compare screen is up: the
+/// A label with the command's key in brackets, when it has one.
+fn with_keys(label: &str, command: &str, cx: &App) -> SharedString {
+    let name = tr(label);
+    match crate::commands::active(cx).shown_in(command, "FileList") {
+        Some(keys) => t!("title-button-tip", label = name, keys = keys).into(),
+        None => name.into(),
+    }
+}
+
+/// The title-bar View button. `compare_open` is true while the compare screen is up: the
 /// click then opens the compare View menu with "Wrap lines" directly (W8n), whatever holds
 /// focus, else the window's, as today.
-fn view_button(compare_open: bool, cx: &mut Context<NavoWindow>) -> impl IntoElement {
+fn view_button(compare_open: bool, cx: &mut Context<NavoWindow>) -> IconButton {
     let open = cx.listener(move |view: &mut NavoWindow, _: &ClickEvent, window, cx| {
         if compare_open {
             view.host_open_look_menu(window, cx);
@@ -69,9 +79,19 @@ fn view_button(compare_open: bool, cx: &mut Context<NavoWindow>) -> impl IntoEle
             window.dispatch_action(Box::new(OpenViewMenu), cx);
         }
     });
-    Button::new("window-view", "View")
-        .variant(ButtonVariant::Ghost)
-        .tooltip("View menu (Alt+V)")
+    let label = with_keys("title-view-menu", "window.view_menu", cx);
+    IconButton::new("window-view", IconName::LayoutDashboard, label)
+        .tab_stop(false)
+        .on_click(open)
+}
+
+fn settings_button(cx: &mut Context<NavoWindow>) -> IconButton {
+    let open = cx.listener(|view: &mut NavoWindow, _: &ClickEvent, window, cx| {
+        view.open_settings(window, cx);
+    });
+    let label = with_keys("title-settings", "settings.toggle", cx);
+    IconButton::new("window-settings", IconName::Settings, label)
+        .tab_stop(false)
         .on_click(open)
 }
 
@@ -90,7 +110,7 @@ impl NavoWindow {
             .min_w_0()
             .cursor_pointer()
             .on_click(open)
-            .child(HeaderSearch::new())
+            .child(HeaderSearch::new().placeholder(tr("title-search")))
             .child(
                 canvas(
                     move |bounds, _, _| anchor.set(Some(bounds)),
@@ -219,7 +239,7 @@ impl NavoWindow {
         )
     }
 
-    pub(super) fn title_bar(&self, cx: &mut Context<Self>) -> NavoTitleBar {
+    pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> NavoTitleBar {
         let this = cx.weak_entity();
         let toggle = cx.listener(|view: &mut Self, _: &ClickEvent, window, cx| {
             view.toggle_app_menu(window, cx);
@@ -227,6 +247,10 @@ impl NavoWindow {
         let bar = NavoTitleBar::new(navo_core::brand::NAME)
             .on_mica()
             .app_button(self.app_menu.is_some(), toggle);
+        let bar = match self.title_workspaces(window, cx) {
+            Some(pills) => bar.leading(pills),
+            None => bar,
+        };
         let bar = if let Some(ribbon) = self.workspace_ribbon(cx) {
             self.command_center.anchor.set(None);
             bar.header(ribbon)
@@ -250,6 +274,7 @@ impl NavoWindow {
         } else {
             bar
         };
+        let bar = bar.trailing(settings_button(cx));
         bar.on_close(move |window, cx| {
             if this
                 .update(cx, |view, cx| view.close_or_hide(window, cx))

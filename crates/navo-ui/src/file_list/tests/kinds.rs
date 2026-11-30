@@ -24,7 +24,7 @@ const CASES: &[Case] = &[
     (
         &["json", "jsonc", "toml", "yml", "yaml", "xml"],
         IconName::FileBraces,
-        |c| c.kind_code,
+        |c| c.kind_data,
     ),
     (
         &["html", "htm", "css", "scss", "svelte", "vue"],
@@ -50,8 +50,10 @@ const CASES: &[Case] = &[
     (&["ppt", "pptx", "odp"], IconName::Presentation, |c| {
         c.kind_slides
     }),
-    (&["txt", "log"], IconName::FileText, |c| c.muted),
-    (&["md", "markdown", "rst"], IconName::BookOpen, |c| c.muted),
+    (&["txt", "log"], IconName::FileText, |c| c.kind_text),
+    (&["md", "markdown", "rst"], IconName::BookOpen, |c| {
+        c.kind_text
+    }),
     (
         &["mp3", "flac", "wav", "ogg", "m4a", "aac", "opus", "wma"],
         IconName::FileMusic,
@@ -78,7 +80,7 @@ const CASES: &[Case] = &[
     (
         &["db", "sqlite", "sqlite3", "mdb", "accdb"],
         IconName::Database,
-        |c| c.muted,
+        |c| c.kind_data,
     ),
     (
         &["elf", "hex", "s19", "s28", "s37", "srec", "mot", "bin"],

@@ -7,8 +7,8 @@ use gpui_kit::{
 use crate::primitives::{IconName, Kbd, icon};
 use crate::tokens;
 
-const WIDTH: f32 = 520.;
-const HEIGHT: f32 = 32.;
+const WIDTH: f32 = 330.;
+const HEIGHT: f32 = 28.;
 
 #[derive(IntoElement)]
 pub struct HeaderSearch {
@@ -25,33 +25,43 @@ impl Default for HeaderSearch {
 impl HeaderSearch {
     pub fn new() -> Self {
         Self {
-            placeholder: "Find anywhere: files, folders, commands".into(),
+            placeholder: "Search or run a command".into(),
             keys: "ctrl-k",
         }
+    }
+
+    /// The caller's own (translated) placeholder.
+    #[must_use]
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = text.into();
+        self
     }
 }
 
 impl RenderOnce for HeaderSearch {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens::current(cx);
+        let edge = t.colors.line;
         div()
             .id("title-bar-search")
             .aria_label(self.placeholder.clone())
             .test_support()
             .flex()
             .items_center()
-            .gap(t.spacing.lg)
+            .gap(t.spacing.md)
             .w(px(WIDTH))
             .min_w_0()
             .flex_shrink(1.)
             .h(px(HEIGHT))
-            .pl(t.spacing.xl)
+            .pl(t.spacing.lg)
             .pr(t.spacing.sm)
             .border_1()
-            .border_color(t.surfaces.card_edge)
-            .rounded(t.radii.full)
-            .bg(t.surfaces.card)
+            .border_color(t.colors.line.opacity(0.))
+            .rounded(t.radii.lg)
+            .bg(t.colors.surface)
+            .text_size(t.typography.small)
             .text_color(t.colors.muted)
+            .hover(move |style| style.border_color(edge))
             .child(icon(IconName::Search, t.spacing.icon, t.colors.muted))
             .child(
                 div()

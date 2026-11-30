@@ -6,6 +6,7 @@ use std::cell::RefCell;
 
 use super::git_pause::{hold_paused, pause_job};
 use super::hold::hold;
+use super::live::Running;
 use super::marks::Marks;
 use super::remove::{Removals, remove};
 use super::rename::{is_temporary, prepare};
@@ -66,6 +67,7 @@ pub(super) fn run_with(
         return JobOutcome::Cancelled;
     };
     let namespace = namespace_of(ctx);
+    let _running = namespace.as_deref().map(Running::new);
     let job = Job {
         plan,
         aside: &aside,

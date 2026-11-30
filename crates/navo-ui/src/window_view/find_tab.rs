@@ -97,6 +97,7 @@ impl NavoWindow {
             .map_or_else(|| state.active_tab(), |pane| pane.active());
         if let Some(results) = self.browser.find_results(tab.id()) {
             let bar = PathBar::new(("path", pane.get()), location)
+                .bare()
                 .search(path_text(&results.query), results.running());
             return Some(bar.into_any_element());
         }
@@ -110,7 +111,9 @@ impl NavoWindow {
 
     fn path_bar(pane: PaneId, location: Location, cx: &mut Context<Self>) -> PathBar {
         let edit = cx.weak_entity();
-        let bar = PathBar::new(("path", pane.get()), location);
+        let bar = PathBar::new(("path", pane.get()), location)
+            .bare()
+            .parents_only();
         Self::wire_crumb_drops(bar, pane, cx)
             .on_navigate(
                 cx.listener(move |this: &mut Self, location: &Location, window, cx| {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::tokens::{Mode, SystemPalette, contrast_theme};
+use crate::tokens::{Mode, SystemPalette, Theme, contrast_theme};
 use gpui_kit::{black, rgb, white};
 
 #[test]

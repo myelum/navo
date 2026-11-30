@@ -28,7 +28,9 @@ fn name_of(entry: &FsEntry) -> Cow<'_, str> {
 
 fn kept(entry: &FsEntry, filter: &ViewFilter, scratch: &mut Scratch) -> bool {
     let name = name_of(entry);
-    if navo_core::brand::is_reserved_name(&name) || !is_visible(entry, filter) {
+    let is_internal =
+        navo_core::brand::is_reserved_name(&name) || crate::job::is_running_temporary(&name);
+    if is_internal || !is_visible(entry, filter) {
         return false;
     }
     filter

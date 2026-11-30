@@ -37,6 +37,7 @@ pub struct PathInput {
     on_cancel: Option<Cancel>,
     on_blur: Option<Cancel>,
     on_focused: Option<Focused>,
+    is_bare: bool,
 }
 
 impl PathInput {
@@ -49,7 +50,15 @@ impl PathInput {
             on_cancel: None,
             on_blur: None,
             on_focused: None,
+            is_bare: false,
         }
+    }
+
+    /// Drops the outer margins, for a pane's header line.
+    #[must_use]
+    pub fn bare(mut self) -> Self {
+        self.is_bare = true;
+        self
     }
 
     pub fn error(mut self, error: Option<SharedString>) -> Self {
@@ -216,8 +225,9 @@ impl RenderOnce for PathInput {
             .flex()
             .flex_col()
             .flex_none()
-            .mx(t.spacing.md)
-            .mb(t.spacing.sm)
+            .when(!self.is_bare, |input| {
+                input.mx(t.spacing.md).mb(t.spacing.sm)
+            })
             .gap(t.spacing.xs)
             .child(
                 div().h(t.spacing.path_height).flex().items_center().child(

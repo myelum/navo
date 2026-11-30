@@ -4,6 +4,7 @@ mod elide;
 mod keys;
 mod options;
 mod rows;
+mod sheet;
 mod summary;
 
 #[cfg(test)]
@@ -31,12 +32,14 @@ use crate::tokens::{self, Theme};
 pub use details::{DetailRow, Details};
 use keys::Keys;
 pub use options::{OptionItem, Options};
+pub use sheet::Destination;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// How many of [`ConfirmProps::lines`] the dialog lists; the rest are counted.
 pub const SHOWN_LINES: usize = 5;
-const LINE_CHARS: usize = 54;
+const LINE_CHARS: usize = 58;
+const TITLE_SIZE: f32 = 18.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConfirmProps {
@@ -81,6 +84,7 @@ pub struct ConfirmDialog {
     options: Option<Options>,
     on_pick: Option<options::PickHandler>,
     details: Option<Details>,
+    destination: Option<Destination>,
 }
 
 impl ConfirmDialog {
@@ -96,6 +100,7 @@ impl ConfirmDialog {
             options: None,
             on_pick: None,
             details: None,
+            destination: None,
         }
     }
 
@@ -218,21 +223,22 @@ fn spoken_label(
         .child(text)
 }
 
-fn heading(t: &Theme, props: &ConfirmProps) -> Div {
-    let color = if props.danger {
-        t.colors.mark
-    } else {
-        t.colors.accent
-    };
+/// The title, in the brand face. Only a risky question also gets a warning mark.
+fn heading(t: &Theme, props: &ConfirmProps, shown: Option<SharedString>) -> Div {
+    let warning = props
+        .danger
+        .then(|| icon(IconName::TriangleAlert, t.spacing.icon, t.colors.mark));
+    let shown = shown.unwrap_or_else(|| props.title.clone());
     div()
         .flex()
         .items_center()
         .gap(t.spacing.md)
-        .child(icon(IconName::TriangleAlert, t.spacing.icon, color))
+        .children(warning)
         .child(
-            label("title", props.title.clone())
+            spoken_label("title", shown, props.title.clone())
                 .font_family(t.typography.brand_font.clone())
-                .font_weight(FontWeight::SEMIBOLD),
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(TITLE_SIZE)),
         )
 }
 
@@ -251,7 +257,7 @@ fn paths(t: &Theme, props: &ConfirmProps) -> Div {
         .gap(t.spacing.xxs)
         .py(t.spacing.sm)
         .px(t.spacing.md)
-        .rounded(t.radii.md)
+        .rounded(t.radii.pane)
         .bg(t.colors.rail)
         .font_family(t.typography.mono_font.clone())
         .text_size(t.typography.small)
@@ -277,7 +283,14 @@ fn buttons(t: &Theme, props: &ConfirmProps, keys: &Rc<Keys>, window: &Window) ->
         .variant(variant)
         .disabled(!keys.can_confirm)
         .on_click(move |_, window, cx| confirm.confirm(window, cx));
+    // Enter presses the focused button, so the hint shows only while Confirm holds focus.
+    let confirm_button = if keys.confirm.is_focused(window) {
+        confirm_button.key_hint("Enter")
+    } else {
+        confirm_button
+    };
     let cancel_button = Button::new("cancel-button", "Cancel")
+        .key_hint("Esc")
         .on_click(move |_, window, cx| cancel.cancel(window, cx));
     div()
         .flex()
@@ -313,6 +326,7 @@ struct Parts {
     switch: Option<Choice>,
     details: Option<Details>,
     field: Option<Entity<TextFieldState>>,
+    destination: Option<Destination>,
 }
 
 /// The dialog body under the heading: paths, summary, rows, the details link and the buttons.
@@ -323,6 +337,7 @@ fn body(t: &Theme, parts: Parts, keys: &Rc<Keys>, window: &Window) -> Div {
         switch,
         details,
         field,
+        destination,
     } = parts;
     let link = details
         .as_ref()
@@ -334,6 +349,7 @@ fn body(t: &Theme, parts: Parts, keys: &Rc<Keys>, window: &Window) -> Div {
         .gap(t.spacing.xl)
         .child(paths(t, &props))
         .child(summary::summary_row(t, &props))
+        .children(destination.map(|to| sheet::destination_row(t, &to)))
         .children(options)
         .children(link)
         .children(rows::check_rows(
@@ -366,7 +382,9 @@ impl RenderOnce for ConfirmDialog {
             switch: self.switch.clone(),
             details: self.details.clone(),
             field: current.field.clone(),
+            destination: self.destination.clone(),
         };
+        let shown_title = parts.destination.as_ref().map(|to| to.heading.clone());
         let keys = Rc::new(keys::keys_for(self, &state, can_confirm, cx));
         let inner = match parts.details.as_ref().filter(|_| keys.details.open) {
             Some(details) => {
@@ -374,23 +392,18 @@ impl RenderOnce for ConfirmDialog {
             }
             None => Some(body(&t, parts, &keys, window).into_any_element()),
         };
-        keys::register(div().id(id).track_focus(&root), &keys)
+        let dialog = keys::register(div().id(id.clone()).track_focus(&root), &keys)
             .role(Role::AlertDialog)
             .aria_label(props.title.clone())
             .test_support()
             .flex()
             .flex_col()
             .gap(t.spacing.xl)
-            .w(px(460.))
-            .p(t.spacing.xxl)
-            .rounded(t.radii.lg)
-            .border_1()
-            .border_color(t.colors.line)
-            .bg(t.colors.surface)
             .text_color(t.colors.text)
             .font_family(t.typography.ui_font.clone())
             .text_size(t.typography.body)
-            .child(heading(&t, &props))
-            .children(inner)
+            .child(heading(&t, &props, shown_title))
+            .children(inner);
+        sheet::rise(&t, &id, sheet::surface(dialog, &t), cx)
     }
 }

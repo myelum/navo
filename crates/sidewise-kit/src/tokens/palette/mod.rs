@@ -79,8 +79,8 @@ pub(super) struct Tokens {
     pub info: Lch,
 }
 
-const KIND_HUES: [f32; 11] = [
-    262., 340., 45., 150., 25., 235., 165., 75., 300., 195., 120.,
+const KIND_HUES: [f32; 13] = [
+    262., 355., 50., 152., 25., 235., 165., 75., 300., 195., 120., 308., 196.,
 ];
 
 pub(super) fn tokens(theme: ColorTheme, mode: Mode) -> Tokens {
@@ -107,7 +107,7 @@ pub(super) fn colors(t: &Tokens) -> Colors {
         on_button: t.text.color(),
         accent: t.accent.color(),
         accent_text: t.accent_text.color(),
-        mark: lch(t.accent_text.l, t.danger.c, t.danger.h).color(),
+        mark: t.danger.color(),
         folder: t.warning.color(),
         kind_code: kind(0),
         kind_image: kind(1),
@@ -120,6 +120,8 @@ pub(super) fn colors(t: &Tokens) -> Colors {
         kind_audio: kind(8),
         kind_video: kind(9),
         kind_auto: kind(10),
+        kind_data: kind(11),
+        kind_text: kind(12),
         ok: t.success.color(),
         warn: t.warning.color(),
         terminal_background: t.bg.color(),

@@ -83,3 +83,20 @@ fn a_finished_checked_copy_counts_its_files_on_the_card(cx: &mut TestAppContext)
         "card text: {text}"
     );
 }
+
+#[gpui_kit::test]
+fn a_copy_names_the_item_and_shows_where_it_goes(cx: &mut TestAppContext) {
+    let (window, view) = dialog_after(cx, &["f5"]);
+    let target = view.read_with(cx, |view, _| {
+        let pending = view.browser.pending().expect("a pending plan");
+        pending.target.clone().expect("a target")
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let title = window.find("title");
+        assert!(title.label().is_some_and(|label| label.ends_with('?')));
+        let destination = window.find("destination");
+        assert_eq!(destination.label(), Some(target.as_str()));
+    })
+    .expect("window");
+}

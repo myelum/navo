@@ -11,11 +11,9 @@ use crate::format;
 use crate::tokens;
 
 mod chips;
-mod workspace;
 
 pub(crate) use chips::FindChip;
 use chips::{find_chip, marked_chip, marked_part, notice_text, quiet_note};
-pub use workspace::{WorkspaceButton, WorkspaceSummary};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ListingMark {
@@ -134,12 +132,12 @@ pub struct StatusBar {
     id: ElementId,
     props: StatusBarProps,
     notice: Option<StatusNotice>,
-    notice_action: Option<crate::primitives::Button>,
     note: Option<SharedString>,
     parts: FooterParts,
-    workspace: Option<WorkspaceButton>,
     find_chip: Option<FindChip>,
     summary: Option<SharedString>,
+    is_inline: bool,
+    quiet_marks: bool,
 }
 
 impl StatusBar {
@@ -148,13 +146,28 @@ impl StatusBar {
             id: id.into(),
             props,
             notice: None,
-            notice_action: None,
             note: None,
             parts: FooterParts::default(),
-            workspace: None,
             find_chip: None,
             summary: None,
+            is_inline: false,
+            quiet_marks: false,
         }
+    }
+
+    /// Draws the status inside a pane's title line: no bar of its own. The pane shows the
+    /// notice itself; the spoken label keeps it.
+    #[must_use]
+    pub fn inline(mut self) -> Self {
+        self.is_inline = true;
+        self
+    }
+
+    /// Leaves the marked totals to something else on screen; the spoken label keeps them.
+    #[must_use]
+    pub(crate) fn quiet_marks(mut self, quiet: bool) -> Self {
+        self.quiet_marks = quiet;
+        self
     }
 
     #[must_use]
@@ -191,22 +204,10 @@ impl StatusBar {
         self
     }
 
-    #[must_use]
-    pub(crate) fn notice_action(mut self, action: Option<crate::primitives::Button>) -> Self {
-        self.notice_action = action;
-        self
-    }
-
     /// A quiet note that fades in; a notice replaces it, so the two never stack.
     #[must_use]
     pub fn note(mut self, note: Option<SharedString>) -> Self {
         self.note = note;
-        self
-    }
-
-    #[must_use]
-    pub fn workspace(mut self, workspace: Option<WorkspaceButton>) -> Self {
-        self.workspace = workspace;
         self
     }
 
@@ -244,12 +245,14 @@ impl RenderOnce for StatusBar {
         let c = &t.colors;
         let props = self.props;
         let parts = self.parts;
+        let inline = self.is_inline;
         let (label, contents) = self.text();
         let more = parts.contents || props.mark.text().is_some() || parts.free_space;
         let hidden = props.hidden_text().filter(|_| parts.marked_totals);
         let note = self.note.filter(|_| self.notice.is_none());
         let still = cx.reduce_motion();
-        div()
+        let notice = self.notice.filter(|_| !inline);
+        let bar = div()
             .id(self.id)
             .role(Role::Status)
             .aria_label(label)
@@ -257,26 +260,34 @@ impl RenderOnce for StatusBar {
             .flex()
             .items_center()
             .gap(t.spacing.md)
-            .flex_none()
-            .h(t.spacing.status_height)
-            .px(t.spacing.xl)
             .text_size(t.typography.small)
-            .text_color(c.muted)
-            .border_t_1()
-            .border_color(t.surfaces.card_edge)
-            .when_some(self.notice, |d, notice| d.child(notice_text(t, notice)))
-            .children(self.notice_action)
+            .text_color(c.muted);
+        let bar = if inline {
+            bar.min_w_0().justify_end().text_color(c.faint)
+        } else {
+            bar.flex_none()
+                .h(t.spacing.status_height)
+                .px(t.spacing.xl)
+                .border_t_1()
+                .border_color(t.surfaces.card_edge)
+        };
+        bar.when_some(notice, |d, notice| d.child(notice_text(t, notice)))
             .when_some(note, |d, note| d.child(quiet_note(t, note, still)))
             .when_some(
-                props.marked_text().filter(|_| parts.marked_totals),
-                |d, marked| d.child(marked_chip(c.mark, marked, more || hidden.is_some())),
+                props
+                    .marked_text()
+                    .filter(|_| parts.marked_totals && !self.quiet_marks),
+                |d, marked| {
+                    let more = more || hidden.is_some();
+                    d.child(marked_chip(t.panes.mark_text, marked, more))
+                },
             )
             .when_some(hidden, |d, hidden| {
                 d.child(div().flex_none().child(marked_part(hidden, more)))
             })
             .child(
                 div()
-                    .flex_1()
+                    .when(!inline, |d| d.flex_1())
                     .min_w_0()
                     .truncate()
                     .when(parts.contents, |d| d.child(contents)),
@@ -288,7 +299,6 @@ impl RenderOnce for StatusBar {
                 d.child(div().flex_none().child(props.free_text()))
             })
             .when_some(self.find_chip, |d, chip| d.child(find_chip(t, chip)))
-            .children(self.workspace)
     }
 }
 

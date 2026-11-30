@@ -131,7 +131,7 @@ fn fetch_line(badge: &RepoBadge) -> String {
 }
 
 /// The tooltip: head line, `State: detail`, and for a root the fetch line.
-pub(super) fn tooltip(badge: &RepoBadge) -> String {
+pub(crate) fn tooltip(badge: &RepoBadge) -> String {
     let state = tr(state_id(badge.kind));
     let second = match detail(badge) {
         Some(detail) => t!("git-detail-state", state = state, detail = detail),

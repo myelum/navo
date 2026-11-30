@@ -3,7 +3,6 @@ use std::sync::Arc;
 use gpui_kit::Role;
 use gpui_kit::base::TestSupportExt;
 use navo_core::{Command, PaneId, Tab};
-use navo_fs::view::Rows;
 
 use super::NavoWindow;
 use super::chrome_state::Hidden;
@@ -14,20 +13,19 @@ use super::keys::{
     ShowHiddenPath, ShowHiddenTabs,
 };
 use super::list_columns::{column_keys, list_parts, user_widths};
-use super::status::footer_parts;
+use super::pane_header::HeaderParts;
+use super::pane_title::notice_strip;
+use super::selection_bar;
 use super::user_commands::user_command_keys;
 use crate::FocusHandle;
 use crate::file_list::{
     ClearFilter, FileList, FileListAction, FileListProps, FilterEdit, GoBack, OpenParent, OpenRow,
     Refresh, SwitchPane,
 };
-use crate::pane_chrome::{
-    PaneTabs, StateCard, card_footer, pane_card, path_segments, state_card, target_outline,
-};
+use crate::pane_chrome::{PaneTabs, StateCard, pane_card, path_segments, state_card};
 use crate::prelude::*;
 use crate::primitives::{Button, ButtonVariant, IconName, icon};
 use crate::settings::WindowParts;
-use crate::status_bar::{StatusBar, StatusBarProps};
 use crate::tokens;
 
 pub(super) fn title_of(tab: &Tab) -> SharedString {
@@ -117,6 +115,11 @@ impl NavoWindow {
         let inline_error = error
             .clone()
             .filter(|_| !folder_failed || compare.is_some());
+        let shows_files = !folder_failed && waited.is_none() && compare.is_none();
+        let bar = (has_cursor && shows_files)
+            .then(|| self.selection_bar(pane, (&status, chrome.list_width.get()), cx))
+            .flatten();
+        let foot = bar.as_ref().map(|_| px(selection_bar::COVERED));
         let list = match (compare, waited, error) {
             (Some(list), _, _) => list,
             (None, Some(waited), _) => Self::waiting_view(&waited, &focus, cx),
@@ -129,11 +132,17 @@ impl NavoWindow {
                 .column_widths(user_widths(&self.values))
                 .remember_width(chrome.list_width)
                 .lift_above(cover)
+                .covered_bottom(foot)
                 .into_any_element(),
         };
-        let marks = self.pane_marks(pane, window);
-        let header = self.pane_header(pane, marks, path.is_some(), cx);
-        let footer = self.pane_footer(pane, status, cx);
+        let (status, notice) = self.pane_status_line(pane, status, cx);
+        let status = status.quiet_marks(bar.is_some());
+        let parts = HeaderParts {
+            marks: self.pane_marks(pane, window),
+            path,
+            status: (!status.is_empty()).then_some(status),
+        };
+        let header = self.pane_header(pane, parts, cx);
         let body = Self::pane_keys(div().key_context(PANE), cx)
             .flex()
             .flex_col()
@@ -141,16 +150,15 @@ impl NavoWindow {
             .w_full()
             .min_w_0()
             .min_h_0()
-            .child(Self::pane_swap_header(pane, (header, path), cx))
+            .child(Self::pane_swap_header(pane, header, cx))
             .when_some(inline_error, |this, message| {
                 this.child(error_line(&t, pane, message))
             })
-            .child(list)
-            .children((!footer.is_empty()).then(|| card_footer(&t, is_active).child(footer)));
+            .child(floating_over(list, bar))
+            .children(notice.map(|notice| notice_strip(&t, pane, notice)));
         pane_card(("pane", pane.get()), self.card_label(pane), is_active, cx)
             .relative()
             .child(body)
-            .children(marks.is_target.then(|| target_outline(&t, pane.get())))
             .child(self.pane_swap_target(pane, window, cx))
             .into_any_element()
     }
@@ -218,40 +226,6 @@ impl NavoWindow {
                 },
             ))
             .into_any_element()
-    }
-
-    fn pane_footer(
-        &self,
-        pane: PaneId,
-        status: StatusBarProps,
-        cx: &mut Context<Self>,
-    ) -> StatusBar {
-        let is_active = self.browser.state().focused_pane() == pane;
-        let notice = self
-            .restart_wait_notice()
-            .or_else(|| self.status_notice())
-            .filter(|_| is_active);
-        let action = self.restart_notice_action(notice.as_ref(), cx);
-        StatusBar::new(("status", pane.get()), status)
-            .parts(footer_parts(WindowParts::of(&self.values)))
-            .notice(notice)
-            .notice_action(action)
-            .note(self.slow_drive_note(pane))
-            .workspace(is_active.then(|| self.workspace_button(cx)).flatten())
-            .find_chip(self.find_chip_for(pane, cx))
-            .summary(self.find_status(pane))
-    }
-
-    fn pane_status(&self, pane: PaneId, tab: &Tab, rows: &Rows) -> StatusBarProps {
-        StatusBarProps {
-            free_bytes: self.free_on_drive(pane),
-            mark: self.listing_mark(tab),
-            hidden_marks: self.browser.hidden_marks(tab.id()),
-            ..self
-                .totals
-                .borrow_mut()
-                .status_of(tab.id(), rows, tab.selection())
-        }
     }
 
     fn list_props(&self, pane: PaneId, tab: &Tab, is_active: bool) -> FileListProps {
@@ -497,4 +471,17 @@ pub(super) enum PaneStep {
     Next,
     Previous,
     Target,
+}
+
+/// The list with the selection bar floating over its foot.
+fn floating_over(list: AnyElement, bar: Option<AnyElement>) -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(list)
+        .children(bar)
 }

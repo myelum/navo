@@ -116,9 +116,14 @@ pub(super) fn reveal_tab(state: &mut AppState, tab: TabId) {
     }
 }
 
+/// A resize keeps the cursor on screen only when it was on screen before, so a view the user
+/// scrolled away from the cursor stays where it is.
 pub(super) fn page_rows_changed(state: &mut AppState, pane: PaneId, rows: u64) {
     if let Some(pane) = state.pane_mut(pane) {
+        let was_shown = pane.shows_cursor();
         pane.set_page_rows(rows);
-        pane.reveal_cursor();
+        if was_shown {
+            pane.reveal_cursor();
+        }
     }
 }

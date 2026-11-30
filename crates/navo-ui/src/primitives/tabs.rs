@@ -15,7 +15,7 @@ use super::fit::Fit;
 use super::popup_menu::{PopupMenu, note_items, popup_state};
 use crate::drag::Landing;
 use crate::file_list::DropPayload;
-use crate::tokens::{self, Theme};
+use crate::tokens;
 use more::{Hidden, more_tabs};
 use plan::{Budget, MIN_PINNED_TAB, plan};
 pub use tab::{TAB_STATUS_SIZE, Tab, TabStatus};
@@ -39,7 +39,6 @@ pub struct Tabs {
     landing: Landing<usize>,
     trailing: Option<(AnyElement, Pixels)>,
     menu: Option<Entity<PopupMenu>>,
-    bar: Option<Theme>,
 }
 
 impl Tabs {
@@ -57,17 +56,11 @@ impl Tabs {
             landing: Landing::default(),
             trailing: None,
             menu: None,
-            bar: None,
         }
     }
 
     pub(crate) fn menu(mut self, state: Entity<PopupMenu>) -> Self {
         self.menu = Some(state);
-        self
-    }
-
-    pub fn bar_theme(mut self, theme: Theme) -> Self {
-        self.bar = Some(theme);
         self
     }
 
@@ -143,7 +136,6 @@ struct Row {
     landing: Landing<usize>,
     trailing: Option<(AnyElement, Pixels)>,
     menu: Entity<PopupMenu>,
-    bar: Option<Theme>,
 }
 
 fn build_row(row: Row, width: Pixels, cx: &mut App) -> AnyElement {
@@ -157,7 +149,6 @@ fn build_row(row: Row, width: Pixels, cx: &mut App) -> AnyElement {
     let plan = plan(&pinned, row.selected, &budget);
     note_items(&row.menu, plan.shown.len() < count, cx);
     let t = tokens::current(cx);
-    let bar = row.bar.as_ref().unwrap_or(t);
     let (shown, hidden): (Vec<_>, Vec<_>) = row
         .tabs
         .into_iter()
@@ -172,7 +163,7 @@ fn build_row(row: Row, width: Pixels, cx: &mut App) -> AnyElement {
     let tabs = shown.into_iter().flat_map(|(index, tab)| {
         let is_selected = index == row.selected;
         let props = TabProps {
-            theme: if is_selected { t } else { bar },
+            theme: t,
             index,
             count,
             is_selected,
@@ -193,7 +184,7 @@ fn build_row(row: Row, width: Pixels, cx: &mut App) -> AnyElement {
                 .flex_none()
                 .w(px(1.))
                 .h(t.spacing.icon)
-                .bg(bar.surfaces.card_edge)
+                .bg(t.surfaces.card_edge)
                 .into_any_element()
         });
         [Some(render_tab(tab, props).into_any_element()), divider]
@@ -206,7 +197,7 @@ fn build_row(row: Row, width: Pixels, cx: &mut App) -> AnyElement {
             tabs: hidden,
             on_select: row.on_select.clone(),
         };
-        more_tabs(t, bar, hidden, cx)
+        more_tabs(t, hidden, cx)
     });
     div()
         .flex()
@@ -242,7 +233,6 @@ impl RenderOnce for Tabs {
             landing: self.landing,
             trailing: self.trailing,
             menu,
-            bar: self.bar,
         };
         div()
             .id(self.id)

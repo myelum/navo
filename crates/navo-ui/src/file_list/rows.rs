@@ -20,12 +20,18 @@ use crate::name_match::{Needle, Scratch};
 use crate::primitives::{ListScroll, RowSemantics, VirtualList};
 use crate::tokens::{self, Theme};
 
+/// What every visible row of one frame shares: the filter is parsed and the clock read once.
+struct Frame<'a> {
+    theme: &'a Theme,
+    needle: Option<Needle>,
+    scratch: RefCell<Scratch>,
+    now_ms: i64,
+    yesterday: String,
+}
+
 /// Builds the row at `index` from its entry, or None past the last row.
-fn render_row(
-    ctx: &Rc<ListContext>,
-    (theme, needle, scratch): (&Theme, Option<&Needle>, &RefCell<Scratch>),
-    index: usize,
-) -> Option<AnyElement> {
+fn render_row(ctx: &Rc<ListContext>, frame: &Frame, index: usize) -> Option<AnyElement> {
+    let theme = frame.theme;
     let entry = ctx.props.rows.get(index)?;
     let row = row_number(index);
     let display = entry.name.display();
@@ -39,11 +45,12 @@ fn render_row(
         parts: ctx.parts,
         widths: ctx.widths,
         is_find: ctx.find_results.is_some(),
-        needle,
+        needle: frame.needle.as_ref(),
         git: git_cell::slot(ctx, (entry, row)),
         note: note.as_ref(),
         display: &display,
-        scratch,
+        now: (frame.now_ms, &frame.yesterday),
+        scratch: &frame.scratch,
     };
     let (left, right, click) = (ctx.clone(), ctx.clone(), ctx.clone());
     let zones = (drop::grip(ctx, row), lasso::start_zone(ctx, row));
@@ -68,11 +75,15 @@ pub(super) fn render_rows(
 ) -> impl Fn(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static {
     let ctx = ctx.clone();
     move |range, _, cx| {
-        let theme = tokens::current(cx);
-        let needle = ctx.props.filter.as_deref().map(Needle::parse);
-        let scratch = RefCell::new(Scratch::default());
+        let frame = Frame {
+            theme: tokens::current(cx),
+            needle: ctx.props.filter.as_deref().map(Needle::parse),
+            scratch: RefCell::new(Scratch::default()),
+            now_ms: chrono::Utc::now().timestamp_millis(),
+            yesterday: navo_l10n::tr("files-date-yesterday"),
+        };
         range
-            .filter_map(|index| render_row(&ctx, (theme, needle.as_ref(), &scratch), index))
+            .filter_map(|index| render_row(&ctx, &frame, index))
             .collect()
     }
 }

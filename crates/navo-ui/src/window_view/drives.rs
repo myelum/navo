@@ -268,7 +268,12 @@ impl NavoWindow {
         self.drives.errors.insert(pane, (location, depth, message));
     }
 
-    pub(super) fn drive_pill(&self, pane: PaneId, is_shown: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn drive_pill(
+        &self,
+        pane: PaneId,
+        (is_shown, is_named): (bool, bool),
+        cx: &mut Context<Self>,
+    ) -> Div {
         let drive = self
             .current_drive(pane)
             .and_then(|index| self.drives.list.get(index).cloned());
@@ -282,6 +287,8 @@ impl NavoWindow {
             .is_some_and(|menu| menu.pane == pane);
         let this = cx.weak_entity();
         let pill = DrivePill::new(("drive-pill", pane.get()), drive)
+            .compact()
+            .named(is_named)
             .busy(is_busy)
             .open(is_open)
             .on_open(move |window, cx| {

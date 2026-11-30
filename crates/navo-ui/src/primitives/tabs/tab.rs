@@ -219,7 +219,7 @@ pub(super) fn render_tab(tab: Tab, props: TabProps) -> BaseTab {
         .flex_shrink(1.)
         .min_w(props.min_width)
         .overflow_hidden()
-        .rounded(t.radii.pill)
+        .rounded(t.radii.lg)
         .text_color(color)
         .when_some(tab.icon, |base, name| {
             base.child(icon(name, t.spacing.icon - px(1.), color))
@@ -255,14 +255,18 @@ pub(super) fn render_tab(tab: Tab, props: TabProps) -> BaseTab {
         });
     let base = measured(base, props.on_bounds, index);
     let base = props.landing.accept(base, (index, c.accent));
-    match (props.is_selected, props.is_highlighted) {
-        (false, _) => base.hover(|style| style.bg(c.hover)),
-        (true, true) => base
-            .font_weight(FontWeight::SEMIBOLD)
-            .bg(t.surfaces.current),
-        (true, false) => base
-            .font_weight(FontWeight::SEMIBOLD)
-            .bg(t.surfaces.field)
-            .shadow(inset_ring(t.surfaces.card_edge)),
+    if !props.is_selected {
+        return base.hover(|style| style.bg(c.hover));
     }
+    // The selected tab is raised; in contrast mode it takes the system selection instead.
+    let raised = if t.is_contrast && props.is_highlighted {
+        t.surfaces.current
+    } else {
+        c.surface
+    };
+    base.font_weight(FontWeight::MEDIUM)
+        .bg(raised)
+        .when(t.is_contrast && !props.is_highlighted, |tab| {
+            tab.shadow(inset_ring(t.surfaces.card_edge))
+        })
 }

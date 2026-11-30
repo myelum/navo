@@ -30,27 +30,25 @@ fn name_labels(cx: &mut TestAppContext, filter: Option<&str>) -> Vec<String> {
 
 #[gpui_kit::test]
 fn rows_show_the_same_names_with_and_without_a_filter(cx: &mut TestAppContext) {
-    let expected = ["[src]", "[tests]", "Cargo", "layout", "docs", ".env"];
+    let expected = ["src", "tests", "Cargo", "layout", "docs", ".env"];
     assert_eq!(name_labels(cx, None), expected);
     assert_eq!(name_labels(cx, Some("o")), expected);
 }
 
 #[test]
-fn a_filter_highlights_the_first_match_shifted_past_a_folder_bracket() {
+fn a_filter_highlights_the_first_match_in_the_shown_name() {
     let needle = Needle::parse("o");
     let mut scratch = Scratch::default();
-    let find = |full, len, is_folder, scratch: &mut Scratch| {
-        found_range(&needle, full, (len, is_folder), scratch)
-    };
-    assert_eq!(find("Cargo.toml", 5, false, &mut scratch), Some(4..5));
-    assert_eq!(find("docs", 6, true, &mut scratch), Some(2..3));
-    assert_eq!(find("src", 5, true, &mut scratch), None);
+    let find = |full, len, scratch: &mut Scratch| found_range(&needle, full, len, scratch);
+    assert_eq!(find("Cargo.toml", 5, &mut scratch), Some(4..5));
+    assert_eq!(find("docs", 4, &mut scratch), Some(1..2));
+    assert_eq!(find("src", 3, &mut scratch), None);
 }
 
 #[test]
 fn a_match_past_the_shown_text_is_no_highlight() {
     let needle = Needle::parse("toml");
-    let found = found_range(&needle, "Cargo.toml", (5, false), &mut Scratch::default());
+    let found = found_range(&needle, "Cargo.toml", 5, &mut Scratch::default());
     assert_eq!(found, None);
 }
 
@@ -60,7 +58,7 @@ fn one_scratch_reused_across_rows_finds_what_a_fresh_one_finds() {
     let names = ["äbc", "Straße", "xÄbx", "plain", "ÄÄB", ""];
     let mut shared = Scratch::default();
     for name in names {
-        let shown = (name.len(), false);
+        let shown = name.len();
         let fresh = found_range(&needle, name, shown, &mut Scratch::default());
         let reused = found_range(&needle, name, shown, &mut shared);
         assert_eq!(reused, fresh, "{name}");

@@ -153,7 +153,7 @@ fn the_main_window_asks_for_the_system_backdrop() {
 #[test]
 fn the_main_window_sets_the_minimum_size() {
     let options = main_window_options("Navo", WindowBounds::default());
-    assert_eq!(options.window_min_size, Some(size(px(480.), px(360.))));
+    assert_eq!(options.window_min_size, Some(size(px(800.), px(360.))));
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn restored_window_bounds_are_clamped_to_the_minimum_size() {
         size: size(px(300.), px(200.)),
     };
     let expected = Bounds {
-        size: size(px(480.), px(360.)),
+        size: size(px(800.), px(360.)),
         ..restored
     };
     for (bounds, expected) in [
@@ -207,10 +207,7 @@ fn the_title_bar_shows_the_icon_title_and_search(cx: &mut TestAppContext) {
         assert!(icon.visible());
         assert_eq!(icon.bounds().size, size(px(24.), px(24.)));
         let search = window.find("title-bar-search");
-        assert_eq!(
-            search.label(),
-            Some("Find anywhere: files, folders, commands")
-        );
+        assert_eq!(search.label(), Some("Search or run a command"));
         assert!(search.bounds().left() > title.bounds().right());
         assert_eq!(window.find("title-bar-search-key").label(), Some("Ctrl+K"));
     })
@@ -356,6 +353,41 @@ fn server_decorations_leave_the_window_buttons_to_the_window_manager(cx: &mut Te
         window.render_frame(cx);
         assert!(window.find("title-bar").visible());
         assert!(window.try_find("close").is_none());
+    })
+    .expect("window");
+}
+
+struct LeadingShell;
+
+impl Render for LeadingShell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::InteractiveElement as _;
+        use gpui_kit::base::TestSupportExt as _;
+
+        let block =
+            |id: &'static str, width: f32| div().id(id).test_support().w(px(width)).h(px(28.));
+        let bar = NavoTitleBar::new("Navo")
+            .menu_arrow(false)
+            .leading(block("leading-block", 200.))
+            .header(HeaderSearch::new())
+            .trailing(block("trailing-block", 90.));
+        div().size_full().flex().flex_col().child(bar)
+    }
+}
+
+#[gpui_kit::test]
+fn the_search_stays_centred_between_leading_and_trailing_content(cx: &mut TestAppContext) {
+    let window = open_view(cx, || LeadingShell);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("title-bar").bounds();
+        let search = window.find("title-bar-search").bounds();
+        let leading = window.find("leading-block").bounds();
+        let trailing = window.find("trailing-block").bounds();
+        let off_centre = f32::from(search.center().x - bar.center().x).abs();
+        assert!(off_centre <= 1., "search is {off_centre} px off centre");
+        assert!(leading.right() <= search.left());
+        assert!(search.right() <= trailing.left());
     })
     .expect("window");
 }

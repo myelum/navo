@@ -259,9 +259,7 @@ fn toggling_terminal_writes_modules_terminal_true_without_restart_note(cx: &mut 
 }
 
 #[gpui_kit::test]
-fn terminal_off_notice_turn_on_opens_settings_modules_with_terminal_switch_visible(
-    cx: &mut TestAppContext,
-) {
+fn terminal_off_notice_turn_on_enables_and_persists_terminal_module(cx: &mut TestAppContext) {
     let rig = open_modules_rig(cx, Values::default());
 
     cx.update_window(rig.window, |_, window, cx| {
@@ -281,10 +279,37 @@ fn terminal_off_notice_turn_on_opens_settings_modules_with_terminal_switch_visib
         window.render_frame(cx);
     })
     .expect("navo window");
+    cx.run_until_parked();
+
+    assert!(
+        rig.view.read_with(cx, |view, _| view.is_terminal_open()),
+        "Turn on must enable the terminal module and open the drawer directly"
+    );
+    let (reloaded, _) = SettingsStore::load(&rig.settings_path);
+    assert!(
+        reloaded.current().modules.is_on("terminal"),
+        "Turn on in the terminal-off notice must persist [modules] terminal = true"
+    );
+}
+
+#[gpui_kit::test]
+fn opening_settings_at_module_terminal_selects_terminal_switch_on_modules_page(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_modules_rig(cx, Values::default());
+
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        rig.view.update(cx, |view, cx| {
+            view.open_settings_at(Field::ModuleTerminal, window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .expect("navo window");
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
 
-    let settings = settings_window(cx, rig.window).expect("Turn on… must open Settings");
+    let settings = settings_window(cx, rig.window).expect("open_settings_at must open Settings");
     let modules_idx = modules_section_index(cx, settings)
         .expect("Modules must be a live section tab in Settings nav");
     let terminal_row = Field::ModuleTerminal.index();
@@ -294,13 +319,13 @@ fn terminal_off_notice_turn_on_opens_settings_modules_with_terminal_switch_visib
         assert_eq!(
             window.find(("settings-section", modules_idx)).selected(),
             Some(true),
-            "Turn on… must open Settings directly on the Modules page"
+            "open_settings_at(ModuleTerminal) must open Settings directly on the Modules page"
         );
         let row = window.find(("settings-row", terminal_row));
         assert_eq!(
             row.selected(),
             Some(true),
-            "Terminal row must be selected when opened from Turn on…"
+            "Terminal row must be selected when opened at ModuleTerminal"
         );
         let switch = window
             .within(("settings-row", terminal_row))
@@ -316,7 +341,7 @@ fn terminal_off_notice_turn_on_opens_settings_modules_with_terminal_switch_visib
     let (reloaded, _) = SettingsStore::load(&rig.settings_path);
     assert!(
         reloaded.current().modules.is_on("terminal"),
-        "pressing Space after Turn on… must enable [modules] terminal = true"
+        "pressing Space on the Terminal switch must enable [modules] terminal = true"
     );
 }
 

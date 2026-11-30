@@ -1,5 +1,6 @@
-//! Lifts the rows above the modifier-hint drawer, and holds that offset while the button that
-//! started a press is down, so the press and its release always land on the same row.
+//! Lifts the rows above the modifier-hint drawer or a bar over the list's foot, and holds that
+//! offset while the button that started a press is down, so the press and its release always
+//! land on the same row.
 
 use std::rc::Rc;
 
@@ -17,13 +18,21 @@ impl FileList {
         self.cover = cover;
         self
     }
+
+    /// Keeps the cursor above something that covers the last `height` of the list.
+    #[must_use]
+    pub fn covered_bottom(mut self, height: Option<Pixels>) -> Self {
+        self.covered_bottom = height;
+        self
+    }
 }
 
-/// Returns the lift in pixels for the cursor row under `cover`; the last lift while a button is
-/// held. An inactive window lets a held lift go, since its release may never arrive.
+/// Returns the lift in pixels for the cursor row under `cover` or the covered foot; the last
+/// lift while a button is held. An inactive window lets a held lift go, since its release may
+/// never arrive.
 pub(super) fn lift_for(
     state: &Entity<ListState>,
-    (cursor, cover): (u64, Option<Cover>),
+    (cursor, cover, foot): (u64, Option<Cover>, Option<Pixels>),
     row_height: Pixels,
     (window, cx): (&Window, &mut App),
 ) -> Pixels {
@@ -34,21 +43,37 @@ pub(super) fn lift_for(
     if is_held {
         state.update(cx, |state, _| state.lift_held = None);
     }
-    let lift = cover.map_or(px(0.), |cover| {
-        let state = state.read(cx);
-        let Some(list) = state.list_bounds else {
-            return px(0.);
-        };
-        let top = row_number(state.scroll.top_row(row_height));
-        let Some(above) = cursor.checked_sub(top) else {
-            return px(0.);
-        };
-        let bottom = list.origin.y + row_height * (above + 1) as f32;
-        let rows = rows_to_lift(bottom, cover, row_height).min(row_index(above));
-        row_height * rows as f32
-    });
+    let lift = lift_under(state.read(cx), (cursor, cover, foot), row_height);
     state.update(cx, |state, _| state.lift = lift);
     lift
+}
+
+fn lift_under(
+    state: &ListState,
+    (cursor, cover, foot): (u64, Option<Cover>, Option<Pixels>),
+    row_height: Pixels,
+) -> Pixels {
+    let Some(list) = state.list_bounds else {
+        return px(0.);
+    };
+    let foot = foot.map(|height| Cover {
+        top: list.bottom() - height,
+        gap: px(0.),
+    });
+    let Some(cover) = cover.into_iter().chain(foot).min_by(|a, b| {
+        a.top
+            .partial_cmp(&b.top)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    }) else {
+        return px(0.);
+    };
+    let top = row_number(state.scroll.top_row(row_height));
+    let Some(above) = cursor.checked_sub(top) else {
+        return px(0.);
+    };
+    let bottom = list.origin.y + row_height * (above + 1) as f32;
+    let rows = rows_to_lift(bottom, cover, row_height).min(row_index(above));
+    row_height * rows as f32
 }
 
 pub(super) fn lifted(list: impl IntoElement, lift: Pixels) -> impl IntoElement {

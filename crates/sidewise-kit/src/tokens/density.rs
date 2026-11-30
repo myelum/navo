@@ -35,19 +35,21 @@ pub struct Rows {
     pub inset: Pixels,
 }
 
+/// File rows by density. They are taller than the text rows of `Spacing::row_height`, which
+/// the dense compare and hex views keep.
 pub(super) fn rows(density: Density, spacing: &Spacing) -> Rows {
     match density {
         Density::Compact => Rows {
-            height: px(20.),
-            inset: spacing.md,
+            height: px(24.),
+            inset: spacing.sm,
         },
         Density::Normal => Rows {
-            height: spacing.row_height,
-            inset: spacing.lg,
+            height: px(28.),
+            inset: spacing.md,
         },
         Density::Comfortable => Rows {
-            height: px(30.),
-            inset: spacing.xl,
+            height: px(32.),
+            inset: spacing.lg,
         },
     }
 }

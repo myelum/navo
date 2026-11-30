@@ -237,7 +237,7 @@ pub(crate) fn hidden_crumbs(
         .collect();
     let widths = Widths {
         crumbs: &crumbs,
-        separator: CHEVRON + f32::from(t.spacing.xxs) * 2.,
+        separator: super::path_bar::separator_width(t),
         ellipsis: text_width(window, t, &ELLIPSIS.into(), (size, FontWeight::NORMAL)),
     };
     if available > 0. {

@@ -25,7 +25,7 @@ pub(super) fn label(by: SortBy) -> &'static str {
         SortBy::Name => "Name",
         SortBy::Ext => "Ext",
         SortBy::Size => "Size",
-        SortBy::Date => "Date",
+        SortBy::Date => "Modified",
     }
 }
 
@@ -111,6 +111,11 @@ fn arrow_slot(t: &Theme, sorted: &Sorted, is_active: bool) -> Div {
 fn cell(t: &Theme, column: Column, sorted: &Sorted, ctx: &Rc<ListContext>) -> impl IntoElement {
     let is_active = sorted.marks(&column);
     let right = matches!(column.by, SortBy::Size | SortBy::Date);
+    let ink = if is_active {
+        t.colors.muted
+    } else {
+        t.colors.faint
+    };
     let by = column.by;
     let width = ctx.widths.of(by);
     let handle = width.map(|_| resize::handle(t, by, ctx));
@@ -131,11 +136,12 @@ fn cell(t: &Theme, column: Column, sorted: &Sorted, ctx: &Rc<ListContext>) -> im
             Some(width) => cell.w(width).flex_none(),
             None => cell.flex_1().min_w_0(),
         })
-        .when(right, |cell| cell.justify_end())
-        .when(is_active, |cell| {
-            cell.text_color(t.colors.text)
-                .font_weight(FontWeight::SEMIBOLD)
+        // The Name column holds the rows' icon too, so its label starts after it.
+        .when(by == SortBy::Name && ctx.parts.icons, |cell| {
+            cell.pl(check_column(t) + t.spacing.md)
         })
+        .when(right, |cell| cell.justify_end())
+        .text_color(ink)
         .on_click(move |_, window, cx| ctx.act(FileListAction::Sort(by), window, cx))
         .child(
             div()
@@ -151,14 +157,16 @@ fn cell(t: &Theme, column: Column, sorted: &Sorted, ctx: &Rc<ListContext>) -> im
 }
 
 pub(super) fn header(t: &Theme, sort: SortKey, ctx: &Rc<ListContext>) -> Div {
-    let c = &t.colors;
     let all = columns_of();
     let sorted = Sorted::of(sort, &all, ctx.parts);
     columns(t)
         .flex_none()
-        .h(t.spacing.row_height)
-        .text_size(t.typography.small)
-        .text_color(c.muted)
+        .h(t.spacing.row_height + t.spacing.xxs)
+        .mb(t.spacing.xs)
+        .border_b_1()
+        .border_color(t.colors.line)
+        .text_size(t.typography.tiny + px(0.5))
+        .font_weight(FontWeight::SEMIBOLD)
         .child(div().w(check_column(t)).flex_none())
         .child(cell(t, all[0], &sorted, ctx))
         .when(ctx.find_results.is_some(), |header| {

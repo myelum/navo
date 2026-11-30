@@ -11,9 +11,9 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, Size, Styled, TitlebarOptions, Window, WindowBounds, WindowOptions,
-    div, px, size, transparent_black,
+    AnyElement, App, ClickEvent, Decorations, InteractiveElement, IntoElement, ParentElement,
+    Pixels, RenderOnce, SharedString, Size, Styled, TitlebarOptions, Window, WindowBounds,
+    WindowOptions, div, px, size, transparent_black,
 };
 
 use crate::primitives::{IconButton, IconName};
@@ -37,7 +37,7 @@ pub fn window_options(title: impl Into<SharedString>) -> WindowOptions {
     }
 }
 
-const MAIN_WINDOW_MIN_SIZE: (f32, f32) = (480., 360.);
+const MAIN_WINDOW_MIN_SIZE: (f32, f32) = (800., 360.);
 
 fn main_window_min_size() -> Size<Pixels> {
     size(px(MAIN_WINDOW_MIN_SIZE.0), px(MAIN_WINDOW_MIN_SIZE.1))
@@ -68,6 +68,9 @@ pub struct NavoTitleBar {
     height: Option<Pixels>,
     header: Vec<AnyElement>,
     inline_header: Option<AnyElement>,
+    /// Content right after the brand; the first header item then centres between it and the
+    /// trailing controls.
+    leading: Option<AnyElement>,
     header_inset: Pixels,
     trailing: Vec<AnyElement>,
     is_on_mica: bool,
@@ -87,6 +90,7 @@ impl NavoTitleBar {
             height: None,
             header: Vec::new(),
             inline_header: None,
+            leading: None,
             header_inset: px(CENTRE_INSET),
             trailing: Vec::new(),
             is_on_mica: false,
@@ -114,6 +118,14 @@ impl NavoTitleBar {
     #[must_use]
     pub fn inline_header(mut self, content: impl IntoElement) -> Self {
         self.inline_header = Some(content.into_any_element());
+        self
+    }
+
+    /// Render `content` after the brand (Navo's workspace pills). The first header item stays
+    /// centred on the window while both sides fit; a wider side pushes it, never overlaps it.
+    #[must_use]
+    pub fn leading(mut self, content: impl IntoElement) -> Self {
+        self.leading = Some(content.into_any_element());
         self
     }
 
@@ -175,6 +187,79 @@ impl NavoTitleBar {
 }
 
 const CENTRE_INSET: f32 = 180.;
+/// The width of one of gpui-component's caption buttons, which follow the bar's content.
+const CAPTION_WIDTH: f32 = 34.;
+
+/// How much width the caption buttons take, mirroring gpui-component's own choice of which
+/// ones it draws.
+fn caption_width(window: &Window) -> Pixels {
+    if cfg!(target_os = "macos") {
+        return px(0.);
+    }
+    if cfg!(target_os = "linux")
+        && !matches!(window.window_decorations(), Decorations::Client { .. })
+    {
+        return px(0.);
+    }
+    let supported = window.window_controls();
+    let count = 1 + u8::from(supported.minimize) + u8::from(supported.maximize);
+    px(CAPTION_WIDTH * f32::from(count))
+}
+
+/// The brand, the leading content, the centre and the trailing controls in one row that may
+/// shrink below its content, so a short window squeezes the centre and never the caption buttons.
+fn row(columns: impl IntoIterator<Item = AnyElement>) -> impl IntoElement {
+    // A zero width that grows: the component's bar never shrinks below its children's content,
+    // so the row must not count its content towards that.
+    div()
+        .flex()
+        .flex_grow(1.)
+        .w_0()
+        .h_full()
+        .overflow_hidden()
+        .items_center()
+        .children(columns)
+}
+
+/// The brand and the leading content. Its basis carries the caption buttons' width, so both
+/// sides of the centre end up equal on the whole window, not just on the bar.
+fn start_column(
+    brand: impl IntoElement,
+    leading: AnyElement,
+    captions: Pixels,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .flex_basis(captions)
+        .items_center()
+        .child(brand)
+        .child(held(leading))
+}
+
+fn middle_column(item: AnyElement) -> impl IntoElement {
+    div()
+        .id("title-bar-header")
+        .test_support()
+        .flex()
+        .min_w_0()
+        .overflow_hidden()
+        .child(held(item))
+}
+
+fn end_column(t: &Theme, items: impl Iterator<Item = AnyElement>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .flex_basis(px(0.))
+        .justify_end()
+        .items_center()
+        .gap(t.spacing.xxs)
+        // The same as the bar's left padding, so the search stays centred.
+        .mr(t.spacing.md)
+        .flex_shrink_0()
+        .children(items.map(held))
+}
 
 fn held(item: AnyElement) -> impl IntoElement {
     div().flex().min_w_0().occlude().child(item)
@@ -279,8 +364,20 @@ impl RenderOnce for NavoTitleBar {
             })
             .relative();
         let trailing = items.chain(self.trailing);
-        let bar = match self.inline_header {
-            Some(inline) => bar.child(
+        let bar = match (self.leading, self.inline_header) {
+            (Some(leading), _) => {
+                let start = start_column(brand, leading, caption_width(window));
+                let columns = [
+                    Some(start.into_any_element()),
+                    centre.map(|item| middle_column(item).into_any_element()),
+                    Some(end_column(t, trailing).into_any_element()),
+                ];
+                bar.child(row(columns.into_iter().flatten()))
+                    .when_some(self.on_minimize, |bar, (label, handler)| {
+                        bar.child(held(minimize_button(label, handler)))
+                    })
+            }
+            (None, Some(inline)) => bar.child(
                 shrinking_row()
                     .child(brand)
                     .child(inline_header_area(t, inline))
@@ -289,7 +386,7 @@ impl RenderOnce for NavoTitleBar {
                         row.child(held_fixed(minimize_button(label, handler)))
                     }),
             ),
-            None => bar
+            (None, None) => bar
                 .child(brand)
                 .children(centre.map(|item| centre_area(t, item, self.header_inset)))
                 .child(header_area(t, trailing, true))

@@ -692,5 +692,5 @@ terminal-title-button = Terminal
 terminal-title-button-tip = Show or hide the terminal (Ctrl+~)
 terminal-off-title = The terminal module is off
 terminal-off-body = Turn the module on to get a terminal in the drawer, side panel or its own window. It costs nothing while off.
-terminal-off-turn-on = Turn on…
+terminal-off-turn-on = Turn on
 terminal-off-dismiss = Dismiss

@@ -10,6 +10,7 @@ mod find;
 mod git;
 mod kit;
 mod light_dark;
+mod panes;
 mod surfaces;
 mod terminal;
 
@@ -112,6 +113,7 @@ fn radius_sizes(radii: Radii) -> Vec<(&'static str, Pixels)> {
         keycap,
         sheet,
         job_card,
+        pane,
     } = radii;
     vec![
         ("radius_xs", xs),
@@ -124,6 +126,7 @@ fn radius_sizes(radii: Radii) -> Vec<(&'static str, Pixels)> {
         ("radius_keycap", keycap),
         ("radius_sheet", sheet),
         ("radius_job_card", job_card),
+        ("radius_pane", pane),
     ]
 }
 
@@ -421,12 +424,12 @@ fn memory_kind_colours_meet_their_contrast_in_both_themes() {
 }
 
 #[test]
-fn normal_density_keeps_todays_rows() {
+fn normal_density_gives_file_rows_28_px_while_text_rows_stay_24() {
     let theme = Theme::new(Mode::Light);
     assert_eq!(theme.density, Density::Normal);
-    assert_eq!(theme.rows.height, theme.spacing.row_height);
-    assert_eq!(theme.rows.height, px(24.));
-    assert_eq!(theme.rows.inset, theme.spacing.lg);
+    assert_eq!(theme.spacing.row_height, px(24.));
+    assert_eq!(theme.rows.height, px(28.));
+    assert_eq!(theme.rows.inset, theme.spacing.md);
 }
 
 #[test]

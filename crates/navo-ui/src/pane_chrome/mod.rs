@@ -23,8 +23,8 @@ use gpui_kit::{
 use navo_core::Command;
 
 pub use card::{
-    PaneMarks, StateCard, card_footer, card_header, card_shadow, marked_header, marker_tag,
-    on_accent, pane_card, state_card, target_keys, target_outline,
+    PaneMarks, StateCard, card_header, card_shadow, number_badge, pane_card, state_card,
+    target_keys, target_pill,
 };
 pub(crate) use crumb_menu::{CHEVRON, hidden_crumbs};
 pub use drive_menu::{DriveMenu, DriveMenuEvent, drive_for_key};
@@ -59,7 +59,6 @@ pub struct PaneTabs {
     on_menu: Option<MenuHandler>,
     active: usize,
     is_highlighted: bool,
-    is_on_accent: bool,
     on_command: Option<CommandHandler>,
     landing: Landing<usize>,
     on_bounds: Option<BoundsHandler>,
@@ -80,7 +79,6 @@ impl PaneTabs {
             pinned_tabs: Vec::new(),
             on_menu: None,
             is_highlighted: false,
-            is_on_accent: false,
             on_command: None,
             landing: Landing::default(),
             on_bounds: None,
@@ -113,11 +111,6 @@ impl PaneTabs {
 
     pub fn highlighted(mut self, is_highlighted: bool) -> Self {
         self.is_highlighted = is_highlighted;
-        self
-    }
-
-    pub fn on_accent(mut self, is_on_accent: bool) -> Self {
-        self.is_on_accent = is_on_accent;
         self
     }
 
@@ -183,7 +176,6 @@ fn new_tab_button(t: &tokens::Theme, handler: Option<CommandHandler>) -> impl In
 impl RenderOnce for PaneTabs {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens::current(cx);
-        let bar = self.is_on_accent.then(|| on_accent(t));
         let tabs = self.titles.into_iter().enumerate().map(|(index, title)| {
             let glyph = if self.search_tabs.contains(&index) {
                 IconName::Search
@@ -194,15 +186,14 @@ impl RenderOnce for PaneTabs {
                 .icon(glyph)
                 .pinned(self.pinned_tabs.contains(&index))
         });
-        let plus = new_tab_button(bar.as_ref().unwrap_or(t), self.on_command.clone());
+        let plus = new_tab_button(t, self.on_command.clone());
         let mut tabs = Tabs::new(self.id, tabs)
             .selected(self.active)
             .highlighted(self.is_highlighted)
             .trailing(plus, t.spacing.tab_height)
             .when_some(self.menu, Tabs::menu)
             .on_bounds(self.on_bounds)
-            .on_menu(self.on_menu)
-            .when_some(bar, Tabs::bar_theme);
+            .on_menu(self.on_menu);
         tabs.set_landing(self.landing);
         let Some(handler) = self.on_command else {
             return tabs;

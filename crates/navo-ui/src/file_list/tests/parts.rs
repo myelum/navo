@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 
 use super::{open_list, props, sample_rows};
-use crate::file_list::row::name_text;
+use crate::file_list::row::name_parts;
 use crate::file_list::{FileList, FileListProps, ListParts, SortBy, SortKey};
 use crate::test_window::open;
 
@@ -114,8 +114,17 @@ fn sorting_by_a_shown_column_adds_no_note(cx: &mut TestAppContext) {
 
 #[test]
 fn names_carry_their_extension_once_the_ext_column_is_hidden() {
-    assert_eq!(name_text(("report", "txt"), false, true), "report");
-    assert_eq!(name_text(("report", "txt"), false, false), "report.txt");
-    assert_eq!(name_text(("Makefile", ""), false, false), "Makefile");
-    assert_eq!(name_text(("src", ""), true, false), "[src]");
+    assert_eq!(
+        name_parts(("report", "txt"), false, true),
+        ("report", String::new())
+    );
+    assert_eq!(
+        name_parts(("report", "txt"), false, false),
+        ("report", ".txt".to_owned())
+    );
+    assert_eq!(
+        name_parts(("Makefile", ""), false, false),
+        ("Makefile", String::new())
+    );
+    assert_eq!(name_parts(("src", ""), true, false), ("src", String::new()));
 }

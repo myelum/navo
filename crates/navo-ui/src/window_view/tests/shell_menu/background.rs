@@ -64,7 +64,8 @@ impl Rig {
         cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
             let list = window.find(("list", pane.get())).bounds();
-            point(list.center().x, list.bottom() - px(12.))
+            // Beside the selection bar, which sits over the middle of the list's foot.
+            point(list.left() + px(20.), list.bottom() - px(12.))
         })
         .expect("window")
     }

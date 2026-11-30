@@ -22,6 +22,7 @@ pub fn contrast_theme(base: &Theme, p: &SystemPalette) -> Theme {
     theme.colors = contrast_colors(p);
     theme.terminal = TerminalColors::follow(theme.mode, &theme.colors);
     theme.surfaces = contrast_surfaces(p);
+    theme.panes = super::panes::contrast_panes(p);
     theme.shadows = contrast_shadows(p);
     theme.marks = super::MarkColors {
         fills: [p.window; 8],
@@ -98,6 +99,8 @@ fn contrast_colors(p: &SystemPalette) -> super::Colors {
         kind_audio: p.window_text,
         kind_video: p.window_text,
         kind_auto: p.window_text,
+        kind_data: p.window_text,
+        kind_text: p.window_text,
         ok: p.window_text,
         warn: p.window_text,
         terminal_background: p.window,
@@ -184,12 +187,17 @@ impl Theme {
             kind_audio: color,
             kind_video: color,
             kind_auto: color,
+            kind_data: color,
+            kind_text: color,
             rail: c.selection,
             ..*c
         };
         theme.surfaces.tile = c.selection;
         theme.surfaces.tile_edge = color;
         theme.surfaces.card_ring = color;
+        theme.panes.folder = color;
+        theme.panes.folder_back = color;
+        theme.panes.mark_text = color;
         theme.git = super::GitColors::uniform(color);
         std::borrow::Cow::Owned(theme)
     }

@@ -35,6 +35,11 @@ job-delete-retained-help = Kept in Recently deleted for { $days ->
 job-retention-changed = This delete can no longer run as you confirmed it. Nothing was deleted. Check the retention settings, then delete again.
 job-queued = Queued
 job-verify-switch = Verify after copy
+job-sheet-copy-one = Copy “{ $name }”
+job-sheet-copy-many = Copy { $items }
+job-sheet-move-one = Move “{ $name }”
+job-sheet-move-many = Move { $items }
+job-sheet-to = To
 job-verifying = Verifying…
 job-verified = Done · Verified { $count ->
     [one] { $files } file

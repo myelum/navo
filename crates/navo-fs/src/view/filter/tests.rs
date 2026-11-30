@@ -139,3 +139,22 @@ fn wide_names_fall_back_to_the_lossless_text_form() {
         [0]
     );
 }
+
+#[test]
+fn a_running_jobs_temporaries_stay_out_until_it_ends() {
+    let rows = [
+        entry("report.txt", false, false),
+        entry(".navo-part-live1-0", false, false),
+        entry(".navo-part-other-0", false, false),
+    ];
+    let filter = ViewFilter {
+        needle: None,
+        show_hidden: true,
+        show_system: true,
+    };
+    let kept = || filter_all(&rows, &filter, &CancelToken::new()).unwrap();
+    let running = crate::job::Running::new("live1");
+    assert_eq!(kept(), [0, 2]);
+    drop(running);
+    assert_eq!(kept(), [0, 1, 2]);
+}

@@ -72,7 +72,7 @@ fn a_right_click_moves_the_cursor_then_toggles_the_row(cx: &mut TestAppContext) 
 fn the_wheel_sends_the_new_top_row(cx: &mut TestAppContext) {
     let (window, harness) = open_list(cx, props(generated_rows(1_000)));
     cx.update_window(window, |_, window, cx| {
-        let ten_rows = ScrollDelta::Pixels(point(px(0.), px(-240.)));
+        let ten_rows = ScrollDelta::Pixels(point(px(0.), px(-280.)));
         window.within("left").scroll("list", ten_rows, cx);
     })
     .expect("window");
@@ -129,7 +129,7 @@ fn page_rows_follow_the_list_height(cx: &mut TestAppContext) {
     cx.update_window(window, |_, window, cx| window.render_frame(cx))
         .expect("window");
     let pages = harness.read_with(cx, |harness, _| harness.page_rows.clone());
-    assert_eq!(pages, [19, 10]);
+    assert_eq!(pages, [16, 8]);
 }
 
 #[gpui_kit::test]

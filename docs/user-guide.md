@@ -309,6 +309,8 @@ Some drives cannot keep deleted files. Navo tells you before it deletes, and the
 | Hex | `3` | The raw bytes |
 | Rich | `5` | A readable view of the file type, such as Markdown, tables, trees, images, PDF, ELF and MAP files |
 
+In table views and while you type or edit, hold `Alt`: `Alt+1`, `Alt+3` and `Alt+5`.
+
 - `Esc` closes the viewer.
 - `N` and `P` move to the next and previous file.
 - `Ctrl+G` goes to a line.
@@ -584,7 +586,7 @@ A profile holds your settings, your clipboard history and your data. Navo picks 
 - `Ctrl+F3`, `Ctrl+F4`, `Ctrl+F5` and `Ctrl+F6` sort the list.
 - `Shift+F4` edits with another program. `Shift+F6` renames.
 - Right-drag paints marks.
-- In the viewer, `1`, `3` and `5` switch between text, hex and rich view.
+- In the viewer, `1`, `3` and `5` switch between text, hex and rich view. In tables and while editing, use `Alt` with them.
 
 ### What differs
 

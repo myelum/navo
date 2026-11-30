@@ -186,11 +186,9 @@ fn a_folder_inside_a_zip_reads_as_a_path(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(tail, ["docs", "bundle.zip"]);
     assert_eq!(crumbs[crumbs.len() - 2].location, root);
+    // The crumbs stop at the parent; the title above names the folder itself.
     let shown = crumb_labels(cx, window, pane.get());
-    assert!(
-        shown.ends_with(&["bundle.zip".into(), "docs".into()]),
-        "{shown:?}"
-    );
+    assert!(shown.ends_with(&["bundle.zip".into()]), "{shown:?}");
     assert!(!shown.iter().any(|c| c.contains(['%', '#'])), "{shown:?}");
 }
 

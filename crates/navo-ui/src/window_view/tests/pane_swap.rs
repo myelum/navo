@@ -6,7 +6,8 @@ use gpui_kit::{
 };
 use navo_core::{Command, Location, PaneId, Tiles, apply};
 
-use super::{fake, open_options_sized, options_for, press, settle, two_panes};
+use super::{fake, open_options_sized, options_for, press, settle, switched_on, two_panes};
+use crate::settings::Field;
 use crate::test_pointer::{click, dispatch, down, moved, shift, up};
 use crate::tokens::{self, Mode};
 use crate::window_view::NavoWindow;
@@ -36,7 +37,8 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     )
     .expect("destination");
     state.focus_number(1).expect("first pane");
-    let (window, view) = open_options_sized(cx, options_for(fs, state), px(1280.));
+    let options = switched_on(options_for(fs, state), Field::WindowTabsWithOne);
+    let (window, view) = open_options_sized(cx, options, px(1280.));
     VisualTestContext::from_window(window, cx).simulate_resize(size(px(1280.), px(800.)));
     cx.run_until_parked();
     let panes = view.read_with(cx, |view, _| view.core_layout().unwrap().numbered());

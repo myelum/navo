@@ -22,6 +22,8 @@ const USAGE_HEIGHT: f32 = 2.;
 const DIMMED: f32 = 0.55;
 const LABEL_WIDTH: f32 = 96.;
 const GLYPH: f32 = 14.;
+const COMPACT_GLYPH: f32 = 12.;
+const COMPACT_HEIGHT: f32 = 20.;
 
 #[derive(IntoElement)]
 pub struct DrivePill {
@@ -29,6 +31,8 @@ pub struct DrivePill {
     drive: Option<DriveInfo>,
     is_busy: bool,
     is_open: bool,
+    is_compact: bool,
+    is_named: bool,
     on_open: Option<OpenHandler>,
     landing: Landing<Location>,
 }
@@ -40,6 +44,8 @@ impl DrivePill {
             drive,
             is_busy: false,
             is_open: false,
+            is_compact: false,
+            is_named: true,
             on_open: None,
             landing: Landing::default(),
         }
@@ -54,6 +60,20 @@ impl DrivePill {
     #[must_use]
     pub fn open(mut self, is_open: bool) -> Self {
         self.is_open = is_open;
+        self
+    }
+
+    /// A quiet, ringless pill that fits a pane's header line.
+    #[must_use]
+    pub fn compact(mut self) -> Self {
+        self.is_compact = true;
+        self
+    }
+
+    /// Whether the face names the drive. Beside crumbs that start at the drive it does not.
+    #[must_use]
+    pub fn named(mut self, is_named: bool) -> Self {
+        self.is_named = is_named;
         self
     }
 
@@ -104,8 +124,17 @@ pub(super) fn status_value(drive: &DriveInfo, is_busy: bool) -> &'static str {
     }
 }
 
-fn face(t: &Theme, drive: Option<&DriveInfo>, is_busy: bool) -> Div {
+fn face(
+    t: &Theme,
+    drive: Option<&DriveInfo>,
+    (is_busy, is_compact, is_named): (bool, bool, bool),
+) -> Div {
     let c = &t.colors;
+    let (size, ink) = if is_compact {
+        (px(COMPACT_GLYPH), c.muted)
+    } else {
+        (px(GLYPH), c.text)
+    };
     let glyph = match (is_busy, drive) {
         (true, _) => IconName::RefreshCw,
         (false, Some(drive)) => drive.icon.glyph(),
@@ -116,15 +145,17 @@ fn face(t: &Theme, drive: Option<&DriveInfo>, is_busy: bool) -> Div {
         Some(drive) => drive.name(),
         None => "Drives".into(),
     };
+    // The compact pill keeps only the letter; the tooltip and the drive menu name the volume.
     let label = drive
-        .filter(|drive| drive.letter.is_some())
+        .filter(|drive| !is_compact && drive.letter.is_some())
         .and_then(|drive| drive.label.clone());
+    let letter = is_named.then_some(letter);
     div()
         .flex()
         .items_center()
         .gap(t.spacing.sm)
-        .child(icon(glyph, px(GLYPH), c.text))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(letter))
+        .child(icon(glyph, size, ink))
+        .children(letter.map(|letter| div().font_weight(FontWeight::SEMIBOLD).child(letter)))
         .when_some(label, |face, label| {
             face.child(
                 div()
@@ -134,7 +165,7 @@ fn face(t: &Theme, drive: Option<&DriveInfo>, is_busy: bool) -> Div {
                     .child(label),
             )
         })
-        .child(icon(IconName::ChevronDown, px(GLYPH), c.muted))
+        .child(icon(IconName::ChevronDown, size, c.muted))
 }
 
 fn spoken_name(drive: &DriveInfo) -> SharedString {
@@ -174,12 +205,21 @@ impl RenderOnce for DrivePill {
             .flex()
             .flex_none()
             .items_center()
-            .h(t.spacing.tab_height)
-            .px(t.spacing.md)
             .rounded(t.radii.md)
             .cursor_pointer()
-            .text_color(c.text)
-            .shadow(inset_ring(t.surfaces.card_edge))
+            .map(|pill| {
+                if self.is_compact {
+                    return pill
+                        .h(px(COMPACT_HEIGHT))
+                        .px(t.spacing.sm)
+                        .text_size(t.typography.small)
+                        .text_color(c.muted);
+                }
+                pill.h(t.spacing.tab_height)
+                    .px(t.spacing.md)
+                    .text_color(c.text)
+                    .shadow(inset_ring(t.surfaces.card_edge))
+            })
             .hover(|style| style.bg(c.hover))
             .when(is_dimmed, |d| d.opacity(DIMMED))
             .when_some(tip, |d, tip| {
@@ -194,7 +234,11 @@ impl RenderOnce for DrivePill {
                     (!was_open).then(|| handler(window, cx));
                 })
             })
-            .child(face(t, drive, self.is_busy));
+            .child(face(
+                t,
+                drive,
+                (self.is_busy, self.is_compact, self.is_named),
+            ));
         match target {
             Some(target) => self.landing.accept(pill, target),
             None => pill,

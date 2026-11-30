@@ -106,7 +106,7 @@ impl Render for CachedPart {
         let part = self.part;
         self.owner
             .update(cx, |owner, cx| match part {
-                Part::Title => owner.title_bar(cx).into_any_element(),
+                Part::Title => owner.title_bar(window, cx).into_any_element(),
                 Part::Pane(pane) => owner.pane_view(pane, window, cx),
             })
             .unwrap_or_else(|_| div().into_any_element())

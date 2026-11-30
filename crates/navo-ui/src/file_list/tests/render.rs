@@ -23,7 +23,7 @@ fn a_hundred_thousand_rows_render_only_the_visible_ones(cx: &mut TestAppContext)
         assert_eq!(list.label(), Some("core files"));
         let left = window.within("left");
         assert!(left.find(("row", 0usize)).visible());
-        assert!(left.find(("row", 18usize)).visible());
+        assert!(left.find(("row", 15usize)).visible());
         assert!(left.try_find(("row", 40usize)).is_none());
         assert!(left.try_find(("row", ROWS - 1)).is_none());
     })
@@ -133,7 +133,7 @@ fn the_scroll_row_is_applied_once_the_rows_arrive(cx: &mut TestAppContext) {
 #[test]
 fn a_measured_folder_shows_its_size_instead_of_dir() {
     let mut folder = super::entry("src", EntryKind::Folder, 0);
-    assert_eq!(kind::size_text(&folder), "<DIR>");
+    assert_eq!(kind::size_text(&folder), "—");
     folder.size = 1_234_567;
     assert_eq!(kind::size_text(&folder), "1.2 MB");
 }

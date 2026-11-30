@@ -262,6 +262,7 @@ impl NavoWindow {
                 ("path-input", edit.id),
                 location.path().display().into_owned(),
             )
+            .bare()
             .error(edit.error.clone())
             .on_submit(move |value, in_focus, window, cx| {
                 let value = value.to_string();

@@ -1,19 +1,26 @@
+use chrono::Local;
 use navo_fs::{EntryKind, FsEntry};
 
 use crate::format;
 pub(crate) use sidewise_kit::file_icons::{icon, split_name};
 
+/// Folders and links show a dash until a size is measured.
+const NO_SIZE: &str = "—";
+
 pub(super) fn size_text(entry: &FsEntry) -> String {
     match entry.kind {
-        EntryKind::Folder if entry.size == 0 => "<DIR>".to_owned(),
-        EntryKind::Folder => format::size(entry.size),
-        EntryKind::Link => "<LNK>".to_owned(),
-        EntryKind::File => format::size(entry.size),
+        EntryKind::Folder if entry.size == 0 => NO_SIZE.to_owned(),
+        EntryKind::Link => NO_SIZE.to_owned(),
+        EntryKind::Folder | EntryKind::File => format::size(entry.size),
     }
 }
 
-pub(super) fn date_text(entry: &FsEntry) -> String {
-    entry.modified_ms.map(format::date).unwrap_or_default()
+/// The row's short date, relative to `now_ms`; `yesterday` is the localised word.
+pub(super) fn date_text(entry: &FsEntry, now_ms: i64, yesterday: &str) -> String {
+    entry
+        .modified_ms
+        .and_then(|ms| format::recent_date_in(ms, now_ms, &Local, yesterday))
+        .unwrap_or_default()
 }
 
 /// The row's spoken label: name, kind or size, date, then the hidden and online-only notes.

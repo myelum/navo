@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
@@ -187,7 +187,10 @@ fn f5_and_f6_open_confirm_dialog_in_find_window_only(cx: &mut TestAppContext) {
         "NavoWindow::dialog() must return None for find.op"
     );
 
-    // FindWindow MUST render the confirm dialog over its scrim.
+    // FindWindow MUST render the confirm dialog over its scrim (advance past sheet::rise).
+    cx.update_window(find, |_, window, cx| window.render_frame(cx))
+        .expect("find window");
+    cx.executor().advance_clock(Duration::from_millis(200));
     cx.update_window(find, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("scrim").visible());
@@ -207,6 +210,9 @@ fn f5_and_f6_open_confirm_dialog_in_find_window_only(cx: &mut TestAppContext) {
         rig.view.read_with(cx, |view, _| view.find.op()),
         Some(move_id)
     );
+    cx.update_window(find, |_, window, cx| window.render_frame(cx))
+        .expect("find window");
+    cx.executor().advance_clock(Duration::from_millis(200));
     cx.update_window(find, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("scrim").visible());

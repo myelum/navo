@@ -115,10 +115,25 @@ icon_assets!(
     ]
 );
 
+/// The two leaves of the folder mark, tinted separately; see `primitives::folder_icon`.
+pub(crate) const FOLDER_BACK: &str = "navo/folder-back.svg";
+pub(crate) const FOLDER_FRONT: &str = "navo/folder-front.svg";
+
+fn own_icon(path: &str) -> Option<&'static [u8]> {
+    match path {
+        FOLDER_BACK => Some(include_bytes!("../icons/folder-back.svg")),
+        FOLDER_FRONT => Some(include_bytes!("../icons/folder-front.svg")),
+        _ => None,
+    }
+}
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = own_icon(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         match NavoIcons.load(path)? {
             Some(bytes) => Ok(Some(bytes)),
             None => KitAssets.load(path),

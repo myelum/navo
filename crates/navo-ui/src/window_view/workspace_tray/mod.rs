@@ -40,7 +40,12 @@ fn tiles(snapshot: &Snapshot) -> Vec<TrayTile> {
 }
 
 impl NavoWindow {
-    fn choose_workspace(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::window_view) fn choose_workspace(
+        &mut self,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.workspace_keys.cancel();
         self.apply(&command, window, cx);
     }

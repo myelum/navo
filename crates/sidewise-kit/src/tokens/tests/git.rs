@@ -17,12 +17,12 @@ fn the_default_theme_keeps_its_git_glyph_colours() {
     assert!(near(light.conflict, oklch(0.56, 0.2, 25.)));
     assert!(near(light.modified, oklch(0.56, 0.138, 55.)));
     assert!(near(light.sync, oklch(0.56, 0.128, 240.)));
-    assert!(near(light.quiet, oklch(0.568, 0.017, 225.)));
+    assert!(near(light.quiet, oklch(0.535, 0.0245, 240.)));
     let dark = themed(ColorTheme::OpenSea, Mode::Dark).git;
     assert!(near(dark.conflict, oklch(0.72, 0.15, 25.)));
     assert!(near(dark.modified, oklch(0.72, 0.15, 55.)));
     assert!(near(dark.sync, oklch(0.72, 0.15, 240.)));
-    assert!(near(dark.quiet, oklch(0.634, 0.017, 225.)));
+    assert!(near(dark.quiet, oklch(0.64, 0.025, 232.)));
 }
 
 #[test]

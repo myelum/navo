@@ -55,8 +55,18 @@ workspace-deleted = Deleted { $name }
 workspace-deleted-key = Deleted { $name } · { $key } restores it
 workspace-created = Created { $name }
 workspace-created-key = Created { $name } · { $key } switches to it
-workspace-button = Workspaces: { $name }, { $n } of { $total }
-workspace-button-count = { $n }/{ $total }
+
+title-workspaces = Workspaces
+title-workspace-label = Workspace { $name }, { $n } of { $total }
+title-workspace-cards-tip = Workspace cards: rename, reorder, save, delete
+title-workspace-switch-tip = Switch to { $name } ({ $keys })
+title-workspace-switch-tip-plain = Switch to { $name }
+title-workspace-new = New workspace
+title-workspace-new-tip = New workspace ({ $keys })
+title-search = Search or run a command
+title-view-menu = View menu
+title-settings = Settings
+title-button-tip = { $label } ({ $keys })
 
 pane-strip-title = Panes
 pane-strip-button = Pane { $n }: { $name }

@@ -5,8 +5,9 @@ use gpui_kit::{
 use navo_core::{AppState, PaneId};
 use navo_fs::FakeFs;
 
-use super::super::{fake, open_options_sized, options_for, two_panes};
+use super::super::{fake, open_options_sized, options_for, switched_on, two_panes};
 use super::three_panes;
+use crate::settings::Field;
 use crate::tokens::{self, Mode};
 use crate::window_view::NavoWindow;
 
@@ -16,7 +17,8 @@ fn open_wide(
 ) -> (AnyWindowHandle, Entity<NavoWindow>) {
     let fs = fake();
     let state = pick(&fs);
-    let opened = open_options_sized(cx, options_for(fs, state), px(1280.));
+    let options = switched_on(options_for(fs, state), Field::WindowTabsWithOne);
+    let opened = open_options_sized(cx, options, px(1280.));
     VisualTestContext::from_window(opened.0, cx).simulate_resize(size(px(1280.), px(800.)));
     cx.run_until_parked();
     opened
@@ -35,9 +37,9 @@ fn centre_y(window: &Window, id: (&'static str, u64)) -> f32 {
 }
 
 #[gpui_kit::test]
-fn three_panes_show_numbers_the_active_tag_and_the_target_tag(cx: &mut TestAppContext) {
+fn three_panes_number_every_pane_and_tag_only_the_target(cx: &mut TestAppContext) {
     let (window, view) = open_wide(cx, three_panes);
-    let (panes, focused, target) = roles(cx, &view);
+    let (panes, _, target) = roles(cx, &view);
     for mode in [Mode::Light, Mode::Dark] {
         cx.update(|cx| tokens::apply(mode, cx));
         cx.update_window(window, |_, window, cx| {
@@ -50,17 +52,13 @@ fn three_panes_show_numbers_the_active_tag_and_the_target_tag(cx: &mut TestAppCo
                     "pane {}",
                     index + 1
                 );
-                let has = |name: &'static str| window.try_find((name, id)).is_some();
-                assert_eq!(has("pane-tag-active"), *pane == focused);
-                assert_eq!(has("pane-tag-target"), *pane == target);
-                assert_eq!(has("pane-target-outline"), *pane == target);
+                let tagged = window.try_find(("pane-tag-target", id)).is_some();
+                assert_eq!(tagged, *pane == target);
             }
-            for (pane, tag) in [(focused, "pane-tag-active"), (target, "pane-tag-target")] {
-                let id = pane.get();
-                let line = centre_y(window, ("pane-number", id));
-                assert!((centre_y(window, (tag, id)) - line).abs() <= 1., "{tag}");
-                let tab = window.within(("tabs", id)).find(0usize);
-                assert!((f32::from(tab.bounds().center().y) - line).abs() <= 1.);
+            let id = target.get();
+            let line = centre_y(window, ("pane-back", id));
+            for mark in ["pane-number", "pane-tag-target"] {
+                assert!((centre_y(window, (mark, id)) - line).abs() <= 1., "{mark}");
             }
         })
         .expect("window");
@@ -68,7 +66,7 @@ fn three_panes_show_numbers_the_active_tag_and_the_target_tag(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn two_panes_show_no_numbers_or_tags_but_outline_the_target(cx: &mut TestAppContext) {
+fn two_panes_show_no_numbers_but_tag_the_target(cx: &mut TestAppContext) {
     let (window, view) = open_wide(cx, two_panes);
     let (panes, _, target) = roles(cx, &view);
     cx.update_window(window, |_, window, cx| {
@@ -76,10 +74,8 @@ fn two_panes_show_no_numbers_or_tags_but_outline_the_target(cx: &mut TestAppCont
         for pane in &panes {
             let id = pane.get();
             assert!(window.try_find(("pane-number", id)).is_none());
-            assert!(window.try_find(("pane-tag-active", id)).is_none());
-            assert!(window.try_find(("pane-tag-target", id)).is_none());
-            let outline = window.try_find(("pane-target-outline", id));
-            assert_eq!(outline.is_some(), *pane == target);
+            let tagged = window.try_find(("pane-tag-target", id)).is_some();
+            assert_eq!(tagged, *pane == target);
         }
     })
     .expect("window");
@@ -95,7 +91,7 @@ fn one_pane_mode_shows_no_markers_on_the_shown_pane(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let id = focused.get();
         assert!(window.try_find(("pane-number", id)).is_none());
-        assert!(window.try_find(("pane-tag-active", id)).is_none());
+        assert!(window.try_find(("pane-tag-target", id)).is_none());
     })
     .expect("window");
 }

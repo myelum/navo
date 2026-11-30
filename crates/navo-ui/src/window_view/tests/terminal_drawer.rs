@@ -106,7 +106,7 @@ fn terminal_module_off_ctrl_backtick_spawns_no_session_and_shows_notice(cx: &mut
         let turn_on = window
             .within("terminal-off-notice")
             .find("terminal-off-turn-on");
-        assert_eq!(turn_on.label(), Some("Turn on…"));
+        assert_eq!(turn_on.label(), Some("Turn on"));
         let external = window
             .within("terminal-off-notice")
             .find("terminal-off-external");
@@ -121,6 +121,32 @@ fn terminal_module_off_ctrl_backtick_spawns_no_session_and_shows_notice(cx: &mut
         *opened_external.lock().unwrap(),
         "clicking Open in external terminal runs TerminalHooks::open"
     );
+}
+
+#[gpui_kit::test]
+fn turn_on_in_the_module_off_notice_enables_the_module_and_opens_the_drawer(
+    cx: &mut TestAppContext,
+) {
+    let mut options = options_for(fake(), AppState::new(local(r"C:\Projects\navo")));
+    options.settings.values = module_values(false);
+    let (window, view) = open_options(cx, options);
+    settle(cx, &view);
+    install_fake_backend(cx, &view);
+
+    press_toggle(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within("terminal-off-notice")
+            .click("terminal-off-turn-on", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx, &view);
+
+    assert!(view.read_with(cx, |view, _| view.values.terminal_module_on()));
+    assert!(view.read_with(cx, |view, _| view.is_terminal_open()));
+    assert!(view.read_with(cx, |view, _| view.has_terminal_session()));
 }
 
 #[gpui_kit::test]

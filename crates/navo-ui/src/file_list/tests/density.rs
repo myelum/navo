@@ -20,20 +20,20 @@ fn row_height(cx: &mut TestAppContext, density: Density) -> (gpui_kit::Pixels, u
 }
 
 #[gpui_kit::test]
-fn normal_density_keeps_24_pixel_rows(cx: &mut TestAppContext) {
-    assert_eq!(row_height(cx, Density::Normal).0, px(24.));
+fn normal_density_draws_28_pixel_rows(cx: &mut TestAppContext) {
+    assert_eq!(row_height(cx, Density::Normal).0, px(28.));
 }
 
 #[gpui_kit::test]
-fn compact_rows_are_20_pixels_and_fit_more_on_a_page(cx: &mut TestAppContext) {
+fn compact_rows_are_24_pixels_and_fit_more_on_a_page(cx: &mut TestAppContext) {
     let (height, rows) = row_height(cx, Density::Compact);
-    assert_eq!(height, px(20.));
-    assert!(rows > 18, "a compact page shows {rows} rows");
+    assert_eq!(height, px(24.));
+    assert!(rows > 16, "a compact page shows {rows} rows");
 }
 
 #[gpui_kit::test]
-fn comfortable_rows_are_30_pixels(cx: &mut TestAppContext) {
-    assert_eq!(row_height(cx, Density::Comfortable).0, px(30.));
+fn comfortable_rows_are_32_pixels(cx: &mut TestAppContext) {
+    assert_eq!(row_height(cx, Density::Comfortable).0, px(32.));
 }
 
 fn first_visible_row(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) -> Option<usize> {

@@ -86,6 +86,13 @@ impl Pane {
         }
     }
 
+    /// Whether the cursor row lies within the rows of one page.
+    pub(crate) fn shows_cursor(&self) -> bool {
+        let view = self.active().view();
+        let end = view.scroll.saturating_add(self.page_rows.max(1));
+        (view.scroll..end).contains(&view.cursor)
+    }
+
     pub(crate) fn reveal_cursor(&mut self) {
         let page = self.page_rows.max(1);
         let tab = self.active_mut();

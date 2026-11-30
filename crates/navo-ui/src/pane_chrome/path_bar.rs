@@ -19,6 +19,8 @@ use crate::tokens::{self, Theme};
 
 const EDIT_MIN: f32 = 24.;
 const SYNC_CHIP_ICON: f32 = 12.;
+/// The height of the borderless crumbs in a pane's header line.
+pub(crate) const BARE_HEIGHT: f32 = 22.;
 
 pub(super) type NavigateHandler = Rc<dyn Fn(&Location, &mut Window, &mut App)>;
 type EditHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -33,6 +35,8 @@ pub struct PathBar {
     landing: Landing<Location>,
     menu: Option<Entity<PopupMenu>>,
     terminal_syncs_here: bool,
+    is_bare: bool,
+    is_parents_only: bool,
 }
 
 impl PathBar {
@@ -46,6 +50,8 @@ impl PathBar {
             landing: Landing::default(),
             menu: None,
             terminal_syncs_here: false,
+            is_bare: false,
+            is_parents_only: false,
         }
     }
 
@@ -54,6 +60,19 @@ impl PathBar {
         self
     }
 
+    /// Draws the crumbs without their box, small, for a pane's header line.
+    #[must_use]
+    pub fn bare(mut self) -> Self {
+        self.is_bare = true;
+        self
+    }
+
+    /// Leaves out the current folder, which the pane's title names under the crumbs.
+    #[must_use]
+    pub fn parents_only(mut self) -> Self {
+        self.is_parents_only = true;
+        self
+    }
     pub(crate) fn search(mut self, text: gpui_kit::SharedString, running: bool) -> Self {
         self.search = Some((text, running));
         self
@@ -97,7 +116,10 @@ impl PathBar {
 struct SegmentProps<'a> {
     theme: &'a Theme,
     index: usize,
+    /// The last crumb shown, which gives way when the line is short.
     is_last: bool,
+    /// The crumb of the folder the pane shows.
+    is_current: bool,
     on_navigate: Option<NavigateHandler>,
     landing: Landing<Location>,
 }
@@ -117,12 +139,12 @@ fn segment(item: PathSegment, props: SegmentProps) -> AnyElement {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .font_weight(FontWeight::SEMIBOLD)
         })
+        .when(props.is_current, |d| d.font_weight(FontWeight::SEMIBOLD))
         .px(t.spacing.xs)
         .rounded(t.radii.xs)
         .cursor_pointer()
-        .text_color(if props.is_last { c.text } else { c.muted })
+        .text_color(if props.is_current { c.text } else { c.muted })
         .hover(|style| style.bg(c.hover))
         .when_some(props.on_navigate, |d, handler| {
             d.on_click(move |_, window, cx| handler(&target, window, cx))
@@ -150,8 +172,13 @@ fn edit_area(on_edit: Option<EditHandler>) -> impl IntoElement {
 }
 
 impl PathBar {
-    fn crumbs(&self, plan: Plan, state: &Entity<PopupMenu>, cx: &App) -> Vec<AnyElement> {
-        let t = tokens::current(cx);
+    fn crumbs(
+        &self,
+        (plan, shows_current): (Plan, bool),
+        t: &Theme,
+        state: &Entity<PopupMenu>,
+        cx: &App,
+    ) -> Vec<AnyElement> {
         let open = state.read(cx).is_open;
         let c = &t.colors;
         let Plan { segments, hidden } = plan;
@@ -180,6 +207,7 @@ impl PathBar {
                 theme: t,
                 index,
                 is_last: index == last,
+                is_current: shows_current && index == last,
                 on_navigate: self.on_navigate.clone(),
                 landing: self.landing.clone(),
             };
@@ -194,11 +222,26 @@ impl PathBar {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let t = tokens::current(cx).clone();
-        let available = f32::from(width) - EDIT_MIN;
-        let plan = plan(path_segments(&self.location), window, &t, available);
+        let mut t = tokens::current(cx).clone();
+        if self.is_bare {
+            // The crumbs are measured and drawn at the small size.
+            t.typography.body = t.typography.small;
+        }
+        let mut available = f32::from(width) - EDIT_MIN;
+        let mut segments = path_segments(&self.location);
+        // A root has no parent, so it stays as the current folder.
+        let is_trimmed = self.is_parents_only && segments.len() > 1;
+        if is_trimmed {
+            segments.pop();
+            available -= separator_width(&t);
+        }
+        let plan = plan(segments, window, &t, available);
         note_items(&state, !plan.hidden.is_empty(), cx);
-        let items = self.crumbs(plan, &state, cx);
+        let mut items = self.crumbs((plan, !is_trimmed), &t, &state, cx);
+        if is_trimmed {
+            items
+                .push(icon(IconName::ChevronRight, px(CHEVRON), t.colors.faint).into_any_element());
+        }
         div()
             .flex()
             .items_center()
@@ -214,8 +257,8 @@ impl PathBar {
 
 impl RenderOnce for PathBar {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        if let Some(search) = self.search.take() {
-            return super::search_path::render(self.id, search, window, cx);
+        if let Some((text, running)) = self.search.take() {
+            return super::search_path::render(self.id, (text, running, self.is_bare), window, cx);
         }
         let t = tokens::current(cx).clone();
         let c = &t.colors;
@@ -224,7 +267,12 @@ impl RenderOnce for PathBar {
             Some(state) => state,
             None => popup_state((id.clone(), "crumbs"), window, cx),
         };
-        let height = bar_height(&t);
+        let is_bare = self.is_bare;
+        let height = if is_bare {
+            px(BARE_HEIGHT)
+        } else {
+            bar_height(&t)
+        };
         let sync_chip = self.terminal_syncs_here.then(|| terminal_sync_chip(&t));
         div()
             .id(id)
@@ -235,15 +283,20 @@ impl RenderOnce for PathBar {
             .items_center()
             .gap(t.spacing.xs)
             .flex_none()
-            .mx(t.spacing.md)
-            .mb(t.spacing.sm)
             .h(height)
-            .px(t.spacing.xs)
-            .rounded(t.radii.md)
-            .bg(c.background)
-            .border_1()
-            .border_color(c.line)
             .text_color(c.muted)
+            .map(|bar| {
+                if is_bare {
+                    return bar.text_size(t.typography.small);
+                }
+                bar.mx(t.spacing.md)
+                    .mb(t.spacing.sm)
+                    .px(t.spacing.xs)
+                    .rounded(t.radii.md)
+                    .bg(c.background)
+                    .border_1()
+                    .border_color(c.line)
+            })
             .child(
                 div()
                     .flex_1()
@@ -285,6 +338,10 @@ fn terminal_sync_chip(t: &Theme) -> AnyElement {
         .into_any_element()
 }
 
+/// What one chevron between two crumbs takes, with its gaps.
+pub(super) fn separator_width(t: &Theme) -> f32 {
+    CHEVRON + f32::from(t.spacing.xxs) * 2.
+}
 pub(super) fn bar_height(t: &Theme) -> Pixels {
     t.spacing.path_height + t.spacing.xxs
 }

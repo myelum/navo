@@ -7,7 +7,6 @@ use crate::file_list::FilterEdit;
 use crate::fkey_bar::KeyLayer;
 use crate::modifier_hints::{Arm, Combo, Delay, Hold};
 use crate::prelude::*;
-use crate::status_bar::{WorkspaceButton, WorkspaceSummary};
 
 gpui_kit::actions!(
     navo_window,
@@ -207,25 +206,6 @@ impl NavoWindow {
         } else {
             self.escape_preview(cx);
         }
-    }
-
-    pub(super) fn workspace_button(&self, cx: &mut Context<Self>) -> Option<WorkspaceButton> {
-        let state = self.browser.state();
-        let core = state.window(state.focused_window())?;
-        let active = core.active_workspace();
-        let workspace = core.workspaces().get(active)?;
-        let summary = WorkspaceSummary {
-            name: workspace.name.clone().into(),
-            n: active + 1,
-            total: core.workspaces().len(),
-        };
-        Some(
-            WorkspaceButton::new(summary)
-                .pinned(self.workspace_keys.pinned)
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.toggle_workspace_pin(window, cx);
-                })),
-        )
     }
 
     pub(super) fn workspace_modifiers(

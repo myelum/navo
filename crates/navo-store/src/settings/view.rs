@@ -164,7 +164,7 @@ pub struct WindowView {
 impl Default for WindowView {
     fn default() -> Self {
         Self {
-            tabs_with_one: true,
+            tabs_with_one: false,
             path_bar: true,
             drive_button: true,
             title_search: true,
@@ -172,7 +172,7 @@ impl Default for WindowView {
             button_bar: false,
             button_bar_names: false,
             icons: true,
-            ext_column: true,
+            ext_column: false,
             size_column: true,
             date_column: true,
             free_space: true,

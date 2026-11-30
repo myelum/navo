@@ -69,8 +69,12 @@ fn drawn_with(
     field: Field,
     probe: impl Fn(&mut TestAppContext, &Rig) -> bool,
 ) {
-    let shown = rig_on(cx, with_fkey_bar(Values::default()), None);
-    assert!(probe(cx, &shown), "{field:?} is drawn by default");
+    let on = with_fkey_bar(Values::default()).with(&Change {
+        field,
+        value: Value::Flag(true),
+    });
+    let shown = rig_on(cx, on, None);
+    assert!(probe(cx, &shown), "{field:?} is drawn when on");
     let hidden = rig_on(cx, off(&[field]), None);
     assert!(!probe(cx, &hidden), "{field:?} is drawn although hidden");
 }
