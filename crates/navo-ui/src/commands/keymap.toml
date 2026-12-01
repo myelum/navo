@@ -48,6 +48,14 @@ command = "terminal.toggle"
 keys = ["ctrl-`"]
 
 [[bind]]
+command = "terminal.sync"
+keys = ["ctrl-shift-h"]
+
+[[bind]]
+command = "terminal.insert_path"
+keys = ["ctrl-shift-enter"]
+
+[[bind]]
 command = "find_results.focus"
 keys = ["ctrl-shift-j"]
 

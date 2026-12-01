@@ -20,7 +20,7 @@ use init::TempInit;
 use osc133::{MAX_COMMAND_LEN, Osc133Event, Osc133Parser};
 
 pub use nonce::Nonce;
-pub use shell::{ShellHook, quote_sync_command};
+pub use shell::{ShellHook, quote_insert_path, quote_insert_paths, quote_sync_command};
 
 /// Bounded ring of OSC 133 marks kept for command blocks (NV13h).
 const MAX_MARKS: usize = 4_096;
@@ -78,6 +78,8 @@ struct WriterInner {
     shell_kind: ShellKind,
     nonce: Option<Nonce>,
     state: PromptState,
+    known_cwd: Option<PathBuf>,
+    in_flight_sync: Option<PathBuf>,
     pending_sync: Option<PathBuf>,
     typed_line: String,
     typed_line_dirty: bool,
@@ -111,6 +113,8 @@ impl WriterInner {
                 self.typed_line.trim().to_owned()
             };
             self.clear_typed_preview();
+            self.known_cwd = None;
+            self.in_flight_sync = None;
             self.state = PromptState::Running {
                 command,
                 started_at: Instant::now(),
@@ -174,7 +178,7 @@ impl WriterInner {
         match &self.state {
             PromptState::AtPrompt { typed: false } => {
                 self.pending_sync = None;
-                self.write_sync_command(&command)?;
+                self.write_sync_command(folder, &command)?;
                 Ok(None)
             }
             PromptState::AtPrompt { typed: true } => {
@@ -190,10 +194,12 @@ impl WriterInner {
         }
     }
 
-    fn write_sync_command(&mut self, command: &str) -> Result<(), TermError> {
+    fn write_sync_command(&mut self, target: &Path, command: &str) -> Result<(), TermError> {
         match self.backend.write(command.as_bytes()) {
             Ok(()) => {
                 self.clear_typed_preview();
+                self.known_cwd = None;
+                self.in_flight_sync = Some(target.to_path_buf());
                 let display = command.trim_end_matches(['\r', '\n']).to_owned();
                 self.state = PromptState::Running {
                     command: display,
@@ -258,11 +264,16 @@ impl WriterInner {
         self.init = None;
         self.record_mark(MarkKind::PromptStart, line, at);
         self.clear_typed_preview();
+        if let Some(synced) = self.in_flight_sync.take()
+            && self.last_exit_code.is_none_or(|code| code == 0)
+        {
+            self.known_cwd = Some(synced);
+        }
         self.state = PromptState::AtPrompt { typed: false };
         // Flush pending folder while still holding the writer lock so no keystroke can interleave.
         if let Some(target) = self.pending_sync.take()
             && let Ok(command) = quote_sync_command(self.shell_kind, &target)
-            && let Err(error) = self.write_sync_command(&command)
+            && let Err(error) = self.write_sync_command(&target, &command)
         {
             tracing::warn!(%error, "pending terminal folder sync failed");
         }
@@ -271,6 +282,9 @@ impl WriterInner {
     fn on_command_executed(&mut self, command: Option<String>, line: Option<usize>, at: Instant) {
         if matches!(self.state, PromptState::Unknown) {
             return;
+        }
+        if self.in_flight_sync.is_none() {
+            self.known_cwd = None;
         }
         self.record_mark(
             MarkKind::CommandExecuted {
@@ -325,12 +339,24 @@ pub struct PtyWriter {
 impl PtyWriter {
     /// Creates a writer over `backend` for `shell_kind`; `nonce` is `None` when unintegrated.
     pub fn new(shell_kind: ShellKind, nonce: Option<Nonce>, backend: Box<dyn Backend>) -> Self {
+        Self::with_cwd(shell_kind, nonce, None, backend)
+    }
+
+    /// Creates a writer over `backend` for `shell_kind`, recording its initial working folder.
+    pub fn with_cwd(
+        shell_kind: ShellKind,
+        nonce: Option<Nonce>,
+        initial_cwd: Option<PathBuf>,
+        backend: Box<dyn Backend>,
+    ) -> Self {
         Self {
             inner: Mutex::new(WriterInner {
                 backend,
                 shell_kind,
                 nonce,
                 state: PromptState::Unknown,
+                known_cwd: initial_cwd,
+                in_flight_sync: None,
                 pending_sync: None,
                 typed_line: String::new(),
                 typed_line_dirty: false,
@@ -339,6 +365,26 @@ impl PtyWriter {
                 init: None,
             }),
         }
+    }
+
+    /// Shell kind used for prompt hooks, folder sync and path quoting.
+    pub fn shell_kind(&self) -> ShellKind {
+        self.inner.lock().shell_kind
+    }
+
+    /// Folder the shell is currently known to be in (initial cwd or last completed sync).
+    pub fn synced_cwd(&self) -> Option<PathBuf> {
+        self.inner.lock().known_cwd.clone()
+    }
+
+    /// Whether the shell is at a clean trusted prompt and already known to be in `folder`.
+    pub fn is_synced_to(&self, folder: &Path) -> bool {
+        let inner = self.inner.lock();
+        inner.sync_reason(folder).is_none()
+            && inner
+                .known_cwd
+                .as_deref()
+                .is_some_and(|cwd| same_folder(cwd, folder))
     }
 
     /// Shares ownership of the hook's temp init files so they are deleted on the first
@@ -392,7 +438,31 @@ impl PtyWriter {
     }
 
     fn on_exited(&self) {
-        self.inner.lock().pending_sync = None;
+        let mut inner = self.inner.lock();
+        inner.pending_sync = None;
+        inner.in_flight_sync = None;
+    }
+}
+
+fn trim_trailing_sep(s: &str) -> &str {
+    let trimmed = s.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() { s } else { trimmed }
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Some(a), Some(b)) = (a.to_str(), b.to_str()) else {
+        return false;
+    };
+    let (a, b) = (trim_trailing_sep(a), trim_trailing_sep(b));
+    let is_windows_path = a.as_bytes().get(1) == Some(&b':') || b.as_bytes().get(1) == Some(&b':');
+    if is_windows_path {
+        a.replace('/', "\\")
+            .eq_ignore_ascii_case(&b.replace('/', "\\"))
+    } else {
+        a == b
     }
 }
 

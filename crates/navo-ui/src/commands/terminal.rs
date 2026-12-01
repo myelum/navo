@@ -8,11 +8,23 @@ const TERMINAL: &str = "Terminal";
 pub(super) const GROUPS: [Group; 2] = [
     Group {
         context: GLOBAL,
-        commands: &[(
-            "navo_window::ToggleTerminal",
-            "terminal.toggle",
-            "cmd-terminal-toggle",
-        )],
+        commands: &[
+            (
+                "navo_window::ToggleTerminal",
+                "terminal.toggle",
+                "cmd-terminal-toggle",
+            ),
+            (
+                "navo_window::SyncTerminal",
+                "terminal.sync",
+                "cmd-terminal-sync",
+            ),
+            (
+                "navo_window::InsertTerminalPath",
+                "terminal.insert_path",
+                "cmd-terminal-insert-path",
+            ),
+        ],
     },
     Group {
         context: TERMINAL,

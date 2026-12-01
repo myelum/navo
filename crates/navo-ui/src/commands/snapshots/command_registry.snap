@@ -530,6 +530,8 @@ button_bar_editor.duplicate | Duplicate button | ButtonBarEditor
 button_bar_editor.undo | Undo button bar edit | ButtonBarEditor
 button_bar_editor.done | Close button bar editor | ButtonBarEditor
 terminal.toggle | Toggle terminal | global
+terminal.sync | Sync terminal to this folder | global
+terminal.insert_path | Insert selected path into terminal | global
 terminal.new_session | New terminal session | Terminal
 terminal.open_shell_picker | New session with shell… | Terminal
 terminal.close_session | Close terminal session | Terminal

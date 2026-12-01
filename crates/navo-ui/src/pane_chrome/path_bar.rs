@@ -14,10 +14,11 @@ use crate::drag::Landing;
 use crate::file_list::DropPayload;
 use crate::primitives::fit::Fit;
 use crate::primitives::popup_menu::{PopupMenu, note_items, popup_state};
-use crate::primitives::{IconName, icon};
+use crate::primitives::{IconName, Tooltip, icon};
 use crate::tokens::{self, Theme};
 
 const EDIT_MIN: f32 = 24.;
+const SYNC_CHIP_ICON: f32 = 12.;
 
 pub(super) type NavigateHandler = Rc<dyn Fn(&Location, &mut Window, &mut App)>;
 type EditHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -31,6 +32,7 @@ pub struct PathBar {
     on_edit: Option<EditHandler>,
     landing: Landing<Location>,
     menu: Option<Entity<PopupMenu>>,
+    terminal_syncs_here: bool,
 }
 
 impl PathBar {
@@ -43,7 +45,13 @@ impl PathBar {
             on_edit: None,
             landing: Landing::default(),
             menu: None,
+            terminal_syncs_here: false,
         }
+    }
+
+    pub(crate) fn terminal_syncs_here(mut self) -> Self {
+        self.terminal_syncs_here = true;
+        self
     }
 
     pub(crate) fn search(mut self, text: gpui_kit::SharedString, running: bool) -> Self {
@@ -217,6 +225,7 @@ impl RenderOnce for PathBar {
             None => popup_state((id.clone(), "crumbs"), window, cx),
         };
         let height = bar_height(&t);
+        let sync_chip = self.terminal_syncs_here.then(|| terminal_sync_chip(&t));
         div()
             .id(id)
             .role(Role::Navigation)
@@ -224,6 +233,7 @@ impl RenderOnce for PathBar {
             .test_support()
             .flex()
             .items_center()
+            .gap(t.spacing.xs)
             .flex_none()
             .mx(t.spacing.md)
             .mb(t.spacing.sm)
@@ -234,11 +244,45 @@ impl RenderOnce for PathBar {
             .border_1()
             .border_color(c.line)
             .text_color(c.muted)
-            .child(Fit::new(height, move |width, window, cx| {
-                self.crumb_row((width, state), window, cx)
-            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(Fit::new(height, move |width, window, cx| {
+                        self.crumb_row((width, state), window, cx)
+                    })),
+            )
+            .children(sync_chip)
             .into_any_element()
     }
+}
+
+fn terminal_sync_chip(t: &Theme) -> AnyElement {
+    let label = gpui_kit::SharedString::from(navo_l10n::tr("terminal-pane-syncs-here"));
+    let tip = gpui_kit::SharedString::from(navo_l10n::tr("terminal-pane-syncs-here-tip"));
+    div()
+        .id("terminal-syncs-here")
+        .role(Role::Label)
+        .aria_label(label.clone())
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(t.spacing.xs)
+        .px(t.spacing.sm)
+        .rounded_full()
+        .whitespace_nowrap()
+        .text_size(t.typography.small)
+        .text_color(t.colors.muted)
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(icon(
+            IconName::RefreshCw,
+            px(SYNC_CHIP_ICON),
+            t.colors.accent_text,
+        ))
+        .child(label)
+        .into_any_element()
 }
 
 pub(super) fn bar_height(t: &Theme) -> Pixels {

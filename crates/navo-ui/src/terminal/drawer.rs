@@ -4,7 +4,7 @@
 mod view;
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -59,6 +59,7 @@ pub struct TerminalDrawerConfig {
     pub scrollback: usize,
     pub spawner: SessionSpawner,
     pub cwd_provider: CwdProvider,
+    pub sync_target: Option<PathBuf>,
     pub on_hide: Callback,
     pub on_empty: Callback,
 }
@@ -78,6 +79,7 @@ pub struct TerminalDrawer {
     scrollback: usize,
     spawner: SessionSpawner,
     cwd_provider: CwdProvider,
+    sync_target: Option<PathBuf>,
     shell_picker: Entity<PopupMenu>,
     tabs_menu: Entity<PopupMenu>,
     _picker_sub: Subscription,
@@ -108,6 +110,7 @@ impl TerminalDrawer {
             scrollback: DEFAULT_SCROLLBACK,
             spawner: real_spawner(),
             cwd_provider: Rc::new(|_| PathBuf::new()),
+            sync_target: None,
             on_hide,
             on_empty,
         };
@@ -123,6 +126,9 @@ impl TerminalDrawer {
         let picker_sub = cx.observe(&shell_picker, |_, _, cx| cx.notify());
         let tabs_menu_sub = cx.observe(&tabs_menu, |_, _, cx| cx.notify());
         let first = make_entry(config.initial_session, cx);
+        let sync_target = config
+            .sync_target
+            .filter(|path| !path.as_os_str().is_empty());
         Self {
             sessions: vec![first],
             active: 0,
@@ -131,6 +137,7 @@ impl TerminalDrawer {
             scrollback: config.scrollback,
             spawner: config.spawner,
             cwd_provider: config.cwd_provider,
+            sync_target,
             shell_picker,
             tabs_menu,
             _picker_sub: picker_sub,
@@ -176,6 +183,47 @@ impl TerminalDrawer {
             self.configured_shell = shell;
             cx.notify();
         }
+    }
+
+    /// Currently tracked active pane folder targeted by the Sync button, if local.
+    pub fn sync_target(&self) -> Option<&Path> {
+        self.sync_target.as_deref()
+    }
+
+    /// Updates the active pane folder shown on the Sync button.
+    pub fn set_sync_target(&mut self, target: Option<PathBuf>, cx: &mut Context<Self>) {
+        let target = target.filter(|path| !path.as_os_str().is_empty());
+        if self.sync_target != target {
+            self.sync_target = target;
+            cx.notify();
+        }
+    }
+
+    /// Syncs the active session to the current `sync_target` folder.
+    pub fn sync_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self.sync_target.clone() else {
+            return;
+        };
+        self.sync_active_to(&folder, window, cx);
+    }
+
+    /// Syncs the active session to `folder` via `navo-term`'s serialized sync API.
+    pub fn sync_active_to(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        let _ = active.update(cx, |session, cx| session.sync_to(folder, cx));
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Quotes `paths` for the active session's shell and writes them without sending Enter.
+    pub fn insert_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        let _ = active.update(cx, |session, cx| session.insert_paths(paths, cx));
+        cx.notify();
     }
 
     /// Shuts down every open session cleanly without blocking the UI thread.
@@ -384,8 +432,10 @@ impl TerminalDrawer {
         let Some(bytes) = encode_key(&event.keystroke, modes) else {
             return;
         };
-        active.update(cx, |session, _| {
-            let _ = session.send_bytes(&bytes);
+        active.update(cx, |session, cx| {
+            if session.send_bytes(&bytes).is_ok() {
+                cx.notify();
+            }
         });
         cx.stop_propagation();
     }
@@ -396,8 +446,10 @@ impl TerminalDrawer {
         };
         let modes = active.read(cx).modes();
         let bytes = encode_paste(&text, modes);
-        active.update(cx, |session, _| {
-            let _ = session.send_bytes(&bytes);
+        active.update(cx, |session, cx| {
+            if session.send_bytes(&bytes).is_ok() {
+                cx.notify();
+            }
         });
     }
 
@@ -466,5 +518,7 @@ fn is_session_shortcut(keystroke: &Keystroke) -> bool {
     m.shift
         && (keystroke.key.eq_ignore_ascii_case("t")
             || keystroke.key.eq_ignore_ascii_case("w")
-            || keystroke.key == "space")
+            || keystroke.key.eq_ignore_ascii_case("h")
+            || keystroke.key == "space"
+            || keystroke.key == "enter")
 }

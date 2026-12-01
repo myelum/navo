@@ -36,6 +36,7 @@ gpui_kit::actions!(
         FocusButtonBar,
         FocusCrashNotice,
         FocusFindResults,
+        InsertTerminalPath,
         LeaveWaiting,
         NewTab,
         OpenClipboard,
@@ -54,6 +55,7 @@ gpui_kit::actions!(
         ShowHiddenPath,
         ShowHiddenTabs,
         StopRecording,
+        SyncTerminal,
         ToggleJobs,
         ToggleTerminal
     ]

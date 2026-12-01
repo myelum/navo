@@ -66,7 +66,7 @@ enum Allow {
     },
 }
 
-const ALLOW: [Allow; 9] = [
+const ALLOW: [Allow; 10] = [
     // Esc leaves the Markdown preview before the viewer closes.
     Allow::Wins {
         key: "escape",
@@ -115,6 +115,12 @@ const ALLOW: [Allow; 9] = [
         key: "ctrl-shift-j",
         first: ("find_results.focus", GLOBAL),
         second: ("find_results.back_to_navo", "FindResults"),
+    },
+    // Ctrl+Shift+Enter in FindResults opens a hit as a pane tab instead of inserting into terminal.
+    Allow::Pair {
+        key: "ctrl-shift-enter",
+        first: ("terminal.insert_path", GLOBAL),
+        second: ("find_results.open_as_pane_tab", "FindResults"),
     },
 ];
 

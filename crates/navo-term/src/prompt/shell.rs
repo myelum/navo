@@ -97,8 +97,39 @@ pub fn quote_sync_command(kind: ShellKind, folder: &Path) -> Result<String, Sync
     }
 }
 
+/// Quotes one path argument for `kind` without any trailing Enter (`\r`/`\n`), for inserting
+/// selected file paths at the terminal prompt.
+pub fn quote_insert_path(kind: ShellKind, path: &Path) -> Result<String, SyncWait> {
+    match kind {
+        ShellKind::Pwsh | ShellKind::WindowsPowerShell => quote_powershell_arg(path),
+        ShellKind::Cmd => quote_cmd_arg(path),
+        ShellKind::Bash | ShellKind::Zsh | ShellKind::Fish | ShellKind::Other => {
+            posix::quote_posix_arg(path)
+        }
+        ShellKind::GitBash => posix::quote_git_bash_arg(path),
+        ShellKind::Wsl => posix::quote_wsl_arg(path),
+    }
+}
+
+/// Quotes multiple paths for `kind`, joined by a single ASCII space and never ending with Enter.
+pub fn quote_insert_paths<P: AsRef<Path>>(
+    kind: ShellKind,
+    paths: &[P],
+) -> Result<String, SyncWait> {
+    let mut quoted = Vec::with_capacity(paths.len());
+    for path in paths {
+        quoted.push(quote_insert_path(kind, path.as_ref())?);
+    }
+    Ok(quoted.join(" "))
+}
+
 fn quote_powershell(folder: &Path) -> Result<String, SyncWait> {
-    let text = valid_utf8_path(folder)?;
+    let arg = quote_powershell_arg(folder)?;
+    Ok(format!("Set-Location -LiteralPath {arg}\r"))
+}
+
+fn quote_powershell_arg(path: &Path) -> Result<String, SyncWait> {
+    let text = valid_utf8_path(path)?;
     // PowerShell also treats Unicode smart single quotes as string delimiters.
     if text
         .chars()
@@ -107,15 +138,20 @@ fn quote_powershell(folder: &Path) -> Result<String, SyncWait> {
         return Err(SyncWait::UnusualName);
     }
     let escaped = text.replace('\'', "''");
-    Ok(format!("Set-Location -LiteralPath '{escaped}'\r"))
+    Ok(format!("'{escaped}'"))
 }
 
 fn quote_cmd(folder: &Path) -> Result<String, SyncWait> {
-    let text = valid_utf8_path(folder)?;
+    let arg = quote_cmd_arg(folder)?;
+    Ok(format!("cd /d {arg}\r"))
+}
+
+fn quote_cmd_arg(path: &Path) -> Result<String, SyncWait> {
+    let text = valid_utf8_path(path)?;
     if text.chars().any(|ch| matches!(ch, '"' | '%' | '^' | '!')) {
         return Err(SyncWait::UnusualName);
     }
-    Ok(format!("cd /d \"{text}\"\r"))
+    Ok(format!("\"{text}\""))
 }
 
 pub(super) fn valid_utf8_path(folder: &Path) -> Result<&str, SyncWait> {

@@ -14,7 +14,10 @@ use std::sync::Arc;
 pub use backend::{Backend, ReplyFn, Sink};
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::{FakeBackend, FakeHandle};
-pub use prompt::{MarkKind, Nonce, PromptMark, PromptSink, PromptState, PtyWriter, SyncWait};
+pub use prompt::{
+    MarkKind, Nonce, PromptMark, PromptSink, PromptState, PtyWriter, SyncWait, quote_insert_path,
+    quote_insert_paths,
+};
 pub use pty::PtyBackend;
 pub use shells::{ShellKind, ShellSpec};
 
@@ -114,6 +117,21 @@ impl Session {
     /// Why syncing to `folder` would wait right now, or `None` if it can write immediately.
     pub fn sync_reason(&self, folder: &Path) -> Option<SyncWait> {
         self.writer.sync_reason(folder)
+    }
+
+    /// Whether the shell is at a clean trusted prompt and already known to be in `folder`.
+    pub fn is_synced_to(&self, folder: &Path) -> bool {
+        self.writer.is_synced_to(folder)
+    }
+
+    /// Shell kind backing this session.
+    pub fn shell_kind(&self) -> ShellKind {
+        self.writer.shell_kind()
+    }
+
+    /// Folder the shell is currently known to be in (initial cwd or last completed sync).
+    pub fn synced_cwd(&self) -> Option<PathBuf> {
+        self.writer.synced_cwd()
     }
 
     /// Current trusted prompt state of the shell.

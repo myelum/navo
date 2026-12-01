@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::prompt::{SyncWait, quote_sync_command};
+use crate::prompt::{SyncWait, quote_insert_path, quote_insert_paths, quote_sync_command};
 use crate::shells::ShellKind;
 
 const BAD_NAMES: &[&str] = &[
@@ -116,4 +116,53 @@ fn wsl_sync_uses_wslpath_with_posix_quoting() {
             "expected UnusualName for {bad:?}"
         );
     }
+}
+
+#[test]
+fn insert_paths_quotes_for_each_shell_without_newline() {
+    let paths = [
+        Path::new(r"C:\Users\hello world.txt"),
+        Path::new(r"C:\Users\it's here.txt"),
+    ];
+    let pwsh = quote_insert_paths(ShellKind::Pwsh, &paths).unwrap();
+    assert_eq!(
+        pwsh,
+        r"'C:\Users\hello world.txt' 'C:\Users\it''s here.txt'"
+    );
+    assert!(!pwsh.contains('\r') && !pwsh.contains('\n'));
+
+    let cmd = quote_insert_paths(ShellKind::Cmd, &paths).unwrap();
+    assert_eq!(
+        cmd,
+        r#""C:\Users\hello world.txt" "C:\Users\it's here.txt""#
+    );
+    assert!(!cmd.contains('\r') && !cmd.contains('\n'));
+
+    let posix = quote_insert_paths(
+        ShellKind::Bash,
+        &[Path::new("/tmp/a b"), Path::new("/tmp/it's c")],
+    )
+    .unwrap();
+    assert_eq!(posix, "'/tmp/a b' '/tmp/it'\\''s c'");
+    assert!(!posix.contains('\r') && !posix.contains('\n'));
+
+    let git_bash = quote_insert_paths(ShellKind::GitBash, &paths).unwrap();
+    assert_eq!(
+        git_bash,
+        "'/c/Users/hello world.txt' '/c/Users/it'\\''s here.txt'"
+    );
+
+    let wsl = quote_insert_paths(ShellKind::Wsl, &paths).unwrap();
+    assert_eq!(
+        wsl,
+        "'/mnt/c/Users/hello world.txt' '/mnt/c/Users/it'\\''s here.txt'"
+    );
+    assert_eq!(
+        quote_insert_path(ShellKind::Other, Path::new("/tmp/x y")).unwrap(),
+        "'/tmp/x y'"
+    );
+    assert_eq!(
+        quote_insert_path(ShellKind::Bash, Path::new("a\rb")),
+        Err(SyncWait::UnusualName)
+    );
 }

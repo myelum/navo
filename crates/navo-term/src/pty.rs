@@ -143,7 +143,12 @@ impl PtyBackend {
             #[cfg(all(test, unix))]
             outbox: Arc::clone(&outbox),
         };
-        let pty_writer = Arc::new(PtyWriter::new(shell.kind, nonce, Box::new(backend)));
+        let pty_writer = Arc::new(PtyWriter::with_cwd(
+            shell.kind,
+            nonce,
+            Some(cwd.to_path_buf()),
+            Box::new(backend),
+        ));
         if let Some(init) = hook.and_then(ShellHook::init) {
             pty_writer.attach_init(init);
         }

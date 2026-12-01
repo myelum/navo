@@ -101,7 +101,10 @@ impl NavoWindow {
             return Some(bar.into_any_element());
         }
         let menu = self.chrome.get(pane).map(|chrome| chrome.path.clone());
-        let bar = Self::path_bar(pane, location, cx).when_some(menu, |bar, menu| bar.menu(menu));
+        let shows_sync = self.shows_terminal_sync_chip(pane);
+        let bar = Self::path_bar(pane, location, cx)
+            .when_some(menu, |bar, menu| bar.menu(menu))
+            .when(shows_sync, PathBar::terminal_syncs_here);
         Some(bar.into_any_element())
     }
 

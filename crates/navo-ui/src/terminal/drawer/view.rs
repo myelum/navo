@@ -11,6 +11,7 @@ use super::super::header::{
 };
 use super::super::session::{MissingShellInfo, SessionState, default_shell_index};
 use super::super::states::{render_exit_bar, render_missing_shell};
+use super::super::sync_bar::{SYNC_COMPACT_WIDTH, SyncStatus, compute_sync_status};
 use super::super::{grid_dimensions, measure_cell};
 use super::{
     CONTEXT, CloseSession, NewSession, NextSession, OpenShellPicker, PreviousSession, SessionEntry,
@@ -51,12 +52,20 @@ impl TerminalDrawer {
             .get(self.active)
             .map(|entry| entry.entity.read(cx).tab_label())
             .unwrap_or_default();
+        let sync = self
+            .sessions
+            .get(self.active)
+            .map_or(SyncStatus::Hidden, |entry| {
+                compute_sync_status(entry.entity.read(cx), self.sync_target.as_deref())
+            });
         let model = HeaderModel {
             tabs,
             active: self.active,
             is_focused: self.focus.is_focused(window),
             is_two_row: width < HEADER_WRAP_WIDTH,
+            is_compact: width < SYNC_COMPACT_WIDTH,
             active_summary,
+            sync,
             shells: self.detected_shells.clone(),
             default_shell: default_shell_index(&self.configured_shell, &self.detected_shells),
             shell_picker: self.shell_picker.clone(),
@@ -66,6 +75,7 @@ impl TerminalDrawer {
         let weak_close = cx.weak_entity();
         let weak_new = cx.weak_entity();
         let weak_pick = cx.weak_entity();
+        let weak_sync = cx.weak_entity();
         let actions = HeaderActions {
             on_select: Rc::new(move |index, window, cx| {
                 let idx = *index;
@@ -82,6 +92,9 @@ impl TerminalDrawer {
                 let _ = weak_pick.update(cx, |this, cx| {
                     this.new_session_with_shell(shell, window, cx)
                 });
+            }),
+            on_sync: Rc::new(move |window, cx| {
+                let _ = weak_sync.update(cx, |this, cx| this.sync_active(window, cx));
             }),
             on_hide: Rc::clone(&self.on_hide),
         };
@@ -202,9 +215,11 @@ impl TerminalDrawer {
                 let prev = measured.get();
                 let wrap_changed =
                     prev.is_some_and(|w| (w < HEADER_WRAP_WIDTH) != (next < HEADER_WRAP_WIDTH));
+                let compact_changed =
+                    prev.is_some_and(|w| (w < SYNC_COMPACT_WIDTH) != (next < SYNC_COMPACT_WIDTH));
                 let first_narrow = prev.is_none() && next < HEADER_WRAP_WIDTH;
                 measured.set(Some(next));
-                if wrap_changed || first_narrow {
+                if wrap_changed || compact_changed || first_narrow {
                     defer_notify(weak.clone(), cx);
                 }
             },

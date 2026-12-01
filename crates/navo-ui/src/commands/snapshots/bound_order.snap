@@ -599,6 +599,8 @@ help.user_guide | shift-f1 | !Terminal
 clipboard.open | ctrl-shift-v | !Viewer && !Terminal
 button_bar.focus | ctrl-shift-b | global
 terminal.toggle | ctrl-` | global
+terminal.sync | ctrl-shift-h | global
+terminal.insert_path | ctrl-shift-enter | global
 find_results.focus | ctrl-shift-j | global
 tab.new | ctrl-t | NavoPane
 pane.drive_menu_first | alt-f1 | NavoPane

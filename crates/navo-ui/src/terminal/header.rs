@@ -9,6 +9,7 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::{Anchor, Entity, Role, anchored, deferred, point};
 use navo_term::ShellSpec;
 
+use super::sync_bar::{SyncStatus, render_sync_bar};
 use crate::prelude::*;
 use crate::primitives::popup_menu::{
     ChooseHandler, Keys, PopupMenu, choose, toggle, wire_anchor, wire_keys,
@@ -44,7 +45,9 @@ pub(crate) struct HeaderModel {
     pub active: usize,
     pub is_focused: bool,
     pub is_two_row: bool,
+    pub is_compact: bool,
     pub active_summary: SharedString,
+    pub sync: SyncStatus,
     pub shells: Vec<ShellSpec>,
     pub default_shell: Option<usize>,
     pub shell_picker: Entity<PopupMenu>,
@@ -57,6 +60,7 @@ pub(crate) struct HeaderActions {
     pub on_close: IndexHandler,
     pub on_new: Callback,
     pub on_pick_shell: ShellHandler,
+    pub on_sync: Callback,
     pub on_hide: Callback,
 }
 
@@ -66,6 +70,7 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
     let is_two_row = model.is_two_row;
     let summary = model.active_summary.clone();
     let tabs_strip = build_tabs_strip(&model, &actions, t, cx);
+    let sync_bar = render_sync_bar(model.sync, model.is_compact, actions.on_sync, cx);
     let tools = build_tools(actions.on_hide, t);
 
     let root = div()
@@ -79,6 +84,16 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
         .border_color(t.colors.line);
 
     if is_two_row {
+        let left_slot = match sync_bar {
+            Some(bar) => div().flex().flex_1().min_w_0().child(bar),
+            None => div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(t.typography.small)
+                .text_color(t.colors.muted)
+                .child(summary),
+        };
         root.flex_col()
             .w_full()
             .child(
@@ -107,15 +122,7 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
                     .px(t.spacing.sm)
                     .border_t_1()
                     .border_color(t.colors.line)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(t.typography.small)
-                            .text_color(t.colors.muted)
-                            .child(summary),
-                    )
+                    .child(left_slot)
                     .child(tools),
             )
             .into_any_element()
@@ -126,7 +133,15 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
             .h(px(tokens::HEADER_HEIGHT))
             .px(t.spacing.sm)
             .child(tabs_strip)
-            .child(tools)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.spacing.sm)
+                    .min_w_0()
+                    .children(sync_bar)
+                    .child(tools),
+            )
             .into_any_element()
     }
 }

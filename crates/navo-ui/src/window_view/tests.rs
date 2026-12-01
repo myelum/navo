@@ -262,7 +262,7 @@ pub(super) fn open_unsettled(
     })
 }
 
-pub(super) fn settle(cx: &mut TestAppContext, view: &Entity<NavoWindow>) {
+pub(crate) fn settle(cx: &mut TestAppContext, view: &Entity<NavoWindow>) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         view.update(cx, |view, cx| view.wake(cx));

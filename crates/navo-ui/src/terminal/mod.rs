@@ -11,6 +11,7 @@ pub mod input;
 mod palette;
 pub mod session;
 mod states;
+mod sync_bar;
 
 #[cfg(test)]
 mod input_tests;
@@ -45,6 +46,7 @@ pub use session::{
     MissingShellInfo, SessionSpawner, SessionState, ShellChoice, SpawnOptions, TerminalSession,
     real_spawner, resolve_configured_shell, spawn_default_session,
 };
+pub use sync_bar::SYNC_COMPACT_WIDTH;
 
 /// Full period of the terminal cursor blink cycle (1.06 s, strictly under 1 Hz).
 pub const CURSOR_BLINK_PERIOD: Duration = Duration::from_millis(1060);

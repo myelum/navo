@@ -1,4 +1,5 @@
 mod sessions;
+mod sync;
 
 use std::sync::Arc;
 use std::time::Duration;

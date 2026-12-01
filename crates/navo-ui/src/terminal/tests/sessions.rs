@@ -98,6 +98,7 @@ fn open_configured_drawer(
                 scrollback: navo_term::grid::DEFAULT_SCROLLBACK,
                 spawner: Rc::clone(&spawner),
                 cwd_provider: Rc::new(move |_| cwd_for_new.clone()),
+                sync_target: Some(cwd),
                 on_hide: Rc::new(|_, _| {}),
                 on_empty: Rc::new(move |_, _| {
                     *emptied_flag.lock().unwrap() = true;

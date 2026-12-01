@@ -12,7 +12,10 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task};
 use navo_term::grid::{Grid, Modes, Snapshot, Viewport};
-use navo_term::{Backend, PromptState, Session, ShellKind, ShellSpec, Sink, Size, TermError};
+use navo_term::{
+    Backend, PromptState, Session, ShellKind, ShellSpec, Sink, Size, SyncWait, TermError,
+    quote_insert_paths,
+};
 
 use super::palette::theme_rgb;
 use crate::primitives::TabStatus;
@@ -534,6 +537,64 @@ impl TerminalSession {
         }
         let session = self.session.as_mut().ok_or(TermError::Exited)?;
         session.write(bytes)
+    }
+
+    /// Shell kind backing this session (for quoting sync commands and inserted paths).
+    pub fn shell_kind(&self) -> ShellKind {
+        self.session
+            .as_ref()
+            .map(Session::shell_kind)
+            .or_else(|| self.shell.as_ref().map(|spec| spec.kind))
+            .unwrap_or(ShellKind::Other)
+    }
+
+    /// Why syncing this session to `folder` must wait right now, or `None` if ready.
+    pub fn sync_reason(&self, folder: &Path) -> Option<SyncWait> {
+        if !matches!(self.state(), SessionState::Running) {
+            return None;
+        }
+        self.session.as_ref()?.sync_reason(folder)
+    }
+
+    /// Whether the shell is at a clean trusted prompt and already known to be in `folder`.
+    pub fn is_synced_to(&self, folder: &Path) -> bool {
+        matches!(self.state(), SessionState::Running)
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.is_synced_to(folder))
+    }
+
+    /// Requests a manual folder sync to `folder` through `navo-term`'s serialized writer.
+    pub fn sync_to(
+        &mut self,
+        folder: &Path,
+        cx: &mut Context<Self>,
+    ) -> Result<Option<SyncWait>, TermError> {
+        let session = self.session.as_ref().ok_or(TermError::Exited)?;
+        let result = session.sync_cwd(folder);
+        cx.notify();
+        result
+    }
+
+    /// Quotes `paths` for this session's shell and writes them to the PTY without sending Enter.
+    pub fn insert_paths(
+        &mut self,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) -> Result<bool, TermError> {
+        if paths.is_empty() || !matches!(self.state(), SessionState::Running) {
+            return Ok(false);
+        }
+        let Ok(quoted) = quote_insert_paths(self.shell_kind(), paths) else {
+            return Ok(false);
+        };
+        if quoted.is_empty() {
+            return Ok(false);
+        }
+        self.send_bytes(quoted.as_bytes())?;
+        cx.notify();
+        Ok(true)
     }
 
     /// Resizes the grid and backend, ignoring zero dimensions or unchanged sizes (R4).

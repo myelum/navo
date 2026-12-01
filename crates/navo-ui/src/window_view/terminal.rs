@@ -229,6 +229,7 @@ impl NavoWindow {
                     .map(|view| view.read(cx).active_local_folder())
                     .unwrap_or_default()
             }),
+            sync_target: self.active_sync_folder(),
             on_hide: Rc::new(move |window, cx| {
                 let _ = owner_hide.update(cx, |view, cx| view.hide_terminal(window, cx));
             }),
@@ -295,11 +296,80 @@ impl NavoWindow {
     }
 
     fn active_local_folder(&self) -> PathBuf {
+        self.active_sync_folder()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+    }
+
+    fn active_sync_folder(&self) -> Option<PathBuf> {
         let folder = self.browser.state().active_tab().location();
-        if folder.is_local() {
-            return PathBuf::from(folder.path().display().to_string());
+        folder
+            .is_local()
+            .then(|| PathBuf::from(folder.path().display().to_string()))
+    }
+
+    fn active_selected_local_paths(&self) -> Vec<PathBuf> {
+        let pane = self.browser.state().focused_pane();
+        self.menu_targets(pane)
+            .map(|targets| {
+                targets
+                    .items
+                    .into_iter()
+                    .filter(Location::is_local)
+                    .map(|loc| PathBuf::from(loc.path().display().to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Returns whether `pane`'s path bar should display the `"Terminal syncs here"` chip.
+    pub(super) fn shows_terminal_sync_chip(&self, pane: PaneId) -> bool {
+        self.values.terminal_module_on()
+            && self.terminal_host.is_open
+            && self.browser.state().focused_pane() == pane
+    }
+
+    /// Keeps the open terminal drawer's Sync target aligned with the active pane's local folder.
+    pub(super) fn sync_terminal_target(&self, cx: &mut Context<Self>) {
+        if !self.terminal_host.is_open {
+            return;
         }
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        let Some(drawer) = &self.terminal_host.drawer else {
+            return;
+        };
+        let target = self.active_sync_folder();
+        if drawer.read(cx).sync_target() != target.as_deref() {
+            drawer.update(cx, |drawer, cx| drawer.set_sync_target(target, cx));
+        }
+    }
+
+    /// Handles `Ctrl+Shift+H`: syncs the active terminal session to the active pane's folder.
+    pub(super) fn sync_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.values.terminal_module_on() || !self.terminal_host.is_open {
+            return;
+        }
+        let Some(drawer) = self.terminal_host.drawer.clone() else {
+            return;
+        };
+        let Some(folder) = self.active_sync_folder() else {
+            return;
+        };
+        drawer.update(cx, |drawer, cx| drawer.sync_active_to(&folder, window, cx));
+    }
+
+    /// Handles `Ctrl+Shift+Enter`: writes the active pane's selected paths quoted into the terminal
+    /// without ever sending Enter.
+    pub(super) fn insert_terminal_path(&mut self, cx: &mut Context<Self>) {
+        if !self.values.terminal_module_on() || !self.terminal_host.is_open {
+            return;
+        }
+        let Some(drawer) = self.terminal_host.drawer.clone() else {
+            return;
+        };
+        let paths = self.active_selected_local_paths();
+        if paths.is_empty() {
+            return;
+        }
+        drawer.update(cx, |drawer, cx| drawer.insert_paths(&paths, cx));
     }
 
     /// Wraps the main panes body in a vertical [`Splitter`] when the bottom terminal drawer is open.

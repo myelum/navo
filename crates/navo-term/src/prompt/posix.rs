@@ -129,15 +129,14 @@ pub(super) fn wsl_hook(shell: &ShellSpec, nonce: &Nonce) -> Option<ShellHook> {
 
 /// POSIX `cd` with single quotes; an embedded `'` becomes `'\''`.
 pub(super) fn quote_posix(folder: &Path) -> Result<String, SyncWait> {
-    let text = valid_utf8_path(folder)?;
-    Ok(format!("cd -- '{}'\r", posix_escape(text)))
+    let quoted = quote_posix_arg(folder)?;
+    Ok(format!("cd -- {quoted}\r"))
 }
 
 /// Git Bash: convert a local Windows path to `/c/...`, then quote POSIX-style.
 pub(super) fn quote_git_bash(folder: &Path) -> Result<String, SyncWait> {
-    let text = valid_utf8_path(folder)?;
-    let converted = to_git_bash_path(text).ok_or(SyncWait::UnusualName)?;
-    Ok(format!("cd -- '{}'\r", posix_escape(&converted)))
+    let quoted = quote_git_bash_arg(folder)?;
+    Ok(format!("cd -- {quoted}\r"))
 }
 
 /// WSL: convert the Windows path with `wslpath -u` inside the guest.
@@ -149,9 +148,40 @@ pub(super) fn quote_wsl(folder: &Path) -> Result<String, SyncWait> {
     ))
 }
 
+/// Single-quoted POSIX path argument without trailing newline (for Insert selected path).
+pub(super) fn quote_posix_arg(path: &Path) -> Result<String, SyncWait> {
+    let text = valid_utf8_path(path)?;
+    Ok(format!("'{}'", posix_escape(text)))
+}
+
+/// Git Bash path argument: converts a Windows drive path to `/c/...` and POSIX-quotes it.
+pub(super) fn quote_git_bash_arg(path: &Path) -> Result<String, SyncWait> {
+    let text = valid_utf8_path(path)?;
+    let converted = to_git_bash_path(text).ok_or(SyncWait::UnusualName)?;
+    Ok(format!("'{}'", posix_escape(&converted)))
+}
+
+/// WSL path argument: translates `C:\...` to `/mnt/c/...` (or keeps `/...`) and POSIX-quotes it.
+pub(super) fn quote_wsl_arg(path: &Path) -> Result<String, SyncWait> {
+    let text = valid_utf8_path(path)?;
+    if let Some(converted) = to_wsl_path(text) {
+        return Ok(format!("'{}'", posix_escape(&converted)));
+    }
+    if text.starts_with('/') {
+        return Ok(format!("'{}'", posix_escape(text)));
+    }
+    Err(SyncWait::UnusualName)
+}
+
 /// Escapes `'` for a POSIX single-quoted string: `it's` -> `it'\''s`.
 pub(super) fn posix_escape(text: &str) -> String {
     text.replace('\'', "'\\''")
+}
+
+/// `C:\Users\a b` -> `/mnt/c/Users/a b`, `C:\` -> `/mnt/c`.
+fn to_wsl_path(text: &str) -> Option<String> {
+    let git_bash = to_git_bash_path(text)?;
+    Some(format!("/mnt{git_bash}"))
 }
 
 /// `C:\Users\a b` or `c:/Users/a b` -> `/c/Users/a b`, `C:\` -> `/c`; UNC, extended-length

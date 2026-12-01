@@ -19,6 +19,7 @@ impl Render for NavoWindow {
         self.sync_workspaces(window, cx);
         self.sync_path_edit(window, cx);
         self.sync_git();
+        self.sync_terminal_target(cx);
         let frame = self.perf_frame(window);
         self.watch_start(window, cx);
         let below_title_bar = self.below_title_bar(window, cx);
@@ -41,6 +42,12 @@ impl Render for NavoWindow {
             .on_action(cx.listener(|view, _: &keys::ToggleJobs, _, cx| view.jobs_key(cx)))
             .on_action(cx.listener(|view, _: &keys::ToggleTerminal, window, cx| {
                 view.toggle_terminal(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &keys::SyncTerminal, window, cx| {
+                view.sync_terminal(window, cx);
+            }))
+            .on_action(cx.listener(|view, _: &keys::InsertTerminalPath, _, cx| {
+                view.insert_terminal_path(cx);
             }))
             .on_action(cx.listener(|view, _: &keys::FocusFindResults, window, cx| {
                 view.focus_find_results(window, cx);
