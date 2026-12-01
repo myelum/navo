@@ -9,6 +9,7 @@ use crate::atomic_write::{WriteOutcome, write_checked};
 
 mod complete;
 mod edit;
+mod editor;
 mod following;
 mod git;
 mod layout;
@@ -30,14 +31,18 @@ pub use navo_compare::settings::{
     Compare, CompareGitEngine, ContentCheck, MAX_BUDGET_MIB, MIN_BUDGET_MIB,
 };
 
+pub use editor::{
+    Editor, EditorToolCommand, EditorTools, MAX_EDITOR_TOOLS, MAX_TOOL_ARG_LEN, MAX_TOOL_ARGS,
+    MAX_TOOL_TIMEOUT_MS, MAX_TRUSTED_FOLDERS, MIN_TOOL_TIMEOUT_MS, ToolOutputFormat,
+};
 pub use git::{GitEngine, GitSettings};
 pub use layout::{
     LayoutPreset, LayoutSettings, remove_layout_preset, replace_layout_preset, save_layout_preset,
 };
 pub use model::{
-    AltF7Opens, Appearance, ColorTheme, Density, DropConfirm, Editor, Files, HiddenFiles,
-    ModifierHints, PopUpPosition, RightButton, Search, SearchIndex, SelectionSettings, Settings,
-    SizeMode, SortKey, ThemeMode, Updates,
+    AltF7Opens, Appearance, ColorTheme, Density, DropConfirm, Files, HiddenFiles, ModifierHints,
+    PopUpPosition, RightButton, Search, SearchIndex, SelectionSettings, Settings, SizeMode,
+    SortKey, ThemeMode, Updates,
 };
 pub use modules::Modules;
 pub use parse::{parse, parse_retention, to_toml};

@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::editor::Editor;
 use super::terminal::Terminal;
 use super::view::{
     Automotive, CopySettings, ImageViewer, MarkdownViewer, PreviewViewer, TextViewer,
@@ -220,13 +221,6 @@ impl Default for SelectionSettings {
             right_button: RightButton::default(),
         }
     }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
-pub struct Editor {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

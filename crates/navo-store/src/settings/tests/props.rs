@@ -211,6 +211,43 @@ fn selection() -> impl Strategy<Value = SelectionSettings> {
     })
 }
 
+fn editor_tool_command() -> impl Strategy<Value = EditorToolCommand> {
+    let output = prop_oneof![
+        Just(ToolOutputFormat::Auto),
+        Just(ToolOutputFormat::Json),
+        Just(ToolOutputFormat::Line),
+    ];
+    let exe = "[a-zA-Z0-9/_.-]{1,20}";
+    let args = proptest::collection::vec(TEXT, 0..4);
+    let timeout_ms = option::of(MIN_TOOL_TIMEOUT_MS..=MAX_TOOL_TIMEOUT_MS);
+    (exe, args, output, timeout_ms).prop_map(|(exe, args, output, timeout_ms)| EditorToolCommand {
+        exe,
+        args,
+        output,
+        timeout_ms,
+    })
+}
+
+fn editor() -> impl Strategy<Value = Editor> {
+    let folder = "[a-zA-Z0-9/_.-]{1,20}";
+    let ext = "[a-z][a-z0-9_-]{0,6}";
+    let tools_entry = (
+        option::of(editor_tool_command()),
+        option::of(editor_tool_command()),
+    )
+        .prop_map(|(lint, format)| EditorTools { lint, format });
+    (
+        option::of(TEXT),
+        proptest::collection::vec(folder, 0..3),
+        btree_map(ext, tools_entry, 0..3),
+    )
+        .prop_map(|(path, trusted_folders, tools)| Editor {
+            path,
+            trusted_folders,
+            tools,
+        })
+}
+
 pub(super) fn settings() -> impl Strategy<Value = Settings> {
     let selection = selection();
     let terminal = (TEXT, option::of(TEXT)).prop_map(|(provider, command)| Terminal {
@@ -226,7 +263,7 @@ pub(super) fn settings() -> impl Strategy<Value = Settings> {
         modules
     });
     let experimental = btree_map(TEXT, any::<bool>(), 0..4);
-    let editor = option::of(TEXT).prop_map(|path| Editor { path });
+    let editor = editor();
     (
         appearance(),
         files(),

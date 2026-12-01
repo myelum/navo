@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::{ToolError, ToolRequest, run_tool, run_tool_capped};
+use super::{
+    ToolError, ToolRequest, ToolTrigger, build_request, is_trusted_folder, run_configured_format,
+    run_configured_lint, run_tool, run_tool_capped,
+};
 
 /// A request for `exe` that edits a file in a fresh temp folder with no `.git` above it.
 fn request(exe: &Path, edited_dir: &Path) -> ToolRequest {
@@ -254,4 +257,229 @@ fn editor_tools_missing_job_kills_the_child_and_refuses() {
     assert!(matches!(result, Err(ToolError::Spawn(_))), "{result:?}");
     let status = child.try_wait().unwrap();
     assert!(status.is_some(), "the unconfined child is still running");
+}
+
+fn echo_tool_command(output: navo_store::ToolOutputFormat) -> navo_store::EditorToolCommand {
+    let args = if cfg!(windows) {
+        vec!["^".to_owned()]
+    } else {
+        Vec::new()
+    };
+    navo_store::EditorToolCommand {
+        exe: echo_exe().to_string_lossy().into_owned(),
+        args,
+        output,
+        timeout_ms: Some(5_000),
+    }
+}
+
+#[test]
+fn editor_tools_automatic_run_requires_trusted_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let safe = root.path().join("safe");
+    let safe_nested = safe.join("nested");
+    let evil_sibling = root.path().join("safe-evil");
+    std::fs::create_dir_all(&safe_nested).unwrap();
+    std::fs::create_dir_all(&evil_sibling).unwrap();
+
+    let trusted = vec![safe.to_string_lossy().into_owned()];
+    assert!(is_trusted_folder(&safe_nested.join("a.rs"), &trusted).unwrap());
+    assert!(!is_trusted_folder(&evil_sibling.join("a.rs"), &trusted).unwrap());
+    assert!(!is_trusted_folder(&safe_nested.join("a.rs"), &["relative/safe".to_owned()]).unwrap());
+
+    let mut editor = navo_store::Editor {
+        trusted_folders: trusted,
+        ..Default::default()
+    };
+    editor.tools.insert(
+        "rs".to_owned(),
+        navo_store::EditorTools {
+            lint: Some(echo_tool_command(navo_store::ToolOutputFormat::Line)),
+            format: Some(echo_tool_command(navo_store::ToolOutputFormat::Auto)),
+        },
+    );
+
+    let untrusted_file = evil_sibling.join("a.rs");
+    let auto_lint = run_configured_lint(
+        &editor,
+        &untrusted_file,
+        "a.rs:1:1: error: boom\n",
+        ToolTrigger::Automatic,
+    );
+    assert_eq!(auto_lint, Err(ToolError::Untrusted));
+
+    let auto_fmt = run_configured_format(
+        &editor,
+        &untrusted_file,
+        "fn main() {}\n",
+        ToolTrigger::Automatic,
+    );
+    assert_eq!(auto_fmt, Err(ToolError::Untrusted));
+
+    let explicit_fmt = run_configured_format(
+        &editor,
+        &untrusted_file,
+        "fn main() {}\n",
+        ToolTrigger::Explicit,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(explicit_fmt.formatted.trim_end(), "fn main() {}");
+
+    let trusted_file = safe_nested.join("a.rs");
+    let trusted_fmt = run_configured_format(
+        &editor,
+        &trusted_file,
+        "fn ok() {}\n",
+        ToolTrigger::Automatic,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(trusted_fmt.formatted.trim_end(), "fn ok() {}");
+}
+
+#[cfg(unix)]
+#[test]
+fn editor_tools_symlink_escape_from_trusted_folder_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let safe = root.path().join("safe");
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&safe).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    let link = safe.join("escape");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+
+    let trusted = vec![safe.to_string_lossy().into_owned()];
+    assert!(!is_trusted_folder(&link.join("a.rs"), &trusted).unwrap());
+}
+
+#[test]
+fn editor_tools_build_request_validates_args_and_expands_file_placeholder() {
+    let dir = tempfile::tempdir().unwrap();
+    let edited = dir.path().join("demo.rs");
+    let canonical_dir = std::fs::canonicalize(dir.path()).unwrap();
+
+    let cmd = navo_store::EditorToolCommand {
+        exe: echo_exe().to_string_lossy().into_owned(),
+        args: vec!["--stdin-filename".to_owned(), "{file}".to_owned()],
+        output: navo_store::ToolOutputFormat::Auto,
+        timeout_ms: Some(1),
+    };
+    let req = build_request(&cmd, &[], &edited, Vec::new(), ToolTrigger::Explicit).unwrap();
+    assert_eq!(req.cwd, canonical_dir);
+    assert_eq!(
+        req.argv,
+        vec![
+            "--stdin-filename".to_owned(),
+            canonical_dir.join("demo.rs").to_string_lossy().into_owned(),
+        ]
+    );
+    assert_eq!(
+        req.timeout,
+        Duration::from_millis(navo_store::MIN_TOOL_TIMEOUT_MS)
+    );
+
+    let bad_nul = navo_store::EditorToolCommand {
+        exe: echo_exe().to_string_lossy().into_owned(),
+        args: vec!["bad\0arg".to_owned()],
+        output: navo_store::ToolOutputFormat::Auto,
+        timeout_ms: None,
+    };
+    assert_eq!(
+        build_request(&bad_nul, &[], &edited, Vec::new(), ToolTrigger::Explicit).unwrap_err(),
+        ToolError::InvalidArg
+    );
+
+    let too_many = navo_store::EditorToolCommand {
+        exe: echo_exe().to_string_lossy().into_owned(),
+        args: vec!["x".to_owned(); navo_store::MAX_TOOL_ARGS + 1],
+        output: navo_store::ToolOutputFormat::Auto,
+        timeout_ms: None,
+    };
+    assert_eq!(
+        build_request(&too_many, &[], &edited, Vec::new(), ToolTrigger::Explicit).unwrap_err(),
+        ToolError::InvalidArg
+    );
+}
+
+#[test]
+fn editor_tools_configured_lint_parses_line_and_json_and_skips_unconfigured_ext() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = navo_store::Editor::default();
+    editor.tools.insert(
+        "rs".to_owned(),
+        navo_store::EditorTools {
+            lint: Some(echo_tool_command(navo_store::ToolOutputFormat::Auto)),
+            format: None,
+        },
+    );
+
+    let unconfigured = dir.path().join("note.txt");
+    assert_eq!(
+        run_configured_lint(&editor, &unconfigured, "hi\n", ToolTrigger::Explicit).unwrap(),
+        None
+    );
+
+    let rs_file = dir.path().join("demo.rs");
+    let line_source = "demo.rs:1:1: warning: echoed diagnostic\n";
+    let run = run_configured_lint(&editor, &rs_file, line_source, ToolTrigger::Explicit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.status, Some(0));
+    assert!(!run.truncated);
+    assert_eq!(run.diagnostics.len(), 1, "{run:?}");
+    assert_eq!(
+        run.diagnostics[0].severity,
+        navo_structured::lint::Severity::Warning
+    );
+    assert_eq!(run.diagnostics[0].message, "echoed diagnostic");
+    assert_eq!((run.diagnostics[0].line, run.diagnostics[0].col), (1, 1));
+
+    let json_source = r#"[{"line":1,"col":2,"severity":"error","message":"bad json token"}]"#;
+    let run = run_configured_lint(&editor, &rs_file, json_source, ToolTrigger::Explicit)
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.diagnostics.len(), 1, "{run:?}");
+    assert_eq!(
+        run.diagnostics[0].severity,
+        navo_structured::lint::Severity::Error
+    );
+    assert_eq!(run.diagnostics[0].message, "bad json token");
+    assert_eq!(&json_source[run.diagnostics[0].range.clone()], "{");
+}
+
+#[cfg(unix)]
+#[test]
+fn editor_tools_configured_format_refuses_non_zero_exit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut editor = navo_store::Editor::default();
+    editor.tools.insert(
+        "rs".to_owned(),
+        navo_store::EditorTools {
+            lint: None,
+            format: Some(navo_store::EditorToolCommand {
+                exe: "/bin/false".to_owned(),
+                args: Vec::new(),
+                output: navo_store::ToolOutputFormat::Auto,
+                timeout_ms: Some(5_000),
+            }),
+        },
+    );
+    let err = run_configured_format(
+        &editor,
+        &dir.path().join("a.rs"),
+        "fn x() {}\n",
+        ToolTrigger::Explicit,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ToolError::NonZeroExit {
+                status: Some(1),
+                ..
+            }
+        ),
+        "{err:?}"
+    );
 }

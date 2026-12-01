@@ -13,6 +13,7 @@ mod compare;
 mod complete;
 mod complete_props;
 mod complete_store;
+mod editor_tools;
 mod following;
 mod layout;
 mod model;

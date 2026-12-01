@@ -51,6 +51,7 @@ navo-pdf = { path = "../navo-pdf" }
 navo-retention = { path = "../navo-retention" }
 navo-shell = { path = "../navo-shell" }
 navo-store = { path = "../navo-store" }
+navo-structured = { path = "../navo-structured" }
 navo-ui = { path = "../navo-ui" }
 sidewise-host = { path = "../sidewise-host" }
 navo-update = { path = "../navo-update" }

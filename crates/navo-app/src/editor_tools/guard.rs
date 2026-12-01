@@ -1,9 +1,12 @@
-//! Refusal checks for an editor tool exe: it must be absolute, exist, not be a shell and not
-//! live inside the edited file's repository, where a cloned repo could plant it.
+//! Refusal checks for an editor tool exe, argv, timeout, and folder trust: the exe must be
+//! absolute, exist, not be a shell or script, and not live inside the edited file's repository.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use super::ToolError;
+use navo_store::{MAX_TOOL_ARG_LEN, MAX_TOOL_ARGS, MAX_TOOL_TIMEOUT_MS, MIN_TOOL_TIMEOUT_MS};
+
+use super::{DEFAULT_TIMEOUT, ToolError};
 
 /// File stems (lower case) of shells and script hosts; running one would let argv become a
 /// command line. Trust model: the exe and argv come only from the user's own `navo.toml`, never
@@ -53,6 +56,78 @@ pub(super) fn checked_exe(exe: &Path, edited_file: &Path) -> Result<PathBuf, Too
     Ok(canonical)
 }
 
+/// Validates and expands `{file}` placeholders in `args` into direct argv entries (never a shell).
+/// Fails with `InvalidArg` when `args` exceeds size limits or contains NUL bytes.
+pub(super) fn checked_args(
+    args: &[String],
+    edited_file: &Path,
+    edited_dir: &Path,
+) -> Result<Vec<String>, ToolError> {
+    if args.len() > MAX_TOOL_ARGS {
+        return Err(ToolError::InvalidArg);
+    }
+    let resolved_file = edited_file
+        .file_name()
+        .map_or_else(|| edited_dir.to_path_buf(), |name| edited_dir.join(name));
+    let file_text = resolved_file.to_string_lossy();
+    let max_expanded = MAX_TOOL_ARG_LEN.saturating_mul(2);
+    let mut expanded = Vec::with_capacity(args.len());
+    for arg in args {
+        if arg.len() > MAX_TOOL_ARG_LEN || arg.contains('\0') {
+            return Err(ToolError::InvalidArg);
+        }
+        let value = if arg.contains("{file}") {
+            arg.replace("{file}", file_text.as_ref())
+        } else {
+            arg.clone()
+        };
+        if value.len() > max_expanded || value.contains('\0') {
+            return Err(ToolError::InvalidArg);
+        }
+        expanded.push(value);
+    }
+    Ok(expanded)
+}
+
+/// Returns the timeout duration clamped to the allowed range, defaulting to [`DEFAULT_TIMEOUT`].
+pub(super) fn clamped_timeout(timeout_ms: Option<u64>) -> Duration {
+    timeout_ms.map_or(DEFAULT_TIMEOUT, |ms| {
+        Duration::from_millis(ms.clamp(MIN_TOOL_TIMEOUT_MS, MAX_TOOL_TIMEOUT_MS))
+    })
+}
+
+/// Returns `true` when `edited_file`'s canonical parent folder lies inside any absolute,
+/// existing, canonical directory listed in `trusted_folders`. Fails closed with
+/// `FolderUnresolved` when `edited_file`'s folder cannot be canonicalised.
+pub(super) fn is_trusted_folder(
+    edited_file: &Path,
+    trusted_folders: &[String],
+) -> Result<bool, ToolError> {
+    let edited_dir = canonical_edited_dir(edited_file)?;
+    for entry in trusted_folders {
+        if entry.trim().is_empty() || entry.contains('\0') {
+            continue;
+        }
+        let path = Path::new(entry);
+        if !path.is_absolute() {
+            continue;
+        }
+        let Ok(canonical) = std::fs::canonicalize(path) else {
+            continue;
+        };
+        if canonical.is_dir() && edited_dir.starts_with(&canonical) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Canonicalises the edited file's parent folder; fails closed with `FolderUnresolved`.
+pub(super) fn canonical_edited_dir(edited_file: &Path) -> Result<PathBuf, ToolError> {
+    let folder = edited_file.parent().unwrap_or(edited_file);
+    std::fs::canonicalize(folder).map_err(|_| ToolError::FolderUnresolved)
+}
+
 /// True when the path's file stem names a shell, ignoring case.
 fn is_shell(path: &Path) -> bool {
     path.file_stem()
@@ -79,8 +154,7 @@ pub(super) fn is_allowed_extension(path: &Path, windows: bool) -> bool {
 /// Fails with `FolderUnresolved` when the folder cannot be canonicalised: a raw path would not
 /// match the canonical exe, so the repo check would pass without checking anything.
 fn repo_root(edited_file: &Path) -> Result<PathBuf, ToolError> {
-    let folder = edited_file.parent().unwrap_or(edited_file);
-    let folder = std::fs::canonicalize(folder).map_err(|_| ToolError::FolderUnresolved)?;
+    let folder = canonical_edited_dir(edited_file)?;
     Ok(folder
         .ancestors()
         .find(|dir| dir.join(".git").exists())
