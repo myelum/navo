@@ -50,7 +50,13 @@ fn not_applies_to_archive_entries_and_skips_binary_entries() {
     let batches = search(&tree, "needle not:on arc:on");
     let mut matched = names(&batches);
     matched.sort();
-    assert_eq!(matched, ["empty.txt", "pack.zip\\inner\\clean.txt"]);
+    assert_eq!(
+        matched,
+        [
+            "empty.txt",
+            &["pack.zip", "inner", "clean.txt"].join(std::path::MAIN_SEPARATOR_STR)
+        ]
+    );
 
     for file in batches.iter().flat_map(|batch| &batch.files) {
         assert!(file.hits.hits.is_empty());

@@ -5,7 +5,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
 use navo_core::find::{FileHits, LineHit};
 use navo_core::{EntryKind, Location, OpKind, ProviderPath};
-use navo_fs::find::{FindProgress, FoundBatch, FoundFile};
+use navo_fs::find::{FindProgress, FoundBatch, FoundFile, FoundOrigin};
 use navo_fs::{Attributes, FakeFs, FsEntry, Provider};
 
 use super::super::NavoWindow;
@@ -53,6 +53,7 @@ fn found_from_fs(fs: &FakeFs, relative: &str, line_text: &str) -> FoundFile {
             total: 1,
             skipped: None,
         },
+        origin: Default::default(),
     }
 }
 
@@ -76,6 +77,7 @@ fn archive_found(relative: &str) -> FoundFile {
             total: 1,
             skipped: None,
         },
+        origin: FoundOrigin::Member(name.to_owned()),
     }
 }
 

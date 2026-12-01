@@ -52,6 +52,7 @@ fn sample_batch(files: &[(&str, u32)], scanned: u64) -> FoundBatch {
                     total: *hit_count,
                     skipped: None,
                 },
+                origin: Default::default(),
             }
         })
         .collect();

@@ -8,7 +8,8 @@ use std::mem::size_of;
 use std::ops::Range;
 
 use navo_core::find::LineHit;
-use navo_fs::find::FoundBatch;
+use navo_fs::FileIdentity;
+use navo_fs::find::{FoundBatch, FoundOrigin};
 
 /// Most hit lines kept for one file.
 pub const LINE_CAP: usize = 200;
@@ -80,8 +81,17 @@ struct FileRec {
     modified_ms: Option<i64>,
     hits: u32,
     lines: Range<u32>,
-    in_archive: bool,
+    origin: Origin,
     skipped: bool,
+}
+
+/// [`FoundOrigin`] as stored: an archive member's path lives in the text arena.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Origin {
+    Identity(FileIdentity),
+    Created(i64),
+    Disk,
+    Member(Range<u32>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +119,12 @@ pub struct FileView<'a> {
     pub size: u64,
     pub modified_ms: Option<i64>,
     pub hits: u32,
-    pub in_archive: bool,
+    /// The disk file's ID as the search saw it.
+    pub identity: Option<FileIdentity>,
+    /// The disk file's creation time, kept when it has no ID.
+    pub created_ms: Option<i64>,
+    /// The `/`-separated path inside its archive, for a hit that is an archive member.
+    pub member: Option<&'a str>,
     pub skipped: bool,
     records: &'a [LineRec],
     text: &'a str,
@@ -142,6 +157,7 @@ impl HitStore {
             let name = self.append_text(name)?;
             let folder = self.intern_folder(root, folder_path)?;
             let lines = self.store_lines(&found.hits.hits)?;
+            let origin = self.store_origin(&found.origin)?;
             let hits = found.hits.total;
             let skipped = found.hits.skipped.is_some();
             let file_id = u32::try_from(self.files.len()).map_err(|_| self.overflow())?;
@@ -152,7 +168,7 @@ impl HitStore {
                 modified_ms: found.entry.modified_ms,
                 hits,
                 lines,
-                in_archive: has_archive_parent(folder_path),
+                origin,
                 skipped,
             });
             if skipped && self.skipped_sample.len() < SKIPPED_SAMPLE_CAP {
@@ -203,6 +219,13 @@ impl HitStore {
     pub fn file(&self, index: u32) -> Option<FileView<'_>> {
         let file = self.files.get(index as usize)?;
         let folder = self.folders.get(file.folder as usize)?;
+        let (mut identity, mut created_ms, mut member) = (None, None, None);
+        match &file.origin {
+            Origin::Identity(id) => identity = Some(*id),
+            Origin::Created(created) => created_ms = Some(*created),
+            Origin::Disk => {}
+            Origin::Member(range) => member = Some(self.slice(range)?),
+        }
         Some(FileView {
             folder_id: file.folder,
             folder: self.slice(&folder.path)?,
@@ -210,7 +233,9 @@ impl HitStore {
             size: file.size,
             modified_ms: file.modified_ms,
             hits: file.hits,
-            in_archive: file.in_archive,
+            identity,
+            created_ms,
+            member,
             skipped: file.skipped,
             records: self.lines.get(range_bounds(&file.lines))?,
             text: &self.text,
@@ -271,6 +296,14 @@ impl HitStore {
                 });
             }
             let end = u32::try_from(lines.len()).map_err(|_| StoreError::OffsetFull)?;
+            let origin = match &file.origin {
+                Origin::Member(member) => self
+                    .slice(member)
+                    .and_then(|member| append_into(&mut text, member))
+                    .map(Origin::Member)
+                    .ok_or(StoreError::OffsetFull)?,
+                other => other.clone(),
+            };
             files.push(FileRec {
                 folder: file.folder,
                 name,
@@ -278,7 +311,7 @@ impl HitStore {
                 modified_ms: file.modified_ms,
                 hits: file.hits,
                 lines: start..end,
-                in_archive: file.in_archive,
+                origin,
                 skipped: file.skipped,
             });
         }
@@ -358,6 +391,9 @@ impl HitStore {
                 new_folders.push((root, folder_path.to_owned()));
             }
             text = add_checked(text, name.len(), limit)?;
+            if let FoundOrigin::Member(member) = &found.origin {
+                text = add_checked(text, member.len(), limit)?;
+            }
             files = files.checked_add(1).ok_or(StoreError::OffsetFull)?;
             (text, lines) = self.check_lines(&found.hits.hits, text, lines)?;
         }
@@ -400,6 +436,15 @@ impl HitStore {
         }
         let end = u32::try_from(self.lines.len()).map_err(|_| self.overflow())?;
         Ok(start..end)
+    }
+
+    fn store_origin(&mut self, origin: &FoundOrigin) -> Result<Origin, StoreError> {
+        Ok(match origin {
+            FoundOrigin::Identity(identity) => Origin::Identity(*identity),
+            FoundOrigin::Created(created) => Origin::Created(*created),
+            FoundOrigin::Disk => Origin::Disk,
+            FoundOrigin::Member(member) => Origin::Member(self.append_text(member)?),
+        })
     }
 
     fn intern_folder(&mut self, root: u32, path: &str) -> Result<u32, StoreError> {
@@ -491,10 +536,4 @@ fn split_relative(relative: &str) -> (&str, &str) {
 /// A name separator: Windows accepts both kinds, Unix only its own slash.
 fn is_separator(character: char) -> bool {
     character == '/' || (cfg!(windows) && character == '\\')
-}
-
-fn has_archive_parent(folder: &str) -> bool {
-    folder
-        .split(is_separator)
-        .any(|part| !part.is_empty() && navo_fs::archive::has_archive_name(part))
 }

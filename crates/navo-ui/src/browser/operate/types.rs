@@ -74,6 +74,48 @@ pub struct LoggedOperation<'a> {
 
 pub(in crate::browser) type ClassOf = fn(&Location) -> DriveClass;
 
+/// The plans queued and not yet answered, and those among them whose answer is to be ignored.
+#[derive(Debug, Default)]
+pub(in crate::browser) struct Plans {
+    queued: Vec<u64>,
+    dropped: Vec<u64>,
+}
+
+impl Plans {
+    pub(super) fn queue(&mut self, id: u64) {
+        self.queued.push(id);
+    }
+
+    /// Marks every queued plan of `id` to be ignored when it arrives.
+    pub(super) fn drop_queued(&mut self, id: u64) {
+        if self.queued.contains(&id) {
+            self.dropped.push(id);
+        }
+    }
+
+    /// True while an answer for `id` is still expected and wanted.
+    pub(super) fn awaits(&self, id: u64) -> bool {
+        self.queued.contains(&id) && !self.dropped.contains(&id)
+    }
+
+    /// Records an arrived answer for `id`; true when it is to be ignored.
+    pub(super) fn arrived(&mut self, id: u64) -> bool {
+        if let Some(at) = self.queued.iter().position(|queued| *queued == id) {
+            self.queued.swap_remove(at);
+        }
+        let is_dropped = self.dropped.contains(&id);
+        if !self.queued.contains(&id) {
+            self.dropped.retain(|dropped| *dropped != id);
+        }
+        is_dropped
+    }
+
+    #[cfg(test)]
+    pub(in crate::browser) fn len(&self) -> usize {
+        self.queued.len() + self.dropped.len()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::browser) struct Copying {
     pub mode: CopyMode,

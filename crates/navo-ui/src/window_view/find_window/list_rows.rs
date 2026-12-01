@@ -222,7 +222,15 @@ pub(super) fn render_file(
         .pl(t.spacing.lg)
         .pr(t.spacing.sm)
         .when(marked, |el| el.border_l_2().border_color(t.colors.accent))
-        .child(file_name_cell(id, file.name, folder_hint, marked, t))
+        .child(file_name_cell(
+            NameCell {
+                id,
+                name: file.name,
+                folder_hint,
+                marked,
+            },
+            t,
+        ))
         .child(file_column(
             ("find-file-hits", id),
             HITS_COL,
@@ -247,13 +255,21 @@ pub(super) fn render_file(
     (label, el, fade)
 }
 
-fn file_name_cell(
+/// What the name column of one file row shows.
+struct NameCell<'a> {
     id: usize,
-    name: &str,
+    name: &'a str,
     folder_hint: Option<String>,
     marked: bool,
-    t: &Theme,
-) -> impl IntoElement + use<> {
+}
+
+fn file_name_cell(cell: NameCell<'_>, t: &Theme) -> impl IntoElement + use<> {
+    let NameCell {
+        id,
+        name,
+        folder_hint,
+        marked,
+    } = cell;
     div()
         .flex_1()
         .min_w_0()

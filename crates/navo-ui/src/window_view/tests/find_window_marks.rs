@@ -84,6 +84,7 @@ fn found_with_lines(fs: &FakeFs, relative: &str, lines: &[(u64, &str)]) -> Found
             total,
             skipped: None,
         },
+        origin: Default::default(),
     }
 }
 

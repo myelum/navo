@@ -73,15 +73,15 @@ fn depth_does_not_limit_nested_entries_inside_archives() {
     assert_eq!(
         found(&tree, "needle depth:0 arc:on"),
         vec![
-            "pack.zip\\deep\\nested\\inside.txt".to_owned(),
+            ["pack.zip", "deep", "nested", "inside.txt"].join(std::path::MAIN_SEPARATOR_STR),
             joined(&["root.txt"]),
         ]
     );
     assert_eq!(
         found(&tree, "needle depth:1 arc:on"),
         vec![
-            "a\\sub.zip\\inner\\sub.txt".to_owned(),
-            "pack.zip\\deep\\nested\\inside.txt".to_owned(),
+            ["a", "sub.zip", "inner", "sub.txt"].join(std::path::MAIN_SEPARATOR_STR),
+            ["pack.zip", "deep", "nested", "inside.txt"].join(std::path::MAIN_SEPARATOR_STR),
             joined(&["root.txt"]),
         ]
     );

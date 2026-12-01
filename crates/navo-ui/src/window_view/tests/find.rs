@@ -65,6 +65,7 @@ fn batch() -> FoundBatch {
                     total: 2,
                     ..FileHits::default()
                 },
+                origin: Default::default(),
             })
             .into(),
         progress: progress(),

@@ -2,23 +2,21 @@ use navo_core::{Location, ProviderPath};
 
 use super::super::Target;
 
-pub(super) fn target(base: &Location, relative: &str, line: u64, archives: bool) -> Option<Target> {
-    if archives {
-        for (index, _) in relative.match_indices('\\') {
-            let location = joined(base, &relative[..index])?;
-            if navo_fs::os_path(&location).is_ok_and(|path| path.is_file()) {
-                return Some(Target::Content {
-                    location,
-                    line,
-                    entry: Some(relative[index + 1..].replace('\\', "/")),
-                });
-            }
-        }
-    }
+/// The target of a content hit at `relative` below `base`. A hit inside an archive (`member`,
+/// its `/`-separated path, which ends `relative`) opens the archive at that member.
+pub(super) fn target(
+    base: &Location,
+    (relative, member): (&str, Option<&str>),
+    line: u64,
+) -> Option<Target> {
+    let path = match member {
+        Some(member) => relative.get(..relative.len().checked_sub(member.len() + 1)?)?,
+        None => relative,
+    };
     Some(Target::Content {
-        location: joined(base, relative)?,
+        location: joined(base, path)?,
         line,
-        entry: None,
+        entry: member.map(str::to_owned),
     })
 }
 

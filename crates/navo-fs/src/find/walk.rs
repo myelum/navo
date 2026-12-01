@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use navo_core::find::{Compiled, FileHits, FindQuery, GitRules, Skip, scan};
 use navo_core::{Location, ProviderPath};
 
-use super::{Filters, FindError, FindProgress, FoundBatch, FoundFile};
-use crate::{CancelToken, EntryBatch, EntryKind, FsEntry, LocalFs, Provider, os_path};
+use super::{Filters, FindError, FindProgress, FoundBatch, FoundFile, FoundOrigin};
+use crate::{CancelToken, EntryBatch, EntryKind, FsEntry, LocalFs, Provider, ProviderOps, os_path};
 use gitignore::{IgnoreRules, is_gitignore_file};
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
@@ -197,6 +197,7 @@ impl<'a> Walk<'a> {
                 relative: ProviderPath::from_text(&name),
                 entry,
                 hits: FileHits::default(),
+                origin: Default::default(),
             };
             if self.filters.query.archives {
                 self.archive(&location, &found, compiled)?;
@@ -228,7 +229,7 @@ impl<'a> Walk<'a> {
             };
             found.hits = hits;
         }
-        self.record(found, compiled.needs_scan())
+        self.record((found, Some(location)), compiled.needs_scan())
     }
 
     fn scan_entry(
@@ -276,7 +277,13 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn record(&mut self, found: FoundFile, needs_scan: bool) -> Result<(), FindError> {
+    /// Keeps a matching file. A disk file (`on_disk`) also gets what identifies it, read only for
+    /// hits, so a later copy or move can tell a replacement apart.
+    fn record(
+        &mut self,
+        (mut found, on_disk): (FoundFile, Option<&Location>),
+        needs_scan: bool,
+    ) -> Result<(), FindError> {
         if found.hits.skipped == Some(Skip::Cancelled) {
             return Err(FindError::Cancelled);
         }
@@ -292,6 +299,9 @@ impl<'a> Walk<'a> {
         if keep {
             self.progress.hits += u64::from(found.hits.total);
             self.progress.matched += 1;
+            if let Some(location) = on_disk {
+                found.origin = disk_origin(location);
+            }
             self.files.push(found);
         }
         self.check_cancelled()
@@ -357,6 +367,16 @@ impl<'a> Walk<'a> {
         self.last = Instant::now();
         Ok(())
     }
+}
+
+/// The file ID of the disk file at `location`, or else its creation time.
+fn disk_origin(location: &Location) -> FoundOrigin {
+    let disk = LocalFs::new();
+    if let Ok(Some(identity)) = disk.file_identity(location) {
+        return FoundOrigin::Identity(identity);
+    }
+    let created = disk.details(location).ok().and_then(|it| it.created_ms);
+    created.map_or(FoundOrigin::Disk, FoundOrigin::Created)
 }
 
 struct ReportingReader<'a, 'b> {

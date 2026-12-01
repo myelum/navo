@@ -395,6 +395,13 @@ impl FindWindow {
             .child(action_button)
     }
 
+    /// The inline editor's current text, while the query is being edited.
+    #[cfg(test)]
+    pub(in crate::window_view) fn edit_text(&self, cx: &App) -> Option<String> {
+        let edit = self.edit.as_ref()?;
+        Some(edit.input.read(cx).value().to_string())
+    }
+
     pub(super) fn walk(&self, cx: &App) -> ContentWalk {
         self.navo()
             .read_with(cx, |view, _| view.command_center.content_source.walk())

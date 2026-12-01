@@ -5,6 +5,7 @@ mod docs;
 mod gitignore;
 mod names;
 mod not;
+mod origin;
 
 use std::fs::{self, File, FileTimes};
 use std::ops::ControlFlow;

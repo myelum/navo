@@ -24,6 +24,7 @@ fn found(names: &'static [&'static str]) -> FoundBatch {
                     attributes: Attributes::default(),
                 },
                 hits: FileHits::default(),
+                origin: Default::default(),
             })
             .collect(),
         progress: FindProgress::default(),

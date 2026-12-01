@@ -53,6 +53,7 @@ fn make_file(relative: &str, size: u64, modified_ms: Option<i64>, lines: &[&str]
             hits,
             skipped: None,
         },
+        origin: Default::default(),
     }
 }
 

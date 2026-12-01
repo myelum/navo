@@ -28,6 +28,7 @@ fn batch(relative: &str) -> FoundBatch {
                 total: 1,
                 skipped: None,
             },
+            origin: Default::default(),
         }],
         progress: FindProgress::default(),
     }

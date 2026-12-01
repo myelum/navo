@@ -14,6 +14,13 @@ use crate::find_results::book::FindTab;
 use crate::prelude::*;
 use crate::window_view::operate::{OnOpClose, op_scrim};
 
+/// The copy or move this window asked for: its plan id and the search tab its rows came from.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OpTicket {
+    pub(super) id: u64,
+    pub(super) tab: u64,
+}
+
 /// Result of collecting selected or cursor files for a results-window file operation.
 struct OpSelection {
     rows: Vec<ResultRow>,
@@ -22,12 +29,14 @@ struct OpSelection {
 }
 
 impl FindWindow {
-    /// Plans a Copy (`F5`) or Move (`F6`) of marked files (or cursor file) into Navo's target pane.
+    /// Plans a Copy (`F5`) or Move (`F6`) of marked files (or cursor file) into Navo's target
+    /// pane. Ignored while an earlier one is still planning or waits for its answer.
     pub(super) fn start_op(&mut self, kind: OpKind, cx: &mut Context<Self>) {
-        if self.has_open_op_dialog(cx) {
+        if self.op_in_progress(cx) {
             return;
         }
-        let Some(selection) = self.book().read(cx).active().map(collect_op_rows) else {
+        let active = self.book().read(cx).active();
+        let Some((tab, selection)) = active.map(|tab| (tab.id, collect_op_rows(tab))) else {
             return;
         };
         self.op_notice = (selection.excluded_archives > 0).then(|| {
@@ -45,49 +54,42 @@ impl FindWindow {
         let queued = self
             .navo()
             .update(cx, |navo, cx| {
-                let Some(target) = navo.browser.target_pane().and_then(|pane| {
-                    navo.browser
-                        .state()
-                        .pane(pane)
-                        .map(|pane| pane.active().location().clone())
-                }) else {
-                    return false;
-                };
+                let pane = navo.browser.target_pane()?;
+                let pane = navo.browser.state().pane(pane)?;
+                let target = pane.active().location().clone();
                 let request = ResultsRequest {
                     kind,
                     rows,
                     base,
                     target,
                 };
-                if let Some(id) = navo.browser.prepare_from_results(request) {
-                    navo.find.set_op(Some(id));
-                    cx.notify();
-                    return true;
-                }
-                false
+                let id = navo.browser.prepare_from_results(request)?;
+                navo.find.set_op(Some(id));
+                cx.notify();
+                Some(id)
             })
-            .unwrap_or(false);
-        if queued {
-            self.op_active = true;
+            .ok()
+            .flatten();
+        if let Some(id) = queued {
+            self.op = Some(OpTicket { id, tab });
         }
         cx.notify();
     }
 
     /// Renders the results-window op confirm dialog over a modal scrim when active.
     pub(super) fn op_dialog_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.op_active {
-            return None;
-        }
+        let id = self.op?.id;
         let navo = self.navo().clone();
         let find = cx.weak_entity();
         let on_close: OnOpClose = Rc::new(move |confirmed, window, cx| {
-            finish_op_dialog(&navo, &find, confirmed, window, cx);
+            finish_op_dialog(&navo, &find, (id, confirmed), window, cx);
         });
         let dialog = self
             .navo()
             .update(cx, |navo, cx| {
-                let op_id = navo.find.op()?;
-                let pending = navo.browser.pending().filter(|p| p.id == op_id)?;
+                let is_ours = navo.find.op() == Some(id);
+                let pending = navo.browser.pending();
+                let pending = pending.filter(|pending| is_ours && pending.id == id)?;
                 Some(navo.op_dialog(pending, on_close, cx))
             })
             .ok()
@@ -95,54 +97,62 @@ impl FindWindow {
         Some(op_scrim(dialog, cx))
     }
 
-    /// Cancels an open results-window op dialog and refocuses the results list.
+    /// Cancels this window's copy or move, still planning or open, and refocuses the results.
     pub(super) fn cancel_op_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.op_active {
+        let Some(ticket) = self.op else {
             return false;
-        }
+        };
         let cancelled = self
             .navo()
             .update(cx, |navo, cx| {
-                let Some(op_id) = navo.find.op() else {
-                    return false;
-                };
-                if !navo.browser.pending().is_some_and(|p| p.id == op_id) {
+                if navo.find.op() != Some(ticket.id) {
                     return false;
                 }
-                navo.settle_op(false, cx);
-                navo.find.set_op(None);
+                navo.dismiss_find_op();
+                cx.notify();
                 true
             })
             .unwrap_or(false);
         if cancelled {
-            self.op_active = false;
+            self.op = None;
             self.focus(window, cx);
             cx.notify();
         }
         cancelled
     }
 
-    pub(super) fn has_open_op_dialog(&self, cx: &App) -> bool {
-        self.op_active
-            && self.navo().upgrade().is_some_and(|navo| {
-                let navo = navo.read(cx);
-                navo.find
-                    .op()
-                    .is_some_and(|op_id| navo.browser.pending().is_some_and(|p| p.id == op_id))
-            })
+    /// True while this window's copy or move is planning or waits for its answer.
+    pub(super) fn op_in_progress(&self, cx: &App) -> bool {
+        self.navo()
+            .upgrade()
+            .is_some_and(|navo| navo.read(cx).find.op().is_some())
+    }
+
+    /// Clears the marks of the search tab `tab`.
+    fn clear_marks(&self, tab: u64, cx: &mut Context<Self>) {
+        self.book().update(cx, |book, cx| {
+            if let Some(tab) = book.tab_mut(tab) {
+                tab.marks.clear();
+                cx.notify();
+            }
+        });
     }
 }
 
+/// Answers the dialog that was drawn for plan `id`; a dialog that is no longer current does
+/// nothing.
 fn finish_op_dialog(
     navo: &WeakEntity<NavoWindow>,
     find: &WeakEntity<FindWindow>,
-    confirmed: bool,
+    (id, confirmed): (u64, bool),
     window: &mut Window,
     cx: &mut App,
 ) {
     let settled = navo
         .update(cx, |navo, cx| {
-            let ok = navo.settle_op(confirmed, cx);
+            let is_current =
+                navo.find.op() == Some(id) && navo.browser.pending().is_some_and(|p| p.id == id);
+            let ok = is_current && navo.settle_op(confirmed, cx);
             if ok {
                 navo.find.set_op(None);
             }
@@ -153,7 +163,11 @@ fn finish_op_dialog(
         return;
     }
     let _ = find.update(cx, |view, cx| {
-        view.op_active = false;
+        if let Some(ticket) = view.op.take_if(|ticket| ticket.id == id)
+            && confirmed
+        {
+            view.clear_marks(ticket.tab, cx);
+        }
         view.focus(window, cx);
         cx.notify();
     });
@@ -171,7 +185,7 @@ fn collect_op_rows(tab: &FindTab) -> OpSelection {
         let Some(file) = tab.store.file(file_id) else {
             continue;
         };
-        if file.in_archive {
+        if file.member.is_some() {
             excluded_archives += 1;
             continue;
         }
@@ -184,8 +198,8 @@ fn collect_op_rows(tab: &FindTab) -> OpSelection {
                 kind: EntryKind::File,
                 size: file.size,
                 modified_ms: file.modified_ms,
-                identity: None,
-                created_ms: None,
+                identity: file.identity,
+                created_ms: file.created_ms,
             },
         });
     }

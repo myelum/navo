@@ -52,7 +52,7 @@ fn name_mask_filters_files_and_archives_without_pruning_folders() {
             joined(&["dir_test.rs", "keep.rs"]),
             joined(&["lib.rs"]),
             joined(&["nested", "app.rs"]),
-            "pack.zip\\inner\\in_zip.rs".to_owned(),
+            ["pack.zip", "inner", "in_zip.rs"].join(std::path::MAIN_SEPARATOR_STR),
         ]
     );
 }
@@ -75,7 +75,10 @@ fn name_filter_combines_with_text_search_and_regex_masks() {
 
     assert_eq!(
         found(&tree, "needle name:*.rs;!*_test.rs arc:on"),
-        vec![joined(&["match.rs"]), "pack.zip\\inside.rs".to_owned()]
+        vec![
+            joined(&["match.rs"]),
+            ["pack.zip", "inside.rs"].join(std::path::MAIN_SEPARATOR_STR)
+        ]
     );
     assert_eq!(
         found(&tree, "name:/^m.*\\.rs$/"),

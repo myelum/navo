@@ -1,3 +1,4 @@
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -5,7 +6,7 @@ use gpui_kit::TestAppContext;
 use navo_core::ProviderPath;
 use navo_core::find::{FileHits, LineHit};
 use navo_fs::archive::{ArchiveEntry, ArchiveFormat, ArchiveKind, ArchiveListing};
-use navo_fs::find::{FindProgress, FoundBatch, FoundFile};
+use navo_fs::find::{FindProgress, FoundBatch, FoundFile, FoundOrigin};
 use navo_fs::{Attributes, EntryKind, FsEntry};
 
 use super::{Log, Setup, editor_of, hooks, redraw, window_with};
@@ -16,7 +17,7 @@ use crate::window_view::viewer::{FileHooks, Kinds};
 use gpui_kit::AppContext as _;
 use gpui_kit::test::TestWindowExt;
 
-fn found(relative: &str) -> FoundBatch {
+fn found((relative, origin): &(String, FoundOrigin)) -> FoundBatch {
     FoundBatch {
         files: vec![FoundFile {
             relative: ProviderPath::from_text(relative),
@@ -36,6 +37,7 @@ fn found(relative: &str) -> FoundBatch {
                 total: 1,
                 skipped: None,
             },
+            origin: origin.clone(),
         }],
         progress: FindProgress::default(),
     }
@@ -47,14 +49,14 @@ fn preview(
         gpui_kit::AnyWindowHandle,
         &gpui_kit::Entity<crate::window_view::NavoWindow>,
     ),
-    relative: String,
+    hit: (String, FoundOrigin),
 ) {
     let (window, view) = rig;
     let (send, receive) = mpsc::channel();
     view.update(cx, |view, _| {
         view.command_center.content_source =
             ContentSource::with_walk(Arc::new(move |_, _, _, sink| {
-                let _ = sink(found(&relative));
+                let _ = sink(found(&hit));
                 send.send(()).unwrap();
                 Ok(FindProgress::default())
             }));
@@ -79,7 +81,7 @@ fn command_center_enter_opens_the_viewer_at_the_hit_line(cx: &mut TestAppContext
         &Log::default(),
     );
     let (window, view) = window_with(cx, fake(), files, Kinds::builtin());
-    preview(cx, (window, &view), "a.txt".to_owned());
+    preview(cx, (window, &view), ("a.txt".to_owned(), FoundOrigin::Disk));
     press(cx, window, &view, "enter");
     for _ in 0..50 {
         settle(cx, &view);
@@ -128,11 +130,18 @@ fn command_center_archive_enter_selects_the_matching_entry_or_the_first_row(
         )
     };
     let (window, view) = window_with(cx, fake(), files, Kinds::builtin());
-    for (entry, expected) in [("docs\\a.txt", "docs/a.txt"), ("missing.txt", "first.txt")] {
+    for (member, expected) in [("docs/a.txt", "docs/a.txt"), ("missing.txt", "first.txt")] {
         preview(
             cx,
             (window, &view),
-            format!("{}\\{entry}", archive.display()),
+            (
+                format!(
+                    "{}{MAIN_SEPARATOR}{}",
+                    archive.display(),
+                    member.replace('/', MAIN_SEPARATOR_STR)
+                ),
+                FoundOrigin::Member(member.to_owned()),
+            ),
         );
         press(cx, window, &view, "enter");
         settle(cx, &view);

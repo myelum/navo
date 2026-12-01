@@ -60,6 +60,7 @@ fn sample_hit_batch(skipped: u64) -> FoundBatch {
                 total: 1,
                 skipped: None,
             },
+            origin: Default::default(),
         }],
         progress: FindProgress {
             scanned: 10,

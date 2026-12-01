@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use navo_core::Location;
 use navo_core::find::FindQuery;
-use navo_fs::find::{FindError, FoundBatch, FoundFile};
+use navo_fs::find::{FindError, FoundBatch, FoundFile, FoundOrigin};
 use navo_fs::{CancelToken, JobKind, JobSlot, OwnerGuard, Pools, Priority, volume_of};
 
 use super::super::{Group, Hit, Row};
@@ -51,7 +51,6 @@ impl Preview {
                     send,
                     base,
                     count: 0,
-                    archives: query.archives,
                 };
                 let base = delivery.base.clone();
                 let result = walk(&base, &query, &signal, &mut |batch| {
@@ -76,12 +75,15 @@ struct Delivery {
     send: SyncSender<PreviewEvent>,
     base: Location,
     count: usize,
-    archives: bool,
 }
 
 impl Delivery {
-    fn row(&self, relative: &str, hit: &navo_core::find::LineHit) -> Option<Row> {
-        let target = target::target(&self.base, relative, hit.line, self.archives)?;
+    fn row(
+        &self,
+        (relative, member): (&str, Option<&str>),
+        hit: &navo_core::find::LineHit,
+    ) -> Option<Row> {
+        let target = target::target(&self.base, (relative, member), hit.line)?;
         Some(Row::Hit(Hit {
             source: "content",
             group: Group::Files,
@@ -107,6 +109,10 @@ impl Delivery {
 
     fn file(&mut self, file: FoundFile, cancel: &CancelToken) -> ControlFlow<()> {
         let relative = file.relative.to_text();
+        let member = match &file.origin {
+            FoundOrigin::Member(member) => Some(member.as_str()),
+            _ => None,
+        };
         let hits = if file.hits.hits.is_empty() {
             vec![navo_core::find::LineHit {
                 line: 1,
@@ -117,20 +123,20 @@ impl Delivery {
             file.hits.hits
         };
         for hit in hits {
-            self.send_hit((&relative, hit), cancel)?;
+            self.send_hit(((&relative, member), hit), cancel)?;
         }
         ControlFlow::Continue(())
     }
 
     fn send_hit(
         &mut self,
-        (relative, hit): (&str, navo_core::find::LineHit),
+        (place, hit): ((&str, Option<&str>), navo_core::find::LineHit),
         cancel: &CancelToken,
     ) -> ControlFlow<()> {
         if cancel.is_cancelled() || self.count == LIMIT {
             return ControlFlow::Break(());
         }
-        let Some(row) = self.row(relative, &hit) else {
+        let Some(row) = self.row(place, &hit) else {
             return ControlFlow::Continue(());
         };
         if self

@@ -53,6 +53,7 @@ fn preview_stops_after_twenty_hits() {
                     total: 30,
                     skipped: None,
                 },
+                origin: Default::default(),
             }],
             progress: FindProgress::default(),
         };

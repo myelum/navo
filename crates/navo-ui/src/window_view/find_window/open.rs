@@ -155,15 +155,17 @@ impl NavoWindow {
                 memory.remember(&setup, place);
             }
         }
-        if let Some(op) = self.find.op()
-            && self
-                .browser
-                .pending()
-                .is_some_and(|pending| pending.id == op)
-        {
-            self.browser.dismiss();
-        }
+        self.dismiss_find_op();
         self.find.clear_window();
+    }
+
+    /// Drops the results window's copy or move, whether it is still planning or waits for an
+    /// answer.
+    pub(super) fn dismiss_find_op(&mut self) {
+        if let Some(op) = self.find.op() {
+            self.browser.cancel_plan(op);
+            self.find.set_op(None);
+        }
     }
 
     /// Activates an already-open results window; clears stale state when it is gone.
@@ -186,14 +188,7 @@ impl NavoWindow {
         if active {
             self.find.set_hidden(false);
         } else {
-            if let Some(op) = self.find.op()
-                && self
-                    .browser
-                    .pending()
-                    .is_some_and(|pending| pending.id == op)
-            {
-                self.browser.dismiss();
-            }
+            self.dismiss_find_op();
             self.find.clear_window();
         }
         active

@@ -45,6 +45,7 @@ fn found(relative: &str, lines: u64, total: u32) -> FoundFile {
             total,
             skipped: None,
         },
+        origin: Default::default(),
     }
 }
 

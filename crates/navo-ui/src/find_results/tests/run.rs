@@ -28,6 +28,7 @@ fn batch(name: &str) -> FoundBatch {
                 attributes: Attributes::default(),
             },
             hits: FileHits::default(),
+            origin: Default::default(),
         }],
         progress: FindProgress::default(),
     }

@@ -25,7 +25,10 @@ fn zip_hits_match_entry_filters_and_keep_archive_paths() {
         zip_bytes(&[("inner/file.c", b"needle\n"), ("other.txt", b"needle")]),
     );
     let batches = search(&tree, "needle ext:c size:<10 arc:on");
-    assert_eq!(names(&batches), ["archive.zip\\inner\\file.c"]);
+    assert_eq!(
+        names(&batches),
+        [["archive.zip", "inner", "file.c"].join(std::path::MAIN_SEPARATOR_STR)]
+    );
     let file = &batches
         .iter()
         .flat_map(|batch| &batch.files)
@@ -36,7 +39,7 @@ fn zip_hits_match_entry_filters_and_keep_archive_paths() {
     assert_eq!(file.hits.hits[0].line, 1);
     assert_eq!(
         names(&search(&tree, "ext:c arc:on")),
-        ["archive.zip\\inner\\file.c"]
+        [["archive.zip", "inner", "file.c"].join(std::path::MAIN_SEPARATOR_STR)]
     );
 }
 

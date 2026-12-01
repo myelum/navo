@@ -2,7 +2,7 @@
 
 use navo_core::find::{FileHits, LineHit, Skip};
 use navo_core::{EntryKind, ProviderPath};
-use navo_fs::find::{FindProgress, FoundBatch, FoundFile};
+use navo_fs::find::{FindProgress, FoundBatch, FoundFile, FoundOrigin};
 use navo_fs::{Attributes, FsEntry};
 
 use crate::find_results::store::{HitStore, LINE_CAP, StoreError, StoreStop};
@@ -35,6 +35,7 @@ fn file(relative: &str, lines: Vec<LineHit>) -> FoundFile {
             total,
             skipped: None,
         },
+        origin: Default::default(),
     }
 }
 
@@ -152,22 +153,35 @@ fn trimming_frees_the_arena() {
 }
 
 #[test]
-fn archive_parents_mark_the_file() {
+fn only_the_walk_marks_a_hit_as_an_archive_member() {
     let mut store = HitStore::default();
+    let member = FoundFile {
+        origin: FoundOrigin::Member("inner/readme.txt".to_owned()),
+        ..file("drop/archive.zip/inner/readme.txt", vec![line("x", 1)])
+    };
     store
         .push(
             0,
             &batch(vec![
                 file("src/main.rs", vec![line("x", 1)]),
-                file("drop/archive.zip/inner/readme.txt", vec![line("x", 1)]),
-                file("archive.zip", vec![line("x", 1)]),
+                member,
+                file("folder.zip/on_disk.txt", vec![line("x", 1)]),
             ]),
         )
         .expect("a small batch fits");
 
-    assert!(!store.file(0).expect("the file was stored").in_archive);
-    assert!(store.file(1).expect("the file was stored").in_archive);
-    assert!(!store.file(2).expect("the file was stored").in_archive);
+    let member_of = |store: &HitStore, id: u32| {
+        let file = store.file(id).expect("the file was stored");
+        file.member.map(str::to_owned)
+    };
+    assert_eq!(member_of(&store, 0), None);
+    assert_eq!(member_of(&store, 2), None, "a real folder named like a zip");
+    store.trim_lines(0).expect("repacking fits");
+    assert_eq!(
+        member_of(&store, 1).as_deref(),
+        Some("inner/readme.txt"),
+        "trimming keeps the member path"
+    );
 }
 
 #[cfg(not(windows))]
@@ -184,7 +198,7 @@ fn a_backslash_is_part_of_a_unix_name() {
     let file = store.file(0).expect("the file was stored");
     assert_eq!(file.folder, "");
     assert_eq!(file.name, "backup.zip\\notes.txt");
-    assert!(!file.in_archive);
+    assert_eq!(file.member, None);
 }
 
 #[test]

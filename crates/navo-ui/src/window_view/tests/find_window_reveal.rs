@@ -50,6 +50,7 @@ fn report_batch() -> FoundBatch {
                 total: 1,
                 skipped: None,
             },
+            origin: Default::default(),
         }],
         progress: FindProgress {
             scanned: 2,
@@ -402,6 +403,7 @@ fn enter_on_more_row_expands_lines_without_leaving_find_window(cx: &mut TestAppC
                 total: 5,
                 skipped: None,
             },
+            origin: Default::default(),
         }],
         progress: FindProgress {
             scanned: 1,
@@ -473,6 +475,7 @@ fn reveal_preserves_literal_backslash_folder_name_on_unix_provider(cx: &mut Test
                     total: 1,
                     skipped: None,
                 },
+                origin: Default::default(),
             },
             FoundFile {
                 relative: ProviderPath::from_text("a/b/other.txt"),
@@ -492,14 +495,14 @@ fn reveal_preserves_literal_backslash_folder_name_on_unix_provider(cx: &mut Test
                     total: 1,
                     skipped: None,
                 },
+                origin: Default::default(),
             },
         ],
         progress: FindProgress {
             scanned: 2,
             hits: 2,
             matched: 2,
-            skipped: 0,
-            current: None,
+            ..FindProgress::default()
         },
     };
     let base = rig.home.clone();

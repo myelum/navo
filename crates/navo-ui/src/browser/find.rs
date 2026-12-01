@@ -287,6 +287,7 @@ impl Browser {
                         attributes: Attributes::default(),
                     },
                     hits: FileHits::default(),
+                    origin: Default::default(),
                 })
                 .collect();
             let progress = FindProgress {

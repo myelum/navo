@@ -30,6 +30,7 @@ fn found(relative: &str, size: u64, lines: u64, total: u32) -> FoundFile {
             total,
             skipped: None,
         },
+        origin: Default::default(),
     }
 }
 

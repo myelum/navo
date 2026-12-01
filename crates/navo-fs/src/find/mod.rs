@@ -10,7 +10,8 @@ use navo_core::find::{
 use navo_core::{FsError, Location, ProviderPath};
 
 use crate::{
-    CancelToken, FsEntry, JobKind, JobSlot, LocalFs, Pools, Priority, Provider, os_path, volume_of,
+    CancelToken, FileIdentity, FsEntry, JobKind, JobSlot, LocalFs, Pools, Priority, Provider,
+    os_path, volume_of,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,22 @@ pub struct FoundFile {
     pub relative: ProviderPath,
     pub entry: FsEntry,
     pub hits: FileHits,
+    pub origin: FoundOrigin,
+}
+
+/// Where a hit lives and what tells it apart from a later file of the same name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FoundOrigin {
+    /// A disk file known by its file ID.
+    Identity(FileIdentity),
+    /// A disk file without a file ID, known by its creation time.
+    Created(i64),
+    /// A disk file with neither.
+    #[default]
+    Disk,
+    /// A file inside an archive: its `/`-separated path below the archive's root. `relative`
+    /// ends with this path in the platform's separators, after the archive's own path.
+    Member(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

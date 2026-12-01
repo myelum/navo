@@ -30,6 +30,7 @@ fn found(relative: &str, lines: u64) -> FoundFile {
             total: u32::try_from(lines).unwrap_or(u32::MAX),
             skipped: None,
         },
+        origin: Default::default(),
     }
 }
 

@@ -22,8 +22,7 @@ impl NavoWindow {
 
     /// Polls the browser, jobs and preview after a background wake-up; redraws when one changed.
     pub(super) fn wake(&mut self, cx: &mut Context<Self>) {
-        let polled = self.browser.poll() | self.show_compare_notice();
-        self.sync_find_op();
+        let polled = self.browser.poll() | self.show_compare_notice() | self.sync_find_op();
         self.note_seen(cx);
         self.clear_finished_cuts();
         self.sync_git();
@@ -38,18 +37,24 @@ impl NavoWindow {
         self.release_first_keys(cx);
     }
 
-    fn sync_find_op(&mut self) {
+    /// Releases the results window's hold on its plan once the plan started, failed or was
+    /// replaced by another operation; true when it did.
+    fn sync_find_op(&mut self) -> bool {
         let Some(op_id) = self.find.op() else {
-            return;
+            return false;
         };
-        let replaced = self
-            .browser
-            .pending()
-            .is_some_and(|pending| pending.id != op_id);
+        let pending = self.browser.pending().map(|pending| pending.id);
+        let replaced = pending.is_some_and(|id| id != op_id);
+        let gone = pending != Some(op_id) && !self.browser.plan_in_flight(op_id);
         let entered_jobs = self.browser.jobs().iter().any(|job| job.id == op_id);
-        if replaced || entered_jobs {
-            self.find.set_op(None);
+        if !(replaced || gone || entered_jobs) {
+            return false;
         }
+        if replaced {
+            self.browser.cancel_plan(op_id);
+        }
+        self.find.set_op(None);
+        true
     }
 
     fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {

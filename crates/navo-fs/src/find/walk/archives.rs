@@ -1,9 +1,11 @@
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR};
+
 use navo_core::find::{Compiled, FileHits, scan};
 use navo_core::{Location, ProviderPath};
 
 use super::Walk;
 use crate::archive::{self, ArchiveEntry, ENTRY_LIMIT, EntryAt, Stamp};
-use crate::find::{FindError, FoundFile};
+use crate::find::{FindError, FoundFile, FoundOrigin};
 use crate::{Attributes, EntryKind, FsEntry, os_path};
 
 impl Walk<'_> {
@@ -30,15 +32,17 @@ impl Walk<'_> {
         for (index, entry) in listing.entries.into_iter().enumerate() {
             self.check_cancelled()?;
             if !entry.kind.is_folder() {
+                let member = entry.name.replace('\\', "/");
                 let relative = format!(
-                    "{}\\{}",
-                    found.relative.to_text().replace('/', "\\"),
-                    entry.name.replace('/', "\\")
+                    "{}{MAIN_SEPARATOR}{}",
+                    found.relative.to_text(),
+                    member.replace('/', MAIN_SEPARATOR_STR)
                 );
                 let found = FoundFile {
                     relative: ProviderPath::from_text(&relative),
                     entry: describe(&entry),
                     hits: FileHits::default(),
+                    origin: FoundOrigin::Member(member),
                 };
                 self.archive_entry((&path, index), found, compiled)?;
             }
@@ -79,7 +83,7 @@ impl Walk<'_> {
                 }
             }
         }
-        self.record(found, compiled.needs_scan())
+        self.record((found, None), compiled.needs_scan())
     }
 }
 

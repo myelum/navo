@@ -1,5 +1,7 @@
 //! Reveal in pane, target-pane swap, 30 px footer bar, and Open as pane tab for FindWindow.
 
+use std::path::MAIN_SEPARATOR;
+
 use gpui_kit::Role;
 use gpui_kit::base::TestSupportExt;
 use navo_core::{Location, PaneId, ProviderPath};
@@ -336,6 +338,21 @@ pub(super) fn file_location(tab: &FindTab, file_id: u32) -> Option<Location> {
     let root = root_location(tab, folder_rec.root);
     let folder = join_relative(root, file.folder)?;
     folder.join(&ProviderPath::from_text(file.name)).ok()
+}
+
+/// The [`Location`] of the archive that holds the member hit `file_id`: its stored path without
+/// the member's own path at the end.
+pub(super) fn archive_location(tab: &FindTab, file_id: u32) -> Option<Location> {
+    let file = tab.store.file(file_id)?;
+    let member = file.member?;
+    let root = tab.store.folder(file.folder_id)?.root;
+    let relative = if file.folder.is_empty() {
+        file.name.to_owned()
+    } else {
+        format!("{}{MAIN_SEPARATOR}{}", file.folder, file.name)
+    };
+    let end = relative.len().checked_sub(member.len() + 1)?;
+    join_relative(root_location(tab, root), relative.get(..end)?)
 }
 
 fn cursor_reveal_target(tab: &FindTab) -> Option<RevealTarget> {

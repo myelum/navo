@@ -140,6 +140,10 @@ activity-dragging = Dragging { $count ->
    *[other] { $items } items
 }
 activity-drag-keys = Ctrl copy · Shift move · Alt shortcut · Esc cancel
+files-copy-confirm = Copy { $items } to { $target }?
+files-copy-label = Copy
+files-move-confirm = Move { $items } to { $target }?
+files-move-label = Move
 files-link-confirm = Create shortcuts for { $items } in { $target }?
 files-link-label = Create shortcuts
 files-keep-structure = Keep folder structure

@@ -9,7 +9,7 @@ use navo_l10n::{t, tr};
 use super::NavoWindow;
 use crate::activity::ActivityId;
 use crate::browser::{KeepOld, PendingOp, UndoOffer};
-use crate::confirm_dialog::{Choice, ConfirmDialog, ConfirmProps};
+use crate::confirm_dialog::{Choice, ConfirmDialog, ConfirmProps, SHOWN_LINES};
 use crate::format;
 use crate::prelude::*;
 
@@ -41,8 +41,22 @@ fn question(pending: &PendingOp) -> (String, String) {
         );
     }
     match pending.plan.kind {
-        OpKind::Copy => (format!("Copy {count} to {target}?"), "Copy".to_owned()),
-        OpKind::Move => (format!("Move {count} to {target}?"), "Move".to_owned()),
+        OpKind::Copy => (
+            t!(
+                "files-copy-confirm",
+                items = count.as_str(),
+                target = target
+            ),
+            tr("files-copy-label"),
+        ),
+        OpKind::Move => (
+            t!(
+                "files-move-confirm",
+                items = count.as_str(),
+                target = target
+            ),
+            tr("files-move-label"),
+        ),
         OpKind::Recycle => (
             t!("files-recycle-confirm", items = count.as_str()),
             "Recycle".to_owned(),
@@ -95,12 +109,14 @@ pub(super) fn confirm_props(pending: &PendingOp) -> ConfirmProps {
     let protected = pending.is_protected();
     let props = ConfirmProps {
         title: title.into(),
+        // Only the lines the dialog shows are built; a selection can hold thousands.
         lines: pending
             .sources
             .iter()
+            .take(SHOWN_LINES)
             .map(|source| source.as_str().to_owned().into())
             .collect(),
-        more: 0,
+        more: u64::try_from(pending.sources.len().saturating_sub(SHOWN_LINES)).unwrap_or(u64::MAX),
         summary: conflicts::below(
             match pending.retain_deletes {
                 _ if pending.keep_old == KeepOld::Skip => format!(

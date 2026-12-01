@@ -109,6 +109,14 @@ const IMAGE_CONTEXT: &str = "Image";
 pub(super) const LINE_BREAK: &str = if cfg!(windows) { "\r\n" } else { "\n" };
 const LEAVE_WARNING: &str = "Unsaved changes. Ctrl+S saves; Esc again discards them.";
 
+/// Where inside a file a search hit sits.
+pub(in crate::window_view) enum HitSpot {
+    File,
+    Line(u64),
+    /// A member of the archive being viewed, by its `/`-separated path.
+    Member(String),
+}
+
 pub(super) struct Viewer {
     location: Location,
     title: SharedString,
@@ -288,6 +296,57 @@ impl NavoWindow {
         }
     }
 
+    /// Shows a search hit. The viewer already open on that file is kept, with its unsaved edits;
+    /// another file passes the unsaved-change guard before it replaces the viewer.
+    pub(in crate::window_view) fn view_hit(
+        &mut self,
+        location: Location,
+        spot: HitSpot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_open = self
+            .viewer
+            .as_ref()
+            .is_some_and(|viewer| viewer.location.same_place(&location));
+        if is_open {
+            return self.jump_in_viewer(spot, window, cx);
+        }
+        if self.warn_unsaved(cx) {
+            return self.jump_in_viewer(HitSpot::File, window, cx);
+        }
+        self.view_location(location, window, cx);
+        match spot {
+            HitSpot::File => {}
+            HitSpot::Line(line) => self.open_viewer_at_line(Some(line), None),
+            HitSpot::Member(path) => self.select_archive_entry(path),
+        }
+    }
+
+    /// Focuses the open viewer and moves to `spot` in the document it already holds, or once
+    /// that document arrives.
+    fn jump_in_viewer(&mut self, spot: HitSpot, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = &mut self.viewer else {
+            return;
+        };
+        let Some(body) = &viewer.body else {
+            match spot {
+                HitSpot::File => {}
+                HitSpot::Line(line) => viewer.start_line = Some(line),
+                HitSpot::Member(path) => viewer.start_entry = Some(path),
+            }
+            window.focus(&viewer.focus, cx);
+            return;
+        };
+        match spot {
+            HitSpot::File => {}
+            HitSpot::Line(line) => body.go_to_line(line, window, cx),
+            HitSpot::Member(path) => modes::select_member(body.as_ref(), &path, cx),
+        }
+        window.focus(&viewer.focus_target(cx), cx);
+        cx.notify();
+    }
+
     fn step_to(&mut self, location: Location, window: &mut Window, cx: &mut Context<Self>) {
         let in_flight = self
             .viewer
@@ -368,6 +427,18 @@ impl NavoWindow {
 
 #[cfg(test)]
 impl NavoWindow {
+    pub(in crate::window_view) fn viewer_text(&self, cx: &App) -> Option<String> {
+        let body = self.viewer.as_ref()?.body.as_ref()?;
+        let editor = body.as_any().downcast_ref::<editor::EditorBody>()?;
+        Some(editor.editor(cx).read(cx).value().to_string())
+    }
+
+    pub(in crate::window_view) fn viewer_archive_entry(&self, cx: &App) -> Option<String> {
+        let body = self.viewer.as_ref()?.body.as_ref()?;
+        let archive = body.as_any().downcast_ref::<archive::ArchiveBody>()?;
+        Some(archive.0.read(cx).selected_entry().to_owned())
+    }
+
     pub(in crate::window_view) fn viewer_location(&self) -> Option<&Location> {
         self.viewer.as_ref().map(|viewer| &viewer.location)
     }

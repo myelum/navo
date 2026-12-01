@@ -23,6 +23,7 @@ impl Browser {
             ("sorted", self.sorted.len()),
             ("in_flight", self.in_flight),
             ("jobs", self.jobs.len()),
+            ("plans", self.plans.len()),
             ("ended", self.ended.len()),
             ("seen", self.seen.len()),
             ("pins", self.pins.len()),

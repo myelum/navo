@@ -3,14 +3,16 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{FocusHandle, Subscription, WeakEntity};
+use gpui_kit::{Div, FocusHandle, Stateful, Subscription, WeakEntity};
 use navo_core::OpKind;
 
 use super::super::NavoWindow;
 use super::keys;
 use super::list::ListState;
+use super::op_dialog::OpTicket;
 use super::query_row::QueryEdit;
 use super::reveal::{self, PaneSides};
+use crate::browser::JobStatus;
 use crate::find_results::book::FindBook;
 use crate::prelude::*;
 use crate::tokens;
@@ -35,7 +37,10 @@ pub(in crate::window_view) struct FindWindow {
     pub(super) op_notice: Option<SharedString>,
     pub(super) pane_sides: PaneSides,
     pub(super) list: ListState,
-    pub(super) op_active: bool,
+    /// This window's copy or move while it plans or asks; background shortcuts are off then.
+    pub(super) op: Option<OpTicket>,
+    /// Set when the dialog vanished on its own, so the next frame takes focus back.
+    refocus: bool,
     last_active_tab: Option<(u64, String)>,
     _book_watch: Subscription,
     _navo_watch: Option<Subscription>,
@@ -102,7 +107,8 @@ impl FindWindow {
             op_notice: None,
             pane_sides,
             list: ListState::default(),
-            op_active: false,
+            op: None,
+            refocus: false,
             last_active_tab,
             _book_watch,
             _navo_watch,
@@ -120,16 +126,22 @@ impl FindWindow {
     }
 
     fn sync_from_navo(&mut self, navo: &Entity<NavoWindow>, cx: &mut Context<Self>) {
-        let (sides, op_active) = {
-            let navo_ref = navo.read(cx);
-            (reveal::pane_sides(navo_ref), navo_ref.find.op().is_some())
-        };
+        let navo = navo.read(cx);
+        let sides = reveal::pane_sides(navo);
+        let ended = self.op.filter(|op| navo.find.op() != Some(op.id));
+        let refusal = ended.and_then(|op| plan_refusal(navo, op.id));
         let sides_changed = self.pane_sides != sides;
         if sides_changed {
             self.pane_sides = sides;
         }
-        if sides_changed || op_active || self.op_active {
-            self.op_active = op_active;
+        if ended.is_some() {
+            self.op = None;
+            self.refocus = true;
+        }
+        if refusal.is_some() {
+            self.op_notice = refusal;
+        }
+        if sides_changed || ended.is_some() || self.op.is_some() {
             cx.notify();
         }
     }
@@ -259,19 +271,36 @@ impl FindWindow {
     }
 
     fn on_copy(&mut self, _: &keys::Copy, _: &mut Window, cx: &mut Context<Self>) {
-        self.start_op(OpKind::Copy, cx);
+        if !self.leave_to_editor(cx) {
+            self.start_op(OpKind::Copy, cx);
+        }
     }
 
     fn on_move(&mut self, _: &keys::Move, _: &mut Window, cx: &mut Context<Self>) {
-        self.start_op(OpKind::Move, cx);
+        if !self.leave_to_editor(cx) {
+            self.start_op(OpKind::Move, cx);
+        }
     }
 
     fn on_mark(&mut self, _: &keys::Mark, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_mark_and_advance(cx);
+        if !self.leave_to_editor(cx) {
+            self.toggle_mark_and_advance(cx);
+        }
     }
 
     fn on_view(&mut self, _: &keys::View, _: &mut Window, cx: &mut Context<Self>) {
-        self.view_cursor(cx);
+        if !self.leave_to_editor(cx) {
+            self.view_cursor(cx);
+        }
+    }
+
+    /// While the query is being edited, lets the key go on to the text field; true then.
+    fn leave_to_editor(&self, cx: &mut Context<Self>) -> bool {
+        let is_editing = self.edit.is_some();
+        if is_editing {
+            cx.propagate();
+        }
+        is_editing
     }
 
     fn stop(&mut self, _: &keys::Stop, window: &mut Window, cx: &mut Context<Self>) {
@@ -294,36 +323,57 @@ impl FindWindow {
     }
 }
 
+/// The shortcuts that act on the results behind the confirm dialog. They are left unregistered
+/// while the dialog is up; only Esc stays.
+fn background_actions(root: Stateful<Div>, cx: &mut Context<FindWindow>) -> Stateful<Div> {
+    root.on_action(cx.listener(FindWindow::back_to_navo))
+        .on_action(cx.listener(FindWindow::edit_query))
+        .on_action(cx.listener(FindWindow::run_again))
+        .on_action(cx.listener(FindWindow::on_toggle_case))
+        .on_action(cx.listener(FindWindow::on_toggle_regex))
+        .on_action(cx.listener(FindWindow::on_toggle_groups))
+        .on_action(cx.listener(FindWindow::on_toggle_lines))
+        .on_action(cx.listener(FindWindow::on_keep))
+        .on_action(cx.listener(FindWindow::on_up))
+        .on_action(cx.listener(FindWindow::on_down))
+        .on_action(cx.listener(FindWindow::on_page_up))
+        .on_action(cx.listener(FindWindow::on_page_down))
+        .on_action(cx.listener(FindWindow::on_first))
+        .on_action(cx.listener(FindWindow::on_last))
+        .on_action(cx.listener(FindWindow::on_reveal))
+        .on_action(cx.listener(FindWindow::on_reveal_and_leave))
+        .on_action(cx.listener(FindWindow::on_swap_target))
+        .on_action(cx.listener(FindWindow::on_open_as_pane_tab))
+        .on_action(cx.listener(FindWindow::on_copy))
+        .on_action(cx.listener(FindWindow::on_move))
+        .on_action(cx.listener(FindWindow::on_mark))
+        .on_action(cx.listener(FindWindow::on_view))
+}
+
+/// The refusal text of the failed plan `id`, when it failed.
+fn plan_refusal(navo: &NavoWindow, id: u64) -> Option<SharedString> {
+    navo.browser
+        .jobs()
+        .iter()
+        .find_map(|job| match &job.status {
+            JobStatus::Failed(message) if job.id == id => Some(message.clone().into()),
+            _ => None,
+        })
+}
+
 impl Render for FindWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.refocus) && self.edit.is_none() {
+            self.focus(window, cx);
+        }
         let theme = tokens::current(cx).clone();
+        let is_modal = self.op.is_some();
         div()
             .id("find-window")
             .key_context(FIND_RESULTS_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(Self::back_to_navo))
-            .on_action(cx.listener(Self::edit_query))
-            .on_action(cx.listener(Self::run_again))
-            .on_action(cx.listener(Self::on_toggle_case))
-            .on_action(cx.listener(Self::on_toggle_regex))
-            .on_action(cx.listener(Self::on_toggle_groups))
-            .on_action(cx.listener(Self::on_toggle_lines))
-            .on_action(cx.listener(Self::on_keep))
-            .on_action(cx.listener(Self::on_up))
-            .on_action(cx.listener(Self::on_down))
-            .on_action(cx.listener(Self::on_page_up))
-            .on_action(cx.listener(Self::on_page_down))
-            .on_action(cx.listener(Self::on_first))
-            .on_action(cx.listener(Self::on_last))
-            .on_action(cx.listener(Self::on_reveal))
-            .on_action(cx.listener(Self::on_reveal_and_leave))
-            .on_action(cx.listener(Self::on_swap_target))
-            .on_action(cx.listener(Self::on_open_as_pane_tab))
-            .on_action(cx.listener(Self::on_copy))
-            .on_action(cx.listener(Self::on_move))
-            .on_action(cx.listener(Self::on_mark))
-            .on_action(cx.listener(Self::on_view))
             .on_action(cx.listener(Self::stop))
+            .when(!is_modal, |root| background_actions(root, cx))
             .test_support()
             .relative()
             .size_full()

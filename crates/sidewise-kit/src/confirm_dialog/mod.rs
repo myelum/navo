@@ -34,7 +34,8 @@ pub use options::{OptionItem, Options};
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
-const SHOWN_LINES: usize = 5;
+/// How many of [`ConfirmProps::lines`] the dialog lists; the rest are counted.
+pub const SHOWN_LINES: usize = 5;
 const LINE_CHARS: usize = 54;
 
 #[derive(Clone, Debug, PartialEq)]

@@ -51,7 +51,10 @@ fn hex_scans_archive_entries_when_arc_is_on() {
     );
 
     let batches = search(&tree, "hex:4D5A ext:bin arc:on");
-    assert_eq!(names(&batches), ["pack.zip\\inner\\prog.bin"]);
+    assert_eq!(
+        names(&batches),
+        [["pack.zip", "inner", "prog.bin"].join(std::path::MAIN_SEPARATOR_STR)]
+    );
 
     let found: Vec<_> = batches.iter().flat_map(|batch| &batch.files).collect();
     assert_eq!(found.len(), 1);

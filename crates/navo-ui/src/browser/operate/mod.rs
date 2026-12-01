@@ -89,6 +89,7 @@ impl Browser {
             owner: self.owner.id(),
         };
         self.in_flight += 1;
+        self.plans.queue(request.id);
         self.pools.queue(JobKind::Listing).submit(
             slot,
             Box::new(move |cancel| {
@@ -109,6 +110,25 @@ impl Browser {
 
     pub fn dismiss(&mut self) -> bool {
         self.pending.take().is_some()
+    }
+
+    /// True while the plan `id` is queued and its answer has not arrived.
+    #[must_use]
+    pub fn plan_in_flight(&self, id: u64) -> bool {
+        self.plans.awaits(id)
+    }
+
+    /// Drops the plan `id` wherever it is: a waiting one is dismissed and an answer still on its
+    /// way is ignored.
+    pub fn cancel_plan(&mut self, id: u64) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.id == id)
+        {
+            self.pending = None;
+        }
+        self.plans.drop_queued(id);
     }
 
     pub fn confirm(&mut self) -> bool {
@@ -307,7 +327,7 @@ impl Browser {
     }
 
     fn accept_plan(&mut self, request: OpRequest, result: Result<PlannedOp, String>) -> bool {
-        if self.is_stale_replan(&request) {
+        if self.plans.arrived(request.id) || self.is_stale_replan(&request) {
             return false;
         }
         self.invalidate_undo();

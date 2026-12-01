@@ -205,6 +205,7 @@ fn fill_hits(book: &mut FindBook, id: u64, lines: u64) {
             total: u32::try_from(lines).unwrap_or(u32::MAX),
             skipped: None,
         },
+        origin: Default::default(),
     };
     let batch = FoundBatch {
         files: vec![file],
