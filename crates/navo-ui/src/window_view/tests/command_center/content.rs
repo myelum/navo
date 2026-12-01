@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 
 use navo_core::ProviderPath;
-use navo_core::find::{FileHits, LineHit};
+use navo_core::find::{FileHits, LineHit, TokenError};
 use navo_fs::find::{FindProgress, FoundBatch, FoundFile};
 use navo_fs::{Attributes, CancelToken, EntryKind, FsEntry};
 
@@ -100,6 +100,58 @@ fn ctrl_enter_routes_content_search_to_find_results_window_and_closes_palette(
         assert_eq!(tab.query.text, "needle");
         assert!(tab.query.case);
         assert_eq!(tab.query.ext, ["rs"]);
+    });
+}
+
+#[gpui_kit::test]
+fn ctrl_enter_preserves_bad_token_with_case_and_regex_toggles(cx: &mut TestAppContext) {
+    let rig = content_rig(cx);
+    rig.type_query(cx, "foo.*bar size:>zz");
+    rig.press(cx, "alt-c");
+    rig.press(cx, "alt-r");
+
+    rig.press(cx, "ctrl-enter");
+
+    assert!(!rig.is_open(cx));
+    rig.view.read_with(cx, |view, cx| {
+        assert!(view.find.is_open());
+        let book = view.find.book().read(cx);
+        let tab = book.active().expect("find results tab");
+        assert_eq!(tab.query.text, "foo.*bar");
+        assert!(tab.query.case);
+        assert!(tab.query.regex);
+        assert!(
+            tab.query
+                .tokens
+                .iter()
+                .any(|token| token.message == Some(TokenError::Size)),
+            "expected bad size token to survive, got tokens: {:?}",
+            tab.query.tokens
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn ctrl_enter_uses_palette_scope_as_find_tab_base(cx: &mut TestAppContext) {
+    let rig = content_rig(cx);
+    let captured_scope = location("home");
+    let moved_pane = location("dest");
+    assert_ne!(captured_scope, moved_pane);
+
+    // Move the underlying active pane away after Alt+F7 captured `open.scope`.
+    rig.view.update(cx, |view, _| {
+        assert!(view.browser.open_location(moved_pane.clone(), true));
+    });
+    settle(cx, &rig.view);
+    assert_eq!(rig.here(cx), moved_pane.as_str());
+
+    rig.type_query(cx, "needle");
+    rig.press(cx, "ctrl-enter");
+
+    rig.view.read_with(cx, |view, cx| {
+        let book = view.find.book().read(cx);
+        let tab = book.active().expect("find results tab");
+        assert_eq!(tab.base, captured_scope);
     });
 }
 

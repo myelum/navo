@@ -1,9 +1,9 @@
 //! 2 px search progress track and 28 px summary row for the floating find-results window.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{Animation, AnimationExt, Role};
+use gpui_kit::{Animation, AnimationExt, Role, Toggled};
 use navo_l10n::t;
 
 use super::FindWindow;
@@ -11,7 +11,7 @@ use crate::find_results::book::{FindBook, FindTab};
 use crate::find_results::rows::{AUTO_LINES_LIMIT, LinesShown};
 use crate::prelude::*;
 use crate::primitives::Tooltip;
-use crate::tokens::{self, Theme};
+use crate::tokens::Theme;
 
 /// Fixed logical height of the progress track directly under the query row.
 const PROGRESS_HEIGHT: f32 = 2.;
@@ -19,8 +19,6 @@ const PROGRESS_HEIGHT: f32 = 2.;
 const SUMMARY_HEIGHT: f32 = 28.;
 /// Height of segmented and toggle controls inside the 28 px summary row.
 const CONTROL_HEIGHT: f32 = 20.;
-/// Calm fade cycle for the indeterminate progress bar while a search is running.
-const PROGRESS_PULSE: Duration = Duration::from_millis(2400);
 
 /// Active tab summary counts and toggle states read for rendering.
 struct SummarySnapshot {
@@ -104,8 +102,7 @@ impl FindWindow {
     }
 
     /// Builds the 2 px progress track directly below the query row.
-    pub(super) fn progress_track(&self, cx: &Context<Self>) -> impl IntoElement {
-        let t = tokens::current(cx);
+    pub(super) fn progress_track(&self, t: &Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         let running = self
             .book()
             .read(cx)
@@ -132,8 +129,7 @@ impl FindWindow {
     }
 
     /// Builds the 28 px summary row with counts on the left and view/keep controls on the right.
-    pub(super) fn summary_row(&self, cx: &Context<Self>) -> impl IntoElement {
-        let t = tokens::current(cx).clone();
+    pub(super) fn summary_row(&self, t: &Theme, cx: &Context<Self>) -> impl IntoElement {
         let snap = snapshot(self.book().read(cx));
 
         div()
@@ -150,8 +146,8 @@ impl FindWindow {
             .bg(t.colors.rail)
             .border_b_1()
             .border_color(t.colors.line)
-            .child(summary_text(&snap, &t))
-            .child(self.summary_controls(&snap, &t, cx))
+            .child(summary_text(&snap, t))
+            .child(self.summary_controls(&snap, t, cx))
     }
 
     fn summary_controls(
@@ -237,15 +233,15 @@ fn progress_fill(t: &Theme, reduce_motion: bool) -> AnyElement {
         .id("find-progress-bar")
         .test_support()
         .h_full()
-        .w(relative(0.4))
+        .w_full()
         .bg(t.surfaces.progress_fill);
     if reduce_motion {
         return bar.into_any_element();
     }
     bar.with_animation(
-        "find-progress-pulse",
-        Animation::new(PROGRESS_PULSE).repeat(),
-        |bar, delta| bar.opacity(0.55 + 0.45 * (delta * std::f32::consts::TAU).sin().abs()),
+        "find-progress-enter",
+        Animation::new(t.motion.fade),
+        |bar, delta| bar.opacity(0.15 + 0.85 * delta),
     )
     .into_any_element()
 }
@@ -328,7 +324,11 @@ fn control_button(
         .id(spec.id)
         .role(Role::Button)
         .aria_label(spec.label)
-        .aria_selected(spec.active)
+        .aria_toggled(if spec.active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .test_support()
         .tab_stop(false)
         .flex()

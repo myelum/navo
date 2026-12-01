@@ -216,8 +216,8 @@ impl Render for FindWindow {
             .text_size(theme.typography.body)
             .child(self.title_bar(cx))
             .child(self.query_row(window, cx))
-            .child(self.progress_track(cx))
-            .child(self.summary_row(cx))
+            .child(self.progress_track(&theme, cx))
+            .child(self.summary_row(&theme, cx))
             .child(self.state_notices(cx))
             .child(self.results_body(window, cx))
     }

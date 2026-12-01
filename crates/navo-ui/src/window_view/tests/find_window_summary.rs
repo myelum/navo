@@ -237,7 +237,7 @@ fn folders_flat_and_lines_toggles_update_tab_mode_via_click_and_keys(cx: &mut Te
         window.render_frame(cx);
         assert_eq!(window.find("find-summary-folders").selected(), Some(true));
         assert_eq!(window.find("find-summary-flat").selected(), Some(false));
-        assert_eq!(window.find("find-summary-lines").selected(), Some(true));
+        assert_eq!(window.find("find-summary-lines").checked(), Some(true));
         window.click("find-summary-flat", cx);
     })
     .expect("find window");
@@ -286,7 +286,7 @@ fn folders_flat_and_lines_toggles_update_tab_mode_via_click_and_keys(cx: &mut Te
     });
     cx.update_window(find, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("find-summary-lines").selected(), Some(false));
+        assert_eq!(window.find("find-summary-lines").checked(), Some(false));
     })
     .expect("find window");
 
@@ -299,7 +299,7 @@ fn folders_flat_and_lines_toggles_update_tab_mode_via_click_and_keys(cx: &mut Te
     });
     cx.update_window(find, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("find-summary-lines").selected(), Some(true));
+        assert_eq!(window.find("find-summary-lines").checked(), Some(true));
     })
     .expect("find window");
 }
@@ -314,7 +314,7 @@ fn keep_button_and_ctrl_s_invoke_keep_action_cleanly(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let keep = window.find("find-summary-keep");
         assert_eq!(keep.role(), Some(Role::Button));
-        assert_eq!(keep.selected(), Some(false));
+        assert_eq!(keep.checked(), Some(false));
         window.click("find-summary-keep", cx);
     })
     .expect("find window");
@@ -322,7 +322,7 @@ fn keep_button_and_ctrl_s_invoke_keep_action_cleanly(cx: &mut TestAppContext) {
 
     cx.update_window(find, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("find-summary-keep").selected(), Some(true));
+        assert_eq!(window.find("find-summary-keep").checked(), Some(true));
     })
     .expect("find window");
 
@@ -330,7 +330,7 @@ fn keep_button_and_ctrl_s_invoke_keep_action_cleanly(cx: &mut TestAppContext) {
     rig.press_in(cx, find, "escape");
     cx.update_window(find, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("find-summary-keep").selected(), Some(false));
+        assert_eq!(window.find("find-summary-keep").checked(), Some(false));
         assert!(window.is_window_active());
     })
     .expect("find window");
@@ -339,7 +339,7 @@ fn keep_button_and_ctrl_s_invoke_keep_action_cleanly(cx: &mut TestAppContext) {
     rig.press_in(cx, find, "ctrl-s");
     cx.update_window(find, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("find-summary-keep").selected(), Some(true));
+        assert_eq!(window.find("find-summary-keep").checked(), Some(true));
     })
     .expect("find window");
 }

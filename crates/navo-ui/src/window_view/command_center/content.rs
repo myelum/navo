@@ -115,7 +115,7 @@ impl NavoWindow {
         };
         if way == Way::OtherPane {
             let raw = open.center.read(cx).query(cx);
-            let text = content_query_text(&open.content.find, &raw, open.case);
+            let text = content_query_text(&open.content.find, &raw);
             let base = open.scope.clone().unwrap_or(base);
             let walk = self.command_center.content_source.walk();
             self.close_command_center(window, cx);
@@ -152,23 +152,20 @@ fn input_is_empty(query: &navo_core::find::FindQuery) -> bool {
     query.text.is_empty() && query.tokens.is_empty()
 }
 
-fn content_query_text(query: &navo_core::find::FindQuery, raw: &str, case: bool) -> String {
-    let has_bad = query.tokens.iter().any(|token| token.message.is_some());
-    if !has_bad {
-        return query.to_text();
+fn content_query_text(query: &navo_core::find::FindQuery, raw: &str) -> String {
+    let mut parts = Vec::new();
+    let canonical = query.to_text();
+    if !canonical.is_empty() {
+        parts.push(canonical);
     }
-    let mut text = raw.trim().to_owned();
-    let has_case_token = query
-        .tokens
-        .iter()
-        .any(|token| token.kind == navo_core::find::TokenKind::Case);
-    if case && !has_case_token {
-        if !text.is_empty() {
-            text.push(' ');
+    for token in &query.tokens {
+        if token.message.is_some()
+            && let Some(slice) = raw.get(token.span.clone())
+        {
+            parts.push(slice.to_owned());
         }
-        text.push_str("case:on");
     }
-    text
+    parts.join(" ")
 }
 
 struct ContentJob {
