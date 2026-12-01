@@ -16,6 +16,7 @@ use navo_ui::window_view::{
 mod archive;
 mod code_page;
 mod companions;
+mod drafts;
 mod memory;
 mod paged;
 mod pdf;
@@ -64,6 +65,9 @@ pub fn profile_hooks(
     experimental: bool,
 ) -> FileHooks {
     let mut result = hooks(db);
+    if let Some(dirs) = dirs {
+        result = drafts::attach(result, dirs);
+    }
     if !experimental {
         if let Some(dirs) = dirs.cloned() {
             let hex_dirs = dirs.clone();

@@ -362,3 +362,10 @@ guide-cheat-compare = Compare two panes
 guide-cheat-diff-change = Next / Previous diff change
 guide-cheat-git = Git repository menu
 guide-cheat-settings = Open Settings
+
+viewer-draft-found = Unsaved draft found.
+viewer-draft-found-changed = Unsaved draft found (file changed on disk).
+viewer-draft-restore = Restore
+viewer-draft-discard = Discard
+viewer-draft-restore-tooltip = Restore unsaved draft (Alt+Shift+R)
+viewer-draft-discard-tooltip = Discard unsaved draft (Alt+Shift+D)

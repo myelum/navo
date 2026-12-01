@@ -46,6 +46,14 @@ pub(super) fn read_only(hooks: &FileHooks) -> FileHooks {
         write: Arc::new(|_, _| Err(SaveError::Failed(READ_ONLY.to_owned()))),
         write_hex: Arc::new(|_, _| Err(HexSaveError::Failed(READ_ONLY.to_owned()))),
         save_memory: Arc::new(|_, _, _, _| {}),
+        load_draft: Arc::new(|_| Ok(None)),
+        save_draft: Arc::new(|_, _, _| {
+            Ok(navo_store::DraftSaveOutcome::Saved {
+                key: String::new(),
+                bytes_written: 0,
+            })
+        }),
+        delete_draft: Arc::new(|_| {}),
         remember: Arc::new(|_| {}),
         ..hooks.clone()
     }

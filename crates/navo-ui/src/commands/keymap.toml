@@ -1530,6 +1530,14 @@ keys = ["alt-z"]
 command = "editor.outline"
 keys = ["ctrl-shift-o"]
 
+[[bind]]
+command = "editor.restore_draft"
+keys = ["alt-shift-r"]
+
+[[bind]]
+command = "editor.discard_draft"
+keys = ["alt-shift-d"]
+
 # MarkdownPreview
 
 [[bind]]

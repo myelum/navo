@@ -324,6 +324,16 @@ pub(super) const GROUPS: [Group; 6] = [
                 "editor.bookmark_matching_lines",
                 "cmd-editor-bookmark-matching-lines",
             ),
+            (
+                "viewer::RestoreDraft",
+                "editor.restore_draft",
+                "cmd-editor-restore-draft",
+            ),
+            (
+                "viewer::DiscardDraft",
+                "editor.discard_draft",
+                "cmd-editor-discard-draft",
+            ),
         ],
     },
     Group {

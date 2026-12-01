@@ -342,6 +342,10 @@ impl ViewerBody for EditorBody {
         self.0.update(cx, |view, cx| view.save(cx));
     }
 
+    fn discard_draft(&self, cx: &mut App) {
+        self.0.update(cx, |view, cx| view.delete_draft(cx));
+    }
+
     fn repeat_overwrite_warning(&self, cx: &mut App) -> bool {
         self.0
             .update(cx, |view, cx| view.repeat_overwrite_warning(cx))

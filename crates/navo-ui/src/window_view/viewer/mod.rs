@@ -422,6 +422,12 @@ impl NavoWindow {
         if self.warn_unsaved(cx) {
             return;
         }
+        if let Some(viewer) = self.viewer.as_ref()
+            && viewer.unsaved(cx).is_some()
+            && let Some(body) = viewer.body.as_ref()
+        {
+            body.discard_draft(cx);
+        }
         let from_browse = self.viewer.take().is_some_and(|viewer| viewer.from_browse);
         if self.settings.is_open() {
             self.focus_settings(window, cx);

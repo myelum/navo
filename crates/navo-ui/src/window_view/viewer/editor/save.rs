@@ -106,6 +106,9 @@ impl EditorView {
                 self.edited = self.dirty;
                 // The status line says "Saved"; the header only drops the progress note.
                 self.clear_note();
+                if !self.dirty {
+                    self.delete_draft(cx);
+                }
                 if let Some(stamp) = stamp.filter(|_| self.persists) {
                     restamp(self, stamp, cx);
                 }

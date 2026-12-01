@@ -209,6 +209,7 @@ drive_menu.open | enter | DriveMenu
 drive_menu.up | up | DriveMenu
 editor.add_cursor_above | ctrl-alt-up | Editor
 editor.add_cursor_below | ctrl-alt-down | Editor
+editor.discard_draft | alt-shift-d | Editor
 editor.duplicate_line | ctrl-shift-d | Editor
 editor.focus_preview | f6 | Viewer
 editor.leave_preview | escape | MarkdownPreview
@@ -218,6 +219,7 @@ editor.move_line_up | alt-up | Editor
 editor.next_problem | f8 | Editor
 editor.outline | ctrl-shift-o | Editor
 editor.previous_problem | shift-f8 | Editor
+editor.restore_draft | alt-shift-r | Editor
 editor.select_all_occurrences | ctrl-alt-d | Editor
 editor.select_next_occurrence | ctrl-d | Editor
 editor.toggle_line_comment | ctrl-/ | Editor

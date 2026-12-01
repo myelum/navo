@@ -9,6 +9,7 @@ use navo_core::paging::{ByteSource, LineIndex, Needle};
 use navo_core::{Location, ProviderPath};
 use navo_fs::archive::ArchiveListing;
 pub use navo_fs::{HexFileStamp, HexSaveError};
+pub use navo_store::{DraftRecord, DraftSaveOutcome};
 
 use super::pdf::{OpenPdf, no_pdf};
 
@@ -123,6 +124,11 @@ type ReadArchiveEntry =
     Arc<dyn Fn(&Location, usize, &AtomicBool) -> Result<Vec<u8>, String> + Send + Sync>;
 type LoadMemory = Arc<dyn Fn(&Location, FileStamp) -> Option<(MarkSet, Bookmarks)> + Send + Sync>;
 type SaveMemory = Arc<dyn Fn(&Location, FileStamp, &MarkSet, &Bookmarks) + Send + Sync>;
+type LoadDraft = Arc<dyn Fn(&Location) -> Result<Option<DraftRecord>, String> + Send + Sync>;
+type SaveDraft = Arc<
+    dyn Fn(&Location, &[u8], Option<FileStamp>) -> Result<DraftSaveOutcome, String> + Send + Sync,
+>;
+type DeleteDraft = Arc<dyn Fn(&Location) + Send + Sync>;
 type LoadHistory = Arc<dyn Fn() -> SearchHistory + Send + Sync>;
 type Remember = Arc<dyn Fn(&Needle) + Send + Sync>;
 pub type ReadBytes = Arc<dyn Fn(&Location, u64) -> Result<Vec<u8>, String> + Send + Sync>;
@@ -145,6 +151,9 @@ pub struct FileHooks {
     pub archive_entry: ReadArchiveEntry,
     pub memory: LoadMemory,
     pub save_memory: SaveMemory,
+    pub load_draft: LoadDraft,
+    pub save_draft: SaveDraft,
+    pub delete_draft: DeleteDraft,
     pub history: LoadHistory,
     pub remember: Remember,
     pub bytes: ReadBytes,
@@ -195,6 +204,14 @@ impl FileHooks {
             archive_entry: Arc::new(|_, _, _| Err("Archives cannot be opened here.".to_owned())),
             memory: Arc::new(|_, _| None),
             save_memory: Arc::new(|_, _, _, _| {}),
+            load_draft: Arc::new(|_| Ok(None)),
+            save_draft: Arc::new(|_, _, _| {
+                Ok(DraftSaveOutcome::Saved {
+                    key: String::new(),
+                    bytes_written: 0,
+                })
+            }),
+            delete_draft: Arc::new(|_| {}),
             history: Arc::new(SearchHistory::default),
             remember: Arc::new(|_| {}),
             bytes: Arc::new(|_, _| Err("Files cannot be opened here.".to_owned())),

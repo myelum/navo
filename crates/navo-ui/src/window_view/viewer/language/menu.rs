@@ -102,6 +102,11 @@ impl NavoWindow {
             cx.notify();
             return;
         }
+        if viewer.unsaved(cx).is_some()
+            && let Some(body) = viewer.body.as_ref()
+        {
+            body.discard_draft(cx);
+        }
         viewer.language = choice;
         self.reload_kind(window, cx);
     }

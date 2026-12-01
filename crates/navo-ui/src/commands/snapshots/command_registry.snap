@@ -314,6 +314,8 @@ editor.keep_matching_lines | Keep matching lines | Editor
 editor.remove_matching_lines | Remove matching lines | Editor
 editor.copy_matching_lines | Copy matching lines | Editor
 editor.bookmark_matching_lines | Bookmark matching lines | Editor
+editor.restore_draft | Restore unsaved draft | Editor
+editor.discard_draft | Discard unsaved draft | Editor
 editor.leave_preview | Leave Markdown preview | MarkdownPreview
 find.older_search | Older search | ViewerFind
 find.newer_search | Newer search | ViewerFind

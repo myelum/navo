@@ -94,6 +94,9 @@ pub trait ViewerBody: Any {
 
     fn save(&self, _: &mut App) {}
 
+    /// Cancels any pending autosave and deletes the stored draft after edits are explicitly discarded.
+    fn discard_draft(&self, _: &mut App) {}
+
     /// While a "changed on disk" overwrite waits to be confirmed, shows that warning again and
     /// returns true; a click must then do nothing more. A body that does not answer counts as
     /// waiting, so a click can never confirm an overwrite.

@@ -1,4 +1,5 @@
 mod body;
+mod drafts;
 mod find;
 mod lines;
 pub(super) mod lint;
@@ -122,6 +123,7 @@ pub(super) struct EditorView {
     recount: Option<Task<()>>,
     split: Option<Split>,
     lint: Lint,
+    drafts: drafts::EditorDrafts,
     cursor_cache: CursorCache,
     occurrences: Option<ops::OccurrenceSession>,
     _changes: Subscription,
@@ -262,12 +264,14 @@ impl EditorView {
             recount: None,
             split,
             lint,
+            drafts: drafts::EditorDrafts::default(),
             cursor_cache: CursorCache::default(),
             occurrences: None,
             _changes: changes,
         };
         attach_memory(&mut view, link, cx);
         view.lint_later(std::time::Duration::ZERO, cx);
+        view.load_draft_on_open(cx);
         view
     }
 
@@ -367,6 +371,7 @@ impl EditorView {
         self.text_edited(cx);
         self.preview_edited(cx);
         self.lint_edited(cx);
+        self.draft_edited(cx);
         cx.notify();
     }
 

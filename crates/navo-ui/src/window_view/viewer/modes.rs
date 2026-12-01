@@ -196,6 +196,11 @@ impl NavoWindow {
             cx.notify();
             return;
         }
+        if viewer.unsaved(cx).is_some()
+            && let Some(body) = viewer.body.as_ref()
+        {
+            body.discard_draft(cx);
+        }
         let reused = match &viewer.body {
             Some(body) => kind.reuse(body.as_ref(), &viewer.sniff(), cx),
             None => false,

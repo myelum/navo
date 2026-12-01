@@ -90,6 +90,8 @@ gpui_kit::actions!(
         MoveLineDown,
         DuplicateLine,
         ToggleLineComment,
+        RestoreDraft,
+        DiscardDraft,
     ]
 );
 
