@@ -64,6 +64,21 @@ impl FindWindow {
                 &t,
             ));
         }
+        if let Some(notice) = &self.keep_notice {
+            let (role, glyph, accent) = if notice.is_error {
+                (Role::Alert, IconName::TriangleAlert, t.find.bad)
+            } else {
+                (Role::Status, IconName::CircleCheck, t.colors.accent)
+            };
+            stack = stack.child(notice_frame_with_icon(
+                "find-state-keep-notice",
+                role,
+                notice.text.as_ref(),
+                glyph,
+                accent,
+                &t,
+            ));
+        }
         stack
     }
 
@@ -268,6 +283,17 @@ fn notice_frame(
     accent: Hsla,
     t: &Theme,
 ) -> ObservedElement<Stateful<Div>> {
+    notice_frame_with_icon(id, role, message, IconName::TriangleAlert, accent, t)
+}
+
+fn notice_frame_with_icon(
+    id: &'static str,
+    role: Role,
+    message: &str,
+    glyph: IconName,
+    accent: Hsla,
+    t: &Theme,
+) -> ObservedElement<Stateful<Div>> {
     div()
         .id(id)
         .role(role)
@@ -291,7 +317,7 @@ fn notice_frame(
                 .flex()
                 .items_center()
                 .gap(t.spacing.xs)
-                .child(icon(IconName::TriangleAlert, t.spacing.icon, accent))
+                .child(icon(glyph, t.spacing.icon, accent))
                 .child(
                     div()
                         .flex_1()

@@ -74,6 +74,27 @@ find-op-archive-excluded = { $count ->
     [one] 1 file inside an archive was skipped
    *[other] { $count } files inside archives were skipped
 }
+find-keep-title = Keep results
+find-keep-name-label = Name
+find-keep-name-placeholder = Name this collection…
+find-keep-kind-label = Save as
+find-keep-saved-search-label = Saved search
+find-keep-saved-search-hint = Query and folders
+find-keep-snapshot-label = Snapshot
+find-keep-snapshot-hint = { $count ->
+    [one] 1 matched file
+   *[other] { $count } matched files
+}
+find-keep-save = Save
+find-keep-cancel = Cancel
+find-keep-name-empty = Enter a name before saving.
+find-keep-snapshot-too-many = Snapshots support up to { $limit } files ({ $count } matched). Save as a search instead.
+find-keep-saved-search = Saved search “{ $name }”.
+find-keep-saved-snapshot = { $count ->
+    [one] Saved snapshot “{ $name }” (1 file).
+   *[other] Saved snapshot “{ $name }” ({ $count } files).
+}
+find-keep-save-failed = Could not save: { $error }
 
 cmd-find-results-focus = Go to find results
 cmd-find-results-up = Up

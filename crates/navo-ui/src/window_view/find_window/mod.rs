@@ -1,6 +1,7 @@
 //! Owned floating find-results window host: lifecycle, placement and book ownership.
 
 mod chip;
+mod keep;
 pub(crate) mod keys;
 mod list;
 mod list_rows;

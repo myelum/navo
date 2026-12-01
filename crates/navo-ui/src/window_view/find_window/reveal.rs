@@ -394,11 +394,11 @@ fn cursor_path_text(tab: &FindTab) -> Option<String> {
     }
 }
 
-fn root_location(tab: &FindTab, root_index: u32) -> &Location {
+pub(super) fn root_location(tab: &FindTab, root_index: u32) -> &Location {
     tab.roots.get(root_index as usize).unwrap_or(&tab.base)
 }
 
-fn join_relative(base: &Location, relative: &str) -> Option<Location> {
+pub(super) fn join_relative(base: &Location, relative: &str) -> Option<Location> {
     let split_backslash = base.is_local() && is_windows_path(base.as_str());
     relative
         .split(|ch| ch == '/' || (split_backslash && ch == '\\'))

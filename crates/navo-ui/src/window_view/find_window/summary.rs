@@ -82,25 +82,6 @@ impl FindWindow {
         });
     }
 
-    /// Invokes or toggles the Keep action for the active tab.
-    pub(super) fn trigger_keep(&mut self, cx: &mut Context<Self>) {
-        if self.book().read(cx).active().is_none() {
-            return;
-        }
-        self.keep_open = !self.keep_open;
-        cx.notify();
-    }
-
-    /// Closes an active Keep state, returning whether one was open.
-    pub(super) fn dismiss_keep(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.keep_open {
-            return false;
-        }
-        self.keep_open = false;
-        cx.notify();
-        true
-    }
-
     /// Builds the 2 px progress track directly below the query row.
     pub(super) fn progress_track(&self, t: &Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
         let running = self
@@ -179,11 +160,11 @@ impl FindWindow {
                     id: "find-summary-keep",
                     text: t!("find-summary-keep"),
                     label: t!("cmd-find-results-keep"),
-                    active: snap.has_tab && self.keep_open,
+                    active: snap.has_tab && self.keep.is_some(),
                     disabled,
                 },
                 t,
-                cx.listener(|view, _, _, cx| view.trigger_keep(cx)),
+                cx.listener(|view, _, window, cx| view.trigger_keep(window, cx)),
             ))
     }
 

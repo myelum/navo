@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{Div, FocusHandle, Stateful, Subscription, WeakEntity};
+use gpui_kit::{Div, FocusHandle, Stateful, Subscription, Task, WeakEntity};
 use navo_core::OpKind;
 
 use super::super::NavoWindow;
+use super::keep::{KeepNotice, KeepPopover};
 use super::keys;
 use super::list::ListState;
 use super::op_dialog::OpTicket;
@@ -31,7 +32,10 @@ pub(in crate::window_view) struct FindWindow {
     focus: FocusHandle,
     pinned: bool,
     pub(super) edit: Option<QueryEdit>,
-    pub(super) keep_open: bool,
+    pub(super) keep: Option<KeepPopover>,
+    pub(super) keep_notice: Option<KeepNotice>,
+    pub(super) keep_task: Option<Task<()>>,
+    pub(super) keep_gen: u64,
     pub(super) show_skipped: BTreeSet<u64>,
     pub(super) pane_tab_notice: Option<SharedString>,
     pub(super) op_notice: Option<SharedString>,
@@ -76,11 +80,13 @@ impl FindWindow {
                 view.edit = None;
             }
             if tab_changed {
-                view.keep_open = false;
+                view.keep = None;
+                view.cancel_keep_task();
             }
             if query_changed {
                 view.pane_tab_notice = None;
                 view.op_notice = None;
+                view.keep_notice = None;
                 view.last_active_tab = active.map(|(id, text)| (id, text.to_owned()));
             }
             view.show_skipped
@@ -101,7 +107,10 @@ impl FindWindow {
             focus: cx.focus_handle(),
             pinned,
             edit: None,
-            keep_open: false,
+            keep: None,
+            keep_notice: None,
+            keep_task: None,
+            keep_gen: 0,
             show_skipped: BTreeSet::new(),
             pane_tab_notice: None,
             op_notice: None,
@@ -216,8 +225,8 @@ impl FindWindow {
         self.toggle_lines(cx);
     }
 
-    fn on_keep(&mut self, _: &keys::Keep, _: &mut Window, cx: &mut Context<Self>) {
-        self.trigger_keep(cx);
+    fn on_keep(&mut self, _: &keys::Keep, window: &mut Window, cx: &mut Context<Self>) {
+        self.trigger_keep(window, cx);
     }
 
     fn on_up(&mut self, _: &keys::Up, _: &mut Window, cx: &mut Context<Self>) {
@@ -310,10 +319,13 @@ impl FindWindow {
         if self.cancel_edit(window, cx) {
             return;
         }
-        if self.dismiss_keep(cx) {
+        if self.dismiss_keep(window, cx) {
             return;
         }
-        if self.pane_tab_notice.take().is_some() || self.op_notice.take().is_some() {
+        if self.pane_tab_notice.take().is_some()
+            || self.op_notice.take().is_some()
+            || self.keep_notice.take().is_some()
+        {
             cx.notify();
             return;
         }
@@ -363,11 +375,11 @@ fn plan_refusal(navo: &NavoWindow, id: u64) -> Option<SharedString> {
 
 impl Render for FindWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.refocus) && self.edit.is_none() {
+        if std::mem::take(&mut self.refocus) && self.edit.is_none() && self.keep.is_none() {
             self.focus(window, cx);
         }
         let theme = tokens::current(cx).clone();
-        let is_modal = self.op.is_some();
+        let is_modal = self.op.is_some() || self.keep.is_some();
         div()
             .id("find-window")
             .key_context(FIND_RESULTS_CONTEXT)
@@ -390,6 +402,7 @@ impl Render for FindWindow {
             .child(self.state_notices(cx))
             .child(self.results_body(window, cx))
             .child(self.footer(&theme, cx))
+            .children(self.keep_popover_overlay(cx))
             .children(self.op_dialog_overlay(cx))
     }
 }
