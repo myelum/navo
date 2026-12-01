@@ -112,4 +112,25 @@ fn empty_query_clears_existing_ranges() {
     let mut out = vec![0..3, 5..8];
     compiled.spans("some text", &mut out);
     assert!(out.is_empty());
+    assert_eq!(compiled.first_span("some text"), None);
+}
+
+#[test]
+fn first_span_finds_first_match_across_modes_and_chunk_boundaries() {
+    let literal = Compiled::new(&FindQuery::parse("case:on Needle")).unwrap();
+    assert_eq!(literal.first_span("xx Needle yy Needle"), Some(3..9));
+
+    let regex = Compiled::new(&FindQuery::parse("re:err[0-9]+")).unwrap();
+    assert_eq!(regex.first_span("ok err42 err99"), Some(3..8));
+
+    let hex = Compiled::new(&FindQuery::parse("hex:4D5A")).unwrap();
+    let row = "00000000  4D 5A 90 00";
+    assert_eq!(hex.first_span(row), Some(10..15));
+
+    // Case-folded match straddling the 2048-byte chunk boundary.
+    let folded = Compiled::new(&FindQuery::parse("needle")).unwrap();
+    let crossing = format!("{}NeEdLe tail", "a".repeat(2045));
+    let span = folded.first_span(&crossing).expect("crossing match");
+    assert_eq!(span, 2045..2051);
+    assert_eq!(&crossing[span], "NeEdLe");
 }

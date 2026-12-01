@@ -16,8 +16,6 @@ use crate::tokens::{self, Theme};
 
 /// Maximum unreachable roots listed inline inside the banner before truncating.
 const MAX_UNREACHABLE_SHOWN: usize = 4;
-/// Maximum skipped filenames listed inline when "Show skipped" is expanded.
-const MAX_SKIPPED_SHOWN: usize = 6;
 
 /// One-key remediation offered on the empty state.
 enum EmptyFix {
@@ -135,7 +133,11 @@ impl FindWindow {
         let count = tab.unreachable.len();
         let heading = t!("find-state-unreachable-title", count = count);
         let paths = format_unreachable_list(&tab.unreachable);
-        let summary = format!("{heading}: {paths}");
+        let summary = t!(
+            "find-state-unreachable-summary",
+            heading = heading.as_str(),
+            paths = paths.as_str()
+        );
         let mut frame = notice_frame(
             "find-state-unreachable",
             Role::Alert,
@@ -294,10 +296,11 @@ fn notice_frame(
 }
 
 fn skipped_details(tab: &FindTab, t: &Theme) -> impl IntoElement + use<> {
-    let names: Vec<String> = (0..tab.store.file_count())
-        .filter_map(|index| u32::try_from(index).ok().and_then(|id| tab.store.file(id)))
-        .filter(|file| file.skipped)
-        .take(MAX_SKIPPED_SHOWN)
+    let names: Vec<String> = tab
+        .store
+        .skipped_sample()
+        .iter()
+        .filter_map(|&id| tab.store.file(id))
         .map(|file| {
             if file.folder.is_empty() {
                 file.name.to_owned()
@@ -306,10 +309,11 @@ fn skipped_details(tab: &FindTab, t: &Theme) -> impl IntoElement + use<> {
             }
         })
         .collect();
+    let sep = t!("find-list-separator");
     let body = if names.is_empty() {
         t!("find-state-skipped-summary")
     } else {
-        names.join(", ")
+        names.join(&sep)
     };
 
     div()
@@ -346,7 +350,7 @@ fn format_unreachable_list(roots: &[UnreachableRoot]) -> String {
         .take(MAX_UNREACHABLE_SHOWN)
         .map(UnreachableRoot::label)
         .collect();
-    shown.join(", ")
+    shown.join(&t!("find-list-separator"))
 }
 
 fn has_reachable_roots(tab: &FindTab) -> bool {

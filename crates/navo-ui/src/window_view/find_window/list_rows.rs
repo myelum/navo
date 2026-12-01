@@ -303,11 +303,7 @@ pub(super) fn render_line(
         return (SharedString::default(), div().into_any_element(), None);
     };
     let t = ctx.t;
-    let mut raw_spans = Vec::new();
-    if let Some(compiled) = ctx.compiled {
-        compiled.spans(line.text, &mut raw_spans);
-    }
-    let (shown, spans) = clip_line_to_first_match(line.text, &raw_spans);
+    let (shown, spans) = highlight_display_line(line.text, ctx.compiled);
     let style = HighlightStyle {
         background_color: Some(t.find.hit),
         color: Some(t.find.hit_text),
@@ -350,69 +346,72 @@ pub(super) fn render_line(
     (label, el, None)
 }
 
-/// Clips leading text with `"…"` when the first match sits far into the line and caps length.
-pub(super) fn clip_line_to_first_match(
+/// Computes the bounded display window around the first match and collects highlight spans
+/// only inside that bounded slice so very long lines stay within the frame budget.
+pub(in crate::window_view) fn highlight_display_line(
     text: &str,
-    spans: &[Range<usize>],
+    compiled: Option<&Compiled>,
 ) -> (String, Vec<Range<usize>>) {
-    let (clipped, shifted) = clip_leading(text, spans);
-    cap_display_len(clipped, shifted)
-}
-
-fn clip_leading(text: &str, spans: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
-    let Some(first) = spans.first() else {
-        return (text.to_owned(), Vec::new());
+    let first = compiled.and_then(|matcher| matcher.first_span(text));
+    let cut = first
+        .as_ref()
+        .map_or(0, |range| leading_clip_offset(text, range.start));
+    let leading = cut > 0;
+    let budget = if leading {
+        MAX_DISPLAY_CHARS.saturating_sub(1)
+    } else {
+        MAX_DISPLAY_CHARS
     };
-    let first_chars = text
-        .get(..first.start)
-        .map_or(0, |prefix| prefix.chars().count());
-    if first_chars <= CLIP_TRIGGER_CHARS {
-        return (text.to_owned(), spans.to_vec());
-    }
-    let drop_chars = first_chars.saturating_sub(CLIP_LEAD_CHARS);
-    let cut = text
-        .char_indices()
-        .nth(drop_chars)
-        .map_or(0, |(offset, _)| offset);
-    if cut == 0 {
-        return (text.to_owned(), spans.to_vec());
-    }
+    let tail = &text[cut..];
+    let (window_end, truncated) = match tail.char_indices().nth(budget) {
+        Some((offset, _)) => (offset, true),
+        None => (tail.len(), false),
+    };
+    let window = &tail[..window_end];
     let ellipsis = "…";
-    let shift = ellipsis.len();
-    let mut clipped = String::with_capacity(shift + text.len() - cut);
-    clipped.push_str(ellipsis);
-    clipped.push_str(&text[cut..]);
-    let shifted = spans
-        .iter()
-        .filter_map(|range| {
-            if range.end <= cut {
-                return None;
-            }
-            let start = range.start.saturating_sub(cut) + shift;
-            let end = range.end.saturating_sub(cut) + shift;
-            (start < end && end <= clipped.len()).then_some(start..end)
-        })
-        .collect();
-    (clipped, shifted)
+    let shift = if leading { ellipsis.len() } else { 0 };
+    let extra = shift + if truncated { ellipsis.len() } else { 0 };
+    let mut shown = String::with_capacity(window.len() + extra);
+    if leading {
+        shown.push_str(ellipsis);
+    }
+    shown.push_str(window);
+    if truncated {
+        shown.push_str(ellipsis);
+    }
+    let Some(matcher) = compiled else {
+        return (shown, Vec::new());
+    };
+    let min_rel = if leading {
+        first.as_ref().map_or(0, |range| range.start - cut)
+    } else {
+        0
+    };
+    let mut spans = Vec::new();
+    matcher.spans(window, &mut spans);
+    spans.retain_mut(|range| {
+        if range.start < min_rel {
+            return false;
+        }
+        range.start += shift;
+        range.end += shift;
+        range.start < range.end && range.end <= shown.len()
+    });
+    (shown, spans)
 }
 
-fn cap_display_len(mut text: String, spans: Vec<Range<usize>>) -> (String, Vec<Range<usize>>) {
-    let Some((cut, _)) = text.char_indices().nth(MAX_DISPLAY_CHARS) else {
-        return (text, spans);
+fn leading_clip_offset(text: &str, first_start: usize) -> usize {
+    let Some(prefix) = text.get(..first_start) else {
+        return 0;
     };
-    text.truncate(cut);
-    text.push('…');
-    let kept = spans
-        .into_iter()
-        .filter_map(|range| {
-            if range.start >= cut {
-                return None;
-            }
-            let end = range.end.min(cut);
-            (range.start < end).then_some(range.start..end)
-        })
-        .collect();
-    (text, kept)
+    if prefix.chars().nth(CLIP_TRIGGER_CHARS).is_none() {
+        return 0;
+    }
+    prefix
+        .char_indices()
+        .rev()
+        .nth(CLIP_LEAD_CHARS.saturating_sub(1))
+        .map_or(0, |(offset, _)| offset)
 }
 
 fn folder_label(path: &str) -> String {

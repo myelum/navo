@@ -15,6 +15,8 @@ const ROW_PREFIX: usize = 8;
 const ROW_BYTE: usize = 3;
 /// Bytes one full formatted hex row carries before it wraps to the next row.
 const ROW_BYTES: usize = 16;
+/// Chunk size for bounded first-match case-folded scans on very long lines.
+const FOLD_CHUNK_BYTES: usize = 2048;
 
 impl Compiled {
     /// Collects the byte ranges of every match in `text`, replacing `out`.
@@ -31,6 +33,91 @@ impl Compiled {
             Kind::Bytes(needle) => push_hex_row(text, needle, out),
         }
     }
+
+    /// Returns the byte range of the first match in `text` without scanning the rest of the line.
+    #[must_use]
+    pub fn first_span(&self, text: &str) -> Option<Range<usize>> {
+        match &self.kind {
+            Kind::Empty => None,
+            Kind::Literal(needle) => (!needle.is_empty())
+                .then(|| {
+                    memmem::find(text.as_bytes(), needle).map(|start| start..start + needle.len())
+                })
+                .flatten(),
+            Kind::Fold(matcher) => first_folded(matcher, text),
+            Kind::Regex(regex) => regex.find(text).map(|found| found.range()),
+            Kind::Bytes(needle) => {
+                let mut out = Vec::new();
+                push_hex_row(text, needle, &mut out);
+                out.into_iter().next()
+            }
+        }
+    }
+}
+
+/// Returns the first case-folded match in `text`, scanning in bounded chunks on long lines.
+fn first_folded(matcher: &AhoCorasick, text: &str) -> Option<Range<usize>> {
+    let max_pat = matcher.max_pattern_len();
+    if max_pat == 0 {
+        return None;
+    }
+    if text.len() <= FOLD_CHUNK_BYTES || max_pat.saturating_mul(4) >= FOLD_CHUNK_BYTES {
+        return first_folded_slice(matcher, text);
+    }
+    let overlap_chars = max_pat.saturating_sub(1);
+    let mut chunk_start = 0;
+    while chunk_start < text.len() {
+        let target = chunk_start.saturating_add(FOLD_CHUNK_BYTES).min(text.len());
+        let chunk_end = text.floor_char_boundary(target);
+        let chunk_end = if chunk_end <= chunk_start {
+            char_end(text, chunk_start)
+        } else {
+            chunk_end
+        };
+        if let Some(range) = first_folded_slice(matcher, &text[chunk_start..chunk_end]) {
+            return Some((chunk_start + range.start)..(chunk_start + range.end));
+        }
+        if chunk_end >= text.len() {
+            break;
+        }
+        let next_start = rewind_chars(&text[chunk_start..chunk_end], overlap_chars)
+            .map_or(chunk_end, |offset| chunk_start + offset);
+        chunk_start = if next_start > chunk_start {
+            next_start
+        } else {
+            chunk_end
+        };
+    }
+    None
+}
+
+fn first_folded_slice(matcher: &AhoCorasick, text: &str) -> Option<Range<usize>> {
+    let mut folded = String::with_capacity(text.len());
+    let mut starts = Vec::with_capacity(text.len());
+    for (offset, character) in text.char_indices() {
+        for lower in character.to_lowercase() {
+            folded.push(lower);
+            starts.resize(folded.len(), offset);
+        }
+    }
+    let found = matcher.find(&folded)?;
+    let start = starts[found.start()];
+    let mut end = starts.get(found.end()).copied().unwrap_or(text.len());
+    if end <= start {
+        end = char_end(text, start);
+    }
+    Some(start..end)
+}
+
+fn rewind_chars(slice: &str, count: usize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    slice
+        .char_indices()
+        .rev()
+        .nth(count.saturating_sub(1))
+        .map(|(offset, _)| offset)
 }
 
 /// Pushes a range per literal occurrence, matching whole bytes only.

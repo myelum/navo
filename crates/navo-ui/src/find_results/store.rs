@@ -13,6 +13,9 @@ use navo_fs::find::FoundBatch;
 /// Most hit lines kept for one file.
 pub const LINE_CAP: usize = 200;
 
+/// Maximum skipped file indices cached for O(1) skipped-list rendering.
+pub const SKIPPED_SAMPLE_CAP: usize = 6;
+
 /// Control bytes hashbrown keeps past the buckets, matching its SSE2/NEON group width.
 const GROUP_WIDTH: usize = 16;
 
@@ -40,6 +43,7 @@ pub struct HitStore {
     text: String,
     folder_index: HashMap<(u32, Box<str>), u32>,
     max_folder_hits: u32,
+    skipped_sample: Vec<u32>,
     stopped: Option<StoreStop>,
     limit: u32,
 }
@@ -53,6 +57,7 @@ impl Default for HitStore {
             text: String::new(),
             folder_index: HashMap::new(),
             max_folder_hits: 0,
+            skipped_sample: Vec::new(),
             stopped: None,
             limit: u32::MAX,
         }
@@ -138,6 +143,8 @@ impl HitStore {
             let folder = self.intern_folder(root, folder_path)?;
             let lines = self.store_lines(&found.hits.hits)?;
             let hits = found.hits.total;
+            let skipped = found.hits.skipped.is_some();
+            let file_id = u32::try_from(self.files.len()).map_err(|_| self.overflow())?;
             self.files.push(FileRec {
                 folder,
                 name,
@@ -146,8 +153,11 @@ impl HitStore {
                 hits,
                 lines,
                 in_archive: has_archive_parent(folder_path),
-                skipped: found.hits.skipped.is_some(),
+                skipped,
             });
+            if skipped && self.skipped_sample.len() < SKIPPED_SAMPLE_CAP {
+                self.skipped_sample.push(file_id);
+            }
             let folder = &mut self.folders[folder as usize];
             folder.files = folder.files.saturating_add(1);
             folder.hits = folder.hits.saturating_add(hits);
@@ -172,6 +182,12 @@ impl HitStore {
     #[must_use]
     pub fn max_folder_hits(&self) -> u32 {
         self.max_folder_hits.max(1)
+    }
+
+    /// Bounded sample of skipped file indices collected as batches arrived.
+    #[must_use]
+    pub fn skipped_sample(&self) -> &[u32] {
+        &self.skipped_sample
     }
 
     /// Total hits counted by the engine, including lines the store did not keep.

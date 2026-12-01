@@ -22,6 +22,8 @@ use crate::window_view::hand_off::{RawWindowHandle, WindowShown};
 use crate::window_view::search_hooks::FindHooks;
 
 #[cfg(test)]
+pub(super) use list_rows::highlight_display_line;
+#[cfg(test)]
 pub(super) use open::test_raw_handle;
 pub(super) use view::FindWindow;
 

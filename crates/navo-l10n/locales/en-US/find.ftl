@@ -46,6 +46,8 @@ find-state-unreachable-title = { $count ->
     [one] 1 folder could not be searched
    *[other] { $count } folders could not be searched
 }
+find-state-unreachable-summary = { $heading }: { $paths }
+find-list-separator = { ", " }
 find-state-search-rest = Search the rest
 find-state-skipped-count = { $count ->
     [one] 1 file skipped

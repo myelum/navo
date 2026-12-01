@@ -536,3 +536,36 @@ fn scrollbar_drag_fraction_agrees_with_max_top_not_total_len(cx: &mut TestAppCon
     let expected = crate::find_results::scroll::Scroll::snap(0.5, max_top + 1);
     assert_eq!(top, expected);
 }
+
+#[test]
+fn long_densely_matched_line_caps_window_before_collecting_spans() {
+    let query = navo_core::find::FindQuery::parse("needle");
+    let compiled = navo_core::find::Compiled::new(&query).expect("compiled");
+
+    // 70 KB line with 10,000 matches: spans must only cover the ~512-char display window.
+    let dense = "needle ".repeat(10_000);
+    let (shown, spans) =
+        crate::window_view::find_window::highlight_display_line(&dense, Some(&compiled));
+    assert!(shown.chars().count() <= 513);
+    assert!(shown.ends_with('…'));
+    assert!(
+        !spans.is_empty() && spans.len() < 100,
+        "expected bounded spans inside 512-char window, got {}",
+        spans.len()
+    );
+    for range in &spans {
+        assert_eq!(&shown[range.clone()], "needle");
+    }
+
+    // 20 KB prefix before the first match followed by 50 KB of matches: clips leading and trailing.
+    let far = format!("{}needle {}", "x".repeat(20_000), "needle ".repeat(7_000));
+    let (shown_far, spans_far) =
+        crate::window_view::find_window::highlight_display_line(&far, Some(&compiled));
+    assert!(shown_far.starts_with('…'));
+    assert!(shown_far.ends_with('…'));
+    assert!(shown_far.chars().count() <= 513);
+    assert!(!spans_far.is_empty() && spans_far.len() < 100);
+    for range in &spans_far {
+        assert_eq!(&shown_far[range.clone()], "needle");
+    }
+}

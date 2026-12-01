@@ -15,7 +15,7 @@ use super::list_rows::{
     render_folder, render_line, render_not_stored,
 };
 use crate::find_results::book::{FindBook, FindTab};
-use crate::find_results::rows::Row;
+use crate::find_results::rows::{LINES_PER_FILE, Row};
 use crate::find_results::scroll::Scroll;
 use crate::prelude::*;
 use crate::tokens::{self, Theme};
@@ -158,15 +158,25 @@ impl FindWindow {
         });
     }
 
-    fn expand_file(&mut self, file: u32, cx: &mut Context<Self>) {
+    /// Expands a file's stored hit lines; when invoked from `Row::More`, moves cursor to the first new line.
+    pub(super) fn expand_file(&mut self, file: u32, cx: &mut Context<Self>) {
         self.book().update(cx, |book, cx| {
             let Some(tab) = book.active_mut() else {
                 return;
             };
-            if tab.expanded.insert(file) {
-                tab.rebuild_rows(Instant::now());
-                cx.notify();
+            let was_more = matches!(tab.cursor, Some(Row::More { file: f, .. }) if f == file);
+            if !tab.expanded.insert(file) {
+                return;
             }
+            tab.rebuild_rows(Instant::now());
+            let first_new = Row::Line {
+                file,
+                nth: u16::try_from(LINES_PER_FILE).unwrap_or(u16::MAX),
+            };
+            if was_more && tab.rows.contains(&first_new) {
+                tab.cursor = Some(first_new);
+            }
+            cx.notify();
         });
     }
 

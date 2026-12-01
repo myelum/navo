@@ -43,12 +43,22 @@ pub(super) fn pane_sides(navo: &NavoWindow) -> PaneSides {
 }
 
 impl FindWindow {
-    /// Reveals the cursor row in Navo's active pane, optionally activating Navo afterward.
+    /// Reveals the cursor row in Navo's active pane, or expands `Row::More` in place.
     pub(super) fn reveal_cursor(&mut self, activate_navo: bool, cx: &mut Context<Self>) {
         self.pane_tab_notice = None;
-        let target = self.book().read(cx).active().and_then(cursor_reveal_target);
-        let Some(target) = target else {
-            return;
+        let action = self.book().read(cx).active().and_then(|tab| {
+            if let Some(Row::More { file, .. }) = tab.cursor {
+                return Some(Err((file, tab.expanded.contains(&file))));
+            }
+            cursor_reveal_target(tab).map(Ok)
+        });
+        let target = match action {
+            Some(Err((file, false))) => {
+                self.expand_file(file, cx);
+                return;
+            }
+            Some(Err((_, true))) | None => return,
+            Some(Ok(target)) => target,
         };
         let navo = self.navo().clone();
         if activate_navo {
@@ -353,10 +363,17 @@ fn root_location(tab: &FindTab, root_index: u32) -> &Location {
 }
 
 fn join_relative(base: &Location, relative: &str) -> Option<Location> {
+    let split_backslash = base.is_local() && is_windows_path(base.as_str());
     relative
-        .split(['/', '\\'])
+        .split(|ch| ch == '/' || (split_backslash && ch == '\\'))
         .filter(|part| !part.is_empty())
         .try_fold(base.clone(), |folder, part| {
             folder.join(&ProviderPath::from_text(part)).ok()
         })
+}
+
+fn is_windows_path(text: &str) -> bool {
+    let mut chars = text.chars();
+    text.starts_with(r"\\")
+        || matches!((chars.next(), chars.next()), (Some(letter), Some(':')) if letter.is_ascii_alphabetic())
 }

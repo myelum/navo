@@ -33,6 +33,7 @@ pub(in crate::window_view) struct FindWindow {
     pub(super) pane_tab_notice: Option<SharedString>,
     pub(super) pane_sides: PaneSides,
     pub(super) list: ListState,
+    last_active_tab: Option<(u64, String)>,
     _book_watch: Subscription,
     _navo_watch: Option<Subscription>,
 }
@@ -47,20 +48,32 @@ impl FindWindow {
         pane_sides: PaneSides,
         cx: &mut Context<Self>,
     ) -> Self {
+        let last_active_tab = book.read(cx).active().map(|tab| (tab.id, tab.text.clone()));
         let _book_watch = cx.observe(&book, |view, book, cx| {
             let book_ref = book.read(cx);
-            let active_id = book_ref.active().map(|tab| tab.id);
-            if view
-                .edit
+            let active = book_ref.active().map(|tab| (tab.id, tab.text.as_str()));
+            let tab_changed =
+                view.last_active_tab.as_ref().map(|(id, _)| *id) != active.map(|(id, _)| id);
+            let query_changed = view
+                .last_active_tab
                 .as_ref()
-                .is_some_and(|edit| Some(edit.tab_id()) != active_id)
+                .map(|(id, text)| (*id, text.as_str()))
+                != active;
+            if tab_changed
+                || view
+                    .edit
+                    .as_ref()
+                    .is_some_and(|edit| Some(edit.tab_id()) != active.map(|(id, _)| id))
             {
                 view.edit = None;
             }
-            if active_id.is_none() {
+            if tab_changed {
                 view.keep_open = false;
             }
-            view.pane_tab_notice = None;
+            if query_changed {
+                view.pane_tab_notice = None;
+                view.last_active_tab = active.map(|(id, text)| (id, text.to_owned()));
+            }
             view.show_skipped
                 .retain(|id| book_ref.tabs().iter().any(|tab| tab.id == *id));
             view.list.prune_tabs(book_ref);
@@ -85,6 +98,7 @@ impl FindWindow {
             pane_tab_notice: None,
             pane_sides,
             list: ListState::default(),
+            last_active_tab,
             _book_watch,
             _navo_watch,
         };
@@ -229,6 +243,10 @@ impl FindWindow {
             return;
         }
         if self.dismiss_keep(cx) {
+            return;
+        }
+        if self.pane_tab_notice.take().is_some() {
+            cx.notify();
             return;
         }
         if !self.stop_active(cx) {

@@ -299,4 +299,26 @@ fn skipped_files_are_reported() {
 
     assert!(store.file(0).expect("the file was stored").skipped);
     assert_eq!(store.file(0).expect("the file was stored").hits, 0);
+    assert_eq!(store.skipped_sample(), &[0]);
+}
+
+#[test]
+fn skipped_sample_caps_incrementally_without_scanning_normal_files() {
+    let mut store = HitStore::default();
+    let mut entries = Vec::new();
+    for i in 0..20 {
+        entries.push(file(&format!("ok_{i}.txt"), vec![line("needle", 1)]));
+    }
+    for i in 0..10 {
+        let mut skipped = file(&format!("bin_{i}.bin"), Vec::new());
+        skipped.hits.skipped = Some(Skip::Binary);
+        entries.push(skipped);
+    }
+    store.push(0, &batch(entries)).expect("batch fits");
+
+    assert_eq!(
+        store.skipped_sample().len(),
+        crate::find_results::store::SKIPPED_SAMPLE_CAP
+    );
+    assert_eq!(store.skipped_sample(), &[20, 21, 22, 23, 24, 25]);
 }

@@ -377,3 +377,224 @@ fn footer_pane_chip_updates_when_navo_changes_active_pane(cx: &mut TestAppContex
     })
     .expect("find window");
 }
+
+#[gpui_kit::test]
+fn enter_on_more_row_expands_lines_without_leaving_find_window(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let batch = FoundBatch {
+        files: vec![FoundFile {
+            relative: ProviderPath::from_text("docs/many.txt"),
+            entry: FsEntry {
+                name: ProviderPath::from_text("many.txt"),
+                kind: EntryKind::File,
+                size: 120,
+                modified_ms: Some(1_700_000_000_000),
+                attributes: Attributes::default(),
+            },
+            hits: FileHits {
+                hits: (1..=5)
+                    .map(|line| LineHit {
+                        line,
+                        column: 1,
+                        text: format!("needle on line {line}"),
+                    })
+                    .collect(),
+                total: 5,
+                skipped: None,
+            },
+        }],
+        progress: FindProgress {
+            scanned: 1,
+            hits: 5,
+            matched: 1,
+            skipped: 0,
+            current: None,
+        },
+    };
+    let base = rig.home.clone();
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            let id = book.add("needle", base);
+            let tab = book.tab_mut(id).expect("tab");
+            tab.store.push(0, &batch).expect("batch fits");
+            tab.progress = batch.progress.clone();
+            tab.rebuild_rows(Instant::now());
+            cx.notify();
+        });
+    });
+    let location_before = rig.active_location(cx);
+    let find = rig.open_find(cx);
+
+    // Rows: 0=Folder, 1=File, 2..=4=Line(0..=2), 5=More(+2 more).
+    for _ in 0..5 {
+        rig.press_in(cx, find, "down");
+    }
+    rig.press_in(cx, find, "enter");
+
+    let has_fourth_line = rig.view.read_with(cx, |view, cx| {
+        view.find
+            .book()
+            .read(cx)
+            .active()
+            .is_some_and(|tab| tab.expanded.contains(&0) && tab.rows.len() == 7)
+    });
+    assert!(
+        has_fourth_line,
+        "pressing Enter on Row::More should expand the file's stored lines"
+    );
+    assert_eq!(
+        rig.active_location(cx),
+        location_before,
+        "expanding Row::More must not navigate Navo's pane"
+    );
+    assert!(rig.is_window_active(cx, find));
+}
+
+#[gpui_kit::test]
+fn reveal_preserves_literal_backslash_folder_name_on_unix_provider(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let batch = FoundBatch {
+        files: vec![
+            FoundFile {
+                relative: ProviderPath::from_text(r"a\b/hit.txt"),
+                entry: FsEntry {
+                    name: ProviderPath::from_text("hit.txt"),
+                    kind: EntryKind::File,
+                    size: 12,
+                    modified_ms: Some(1_700_000_000_000),
+                    attributes: Attributes::default(),
+                },
+                hits: FileHits {
+                    hits: vec![LineHit {
+                        line: 1,
+                        column: 1,
+                        text: "needle in literal backslash folder".into(),
+                    }],
+                    total: 1,
+                    skipped: None,
+                },
+            },
+            FoundFile {
+                relative: ProviderPath::from_text("a/b/other.txt"),
+                entry: FsEntry {
+                    name: ProviderPath::from_text("other.txt"),
+                    kind: EntryKind::File,
+                    size: 12,
+                    modified_ms: Some(1_700_000_000_000),
+                    attributes: Attributes::default(),
+                },
+                hits: FileHits {
+                    hits: vec![LineHit {
+                        line: 1,
+                        column: 1,
+                        text: "needle in nested folder".into(),
+                    }],
+                    total: 1,
+                    skipped: None,
+                },
+            },
+        ],
+        progress: FindProgress {
+            scanned: 2,
+            hits: 2,
+            matched: 2,
+            skipped: 0,
+            current: None,
+        },
+    };
+    let base = rig.home.clone();
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            let id = book.add("needle", base);
+            let tab = book.tab_mut(id).expect("tab");
+            tab.store.push(0, &batch).expect("batch fits");
+            tab.progress = batch.progress.clone();
+            tab.rebuild_rows(Instant::now());
+            cx.notify();
+        });
+    });
+    let find = rig.open_find(cx);
+
+    // Row 0 is Folder("a\\b"), Row 1 is File("hit.txt").
+    rig.press_in(cx, find, "down");
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        let path = window.find("find-footer-path");
+        let label = path.label().expect("footer path");
+        assert!(
+            label.ends_with(r"home/a\b/hit.txt"),
+            "expected literal backslash folder preserved, got {label:?}"
+        );
+    })
+    .expect("find window");
+
+    rig.press_in(cx, find, "enter");
+    assert!(
+        rig.active_location(cx).ends_with(r"home/a\b"),
+        "expected reveal target home/a\\b, got {}",
+        rig.active_location(cx)
+    );
+}
+
+#[gpui_kit::test]
+fn pane_tab_notice_survives_background_progress_and_keep_clears_on_tab_switch(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx);
+    let tab_b = rig.add_tab_with_report(cx, "other");
+    let _tab_a = rig.add_tab_with_report(cx, "needle in:home in:dest");
+    let find = rig.open_find(cx);
+
+    // Trigger multi-root notice and toggle Keep on active tab A.
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("find-footer-pane-tab", cx);
+        window.click("find-summary-keep", cx);
+    })
+    .expect("find window");
+    cx.run_until_parked();
+
+    // Unrelated progress notification on background tab B must NOT dismiss tab A's notice.
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            if let Some(tab) = book.tab_mut(tab_b) {
+                tab.progress.scanned += 5;
+            }
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("find-state-pane-tab-notice").visible(),
+            "pane_tab_notice must survive background tab progress updates"
+        );
+        assert_eq!(window.find("find-summary-keep").checked(), Some(true));
+    })
+    .expect("find window");
+
+    // Switching active tab to B clears both Keep and pane_tab_notice.
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            book.select(tab_b);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("find-state-pane-tab-notice").is_none(),
+            "pane_tab_notice should clear on tab switch"
+        );
+        assert_eq!(
+            window.find("find-summary-keep").checked(),
+            Some(false),
+            "keep state must clear when switching active tabs"
+        );
+    })
+    .expect("find window");
+}
