@@ -164,6 +164,7 @@ pub struct Notes {
     pub capped: Option<Capped>,
     pub offline: Option<Offline>,
     pub indexing: Option<Indexing>,
+    pub index_health: Option<SharedString>,
 }
 
 pub trait ResultSource: Send + Sync {
@@ -179,6 +180,10 @@ pub trait ResultSource: Send + Sync {
     fn shown(&self, _hits: &[Hit], _cancel: &Cancel) {}
 
     fn indexing(&self, _request: &Request) -> Option<Indexing> {
+        None
+    }
+
+    fn index_health(&self, _request: &Request) -> Option<SharedString> {
         None
     }
 

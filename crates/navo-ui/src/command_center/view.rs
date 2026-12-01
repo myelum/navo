@@ -60,6 +60,8 @@ pub struct CommandCenterProps {
     pub selection: Selection,
     pub argument: Option<Argument>,
     pub note: Option<SharedString>,
+    /// Calm non-blocking index health note (`Behind`, `RebuildWaiting`, or `Stale`).
+    pub index_note: Option<SharedString>,
     pub error: Option<SharedString>,
     pub anchor: Bounds<Pixels>,
     pub key_hints: Option<HintKeys>,
@@ -355,6 +357,7 @@ impl CommandCenter {
         footer::render(&FooterLook {
             theme: t,
             note: is_active.then(|| props.note.clone()).flatten(),
+            index_note: is_active.then(|| props.index_note.clone()).flatten(),
             error: is_active.then(|| props.error.clone()).flatten(),
             count: (is_counted && !props.rows.is_empty()).then(|| result_count(&props.rows)),
             hints: keys.map(|keys| (hints(selected, argument), keys)),

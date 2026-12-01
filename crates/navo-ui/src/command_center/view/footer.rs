@@ -284,6 +284,7 @@ pub(super) fn empty_message(state: &EmptyState<'_>) -> impl IntoElement {
 pub(super) struct FooterLook<'a> {
     pub theme: &'a Theme,
     pub note: Option<SharedString>,
+    pub index_note: Option<SharedString>,
     pub error: Option<SharedString>,
     pub count: Option<usize>,
     pub hints: Option<(Vec<Hint>, &'a HintKeys)>,
@@ -302,10 +303,19 @@ fn status(t: &Theme, look: &FooterLook) -> Option<Div> {
             .child(error);
         return Some(div().min_w_0().child(line));
     }
-    let (text, is_note) = match (look.note.clone(), look.count) {
-        (Some(note), _) => (note, true),
-        (None, Some(count)) => (t!("command-center-results", count = count).into(), false),
-        (None, None) => return None,
+    let (text, badge) = match (look.note.clone(), look.index_note.clone(), look.count) {
+        (Some(note), _, _) => (note, Some(IconName::Loader)),
+        (None, Some(calm), Some(count)) => (
+            format!(
+                "{}{SEPARATOR}{calm}",
+                t!("command-center-results", count = count)
+            )
+            .into(),
+            Some(IconName::Info),
+        ),
+        (None, Some(calm), None) => (calm, Some(IconName::Info)),
+        (None, None, Some(count)) => (t!("command-center-results", count = count).into(), None),
+        (None, None, None) => return None,
     };
     let line = div()
         .id("command-center-note")
@@ -316,8 +326,8 @@ fn status(t: &Theme, look: &FooterLook) -> Option<Div> {
         .items_center()
         .gap(t.spacing.sm)
         .min_w_0()
-        .when(is_note, |line| {
-            line.child(icon(IconName::Loader, t.spacing.icon, t.colors.muted))
+        .when_some(badge, |line, badge| {
+            line.child(icon(badge, t.spacing.icon, t.colors.muted))
         })
         .child(div().min_w_0().truncate().child(text));
     Some(div().min_w_0().child(line))

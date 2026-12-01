@@ -91,7 +91,66 @@ pub struct IndexSource {
     load: Frecents,
     frecency: OnceLock<Vec<(Location, f64)>>,
     note: Mutex<Option<(u64, Option<Indexing>)>>,
+    health: Mutex<Option<(u64, Option<SharedString>)>>,
     shown: Shown,
+}
+
+/// Returns a calm Command Center footer note when any volume is `Behind`, `RebuildWaiting`, or
+/// `Stale`, without blocking search. Returns `None` for `Ready`, `Building`, and `Updating`.
+#[must_use]
+pub fn index_health_note(
+    status: &protocol::Status,
+    detail: Option<&[protocol::VolumeDetail]>,
+) -> Option<SharedString> {
+    let mut behind = false;
+    let mut waiting_s: Option<u32> = None;
+    for (index, volume) in status.volumes.iter().enumerate() {
+        let resolved = detail
+            .and_then(|list| list.get(index))
+            .cloned()
+            .unwrap_or_else(|| protocol::VolumeDetail::from_status(volume));
+        match resolved.state {
+            protocol::VolumeState::Stale => {
+                return Some(navo_l10n::tr("command-center-index-stale").into());
+            }
+            protocol::VolumeState::RebuildWaiting => {
+                let seconds = resolved.rebuild_in_s.unwrap_or(0);
+                waiting_s = Some(waiting_s.map_or(seconds, |prev| prev.min(seconds)));
+            }
+            protocol::VolumeState::Behind => behind = true,
+            protocol::VolumeState::Ready
+            | protocol::VolumeState::Building
+            | protocol::VolumeState::Updating => {}
+        }
+    }
+    if let Some(seconds) = waiting_s {
+        let minutes = seconds.div_ceil(60).max(1);
+        return Some(
+            navo_l10n::t!("command-center-index-rebuild-waiting", minutes = minutes).into(),
+        );
+    }
+    behind.then(|| navo_l10n::tr("command-center-index-behind").into())
+}
+
+/// Fetches a one-shot `StatusV2` snapshot off the UI thread and converts degraded states into a
+/// calm Command Center footer note. Older services that drop `StatusV2` return `None`.
+#[must_use]
+pub fn query_index_health(pipe: &PipeQueries, options: &IndexOptions) -> Option<SharedString> {
+    if !matches!(options.mode, IndexMode::Auto | IndexMode::Service) || pipe.is_busy() {
+        return None;
+    }
+    let query = protocol::Query {
+        generation: 1,
+        request: protocol::Request {
+            terms: vec![protocol::QueryTerm::StatusV2],
+        },
+    };
+    match pipe.query(options.clone(), query, &Cancel::new()) {
+        PipeAnswer::Replied(reply) => {
+            index_health_note(&reply.status, reply.status_detail.as_deref())
+        }
+        PipeAnswer::Silent | PipeAnswer::Absent => None,
+    }
 }
 
 impl IndexSource {
@@ -103,6 +162,7 @@ impl IndexSource {
             load,
             frecency: OnceLock::new(),
             note: Mutex::new(None),
+            health: Mutex::new(None),
             shown: Shown::default(),
         }
     }
@@ -192,7 +252,14 @@ impl IndexSource {
         })
     }
 
-    fn remember_status(&self, generation: u64, status: protocol::Status) {
+    fn remember_status(
+        &self,
+        generation: u64,
+        status: protocol::Status,
+        detail: Option<&[protocol::VolumeDetail]>,
+    ) {
+        let health = index_health_note(&status, detail);
+        self.remember_health(generation, health);
         let note = status
             .volumes
             .into_iter()
@@ -217,6 +284,13 @@ impl IndexSource {
         let mut seen = self.note.lock().unwrap_or_else(PoisonError::into_inner);
         if seen.as_ref().is_none_or(|(old, _)| *old <= generation) {
             *seen = Some((generation, note));
+        }
+    }
+
+    fn remember_health(&self, generation: u64, health: Option<SharedString>) {
+        let mut seen = self.health.lock().unwrap_or_else(PoisonError::into_inner);
+        if seen.as_ref().is_none_or(|(old, _)| *old <= generation) {
+            *seen = Some((generation, health));
         }
     }
 
@@ -254,7 +328,11 @@ impl ResultSource for IndexSource {
             self.remember_note(request.generation, Some(Indexing::busy()));
             return;
         };
-        self.remember_status(request.generation, reply.status);
+        self.remember_status(
+            request.generation,
+            reply.status,
+            reply.status_detail.as_deref(),
+        );
         let words = request
             .query
             .terms
@@ -285,6 +363,15 @@ impl ResultSource for IndexSource {
             .as_ref()
             .filter(|(generation, _)| *generation == request.generation)
             .and_then(|(_, note)| note.clone())
+    }
+
+    fn index_health(&self, request: &Request) -> Option<SharedString> {
+        self.health
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(generation, _)| *generation == request.generation)
+            .and_then(|(_, health)| health.clone())
     }
 
     fn wait_for_more(&self, request: &Request, cancel: &Cancel) -> bool {

@@ -9,7 +9,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{Bounds, FocusHandle, Pixels, Subscription, point, px, size};
+use gpui_kit::{Bounds, FocusHandle, Pixels, Subscription, Task, point, px, size};
 
 #[cfg(test)]
 pub(super) use search::Update;
@@ -91,6 +91,8 @@ struct Open {
     checking: Option<args::Checking>,
     error: Option<SharedString>,
     indexing: Option<SharedString>,
+    index_health: Option<SharedString>,
+    _health_task: Option<Task<()>>,
     anchor: Bounds<Pixels>,
     keys: HintKeys,
     restore: Option<FocusHandle>,
@@ -135,6 +137,7 @@ impl Open {
                 .as_ref()
                 .and_then(args::Checking::note)
                 .or_else(|| self.indexing.clone()),
+            index_note: self.index_health.clone(),
             error: self.error.clone(),
             anchor: self.anchor,
             key_hints: has_key_hints.then(|| self.keys.clone()),
@@ -244,6 +247,29 @@ impl NavoWindow {
         });
         self.command_center.leaving = None;
         let rows_memory = RESULTS_MEMORY.hold(Results::memory_use(&rows));
+        let health_pipe = self.command_center.hooks.index.pipe.clone();
+        let health_options = IndexOptions::of(&self.values);
+        let health_task = cx.spawn_in(window, async move |this, cx| {
+            // Delay past FILE_DELAY so opening Ctrl+K and typing never contends with the pipe.
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(80))
+                .await;
+            let found = cx
+                .background_executor()
+                .spawn(async move {
+                    crate::command_center::query_index_health(&health_pipe, &health_options)
+                })
+                .await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                let Some(open) = view.command_center.open.as_mut() else {
+                    return;
+                };
+                if open.index_health != found {
+                    open.index_health = found;
+                    view.push_command_center(window, cx);
+                }
+            });
+        });
         self.command_center.open = Some(Open {
             mode: Mode::Names,
             content: Default::default(),
@@ -258,6 +284,8 @@ impl NavoWindow {
             checking: None,
             error: None,
             indexing: None,
+            index_health: None,
+            _health_task: Some(health_task),
             anchor,
             keys,
             restore,
@@ -415,6 +443,7 @@ fn initial_props(
         rows,
         argument: None,
         note: None,
+        index_note: None,
         error: None,
         anchor,
         key_hints,

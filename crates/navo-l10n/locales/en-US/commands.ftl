@@ -436,6 +436,9 @@ cmd-multi-rename-toggle-row = Exclude or include the row
 
 command-center-indexing = Indexing { $root } · { $count } files
 command-center-index-busy = Index service is busy · type to try again
+command-center-index-behind = Index is catching up · recent file changes may not appear yet
+command-center-index-rebuild-waiting = Index rebuild in { $minutes } min · recent file changes may not appear yet
+command-center-index-stale = Index is not updating · results come from the last saved index
 
 cmd-files-open-terminal = Open in external terminal
 cmd-files-reset-column-widths = Reset column widths

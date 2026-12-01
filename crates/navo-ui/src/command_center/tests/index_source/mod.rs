@@ -230,3 +230,99 @@ fn shown_index_rows_load_metadata_once_after_search() {
     assert_eq!((metadata.size, metadata.modified_ms), (42, Some(123)));
     assert_eq!(hits[0].group, Group::Files);
 }
+
+#[test]
+fn stale_or_behind_status_surfaces_calm_health_note_without_blocking_hits() {
+    let mut hooks = hooks();
+    hooks.pipe = PipeQueries::new(Arc::new(|_, _, _| {
+        let mut r = reply();
+        r.status.volumes = vec![VolumeStatus {
+            root: "C:".into(),
+            errors: vec!["updating volume index: access denied".into()],
+            ..VolumeStatus::default()
+        }];
+        Ok(r)
+    }));
+    let source = source(IndexMode::Service, hooks);
+    let hits = run(&source);
+    assert_eq!(hits.len(), 1, "search results must not be blocked");
+    assert_eq!(
+        source.index_health(&request(1)).as_deref(),
+        Some("Index is not updating · results come from the last saved index")
+    );
+}
+
+#[test]
+fn index_health_note_covers_behind_rebuild_waiting_stale_and_skips_ready() {
+    use navo_index::pipe::{QueryTerm, VolumeDetail, VolumeState};
+
+    let status = Status {
+        volumes: vec![VolumeStatus {
+            root: "C:".into(),
+            ..VolumeStatus::default()
+        }],
+    };
+    assert_eq!(
+        crate::command_center::index_health_note(
+            &status,
+            Some(&[VolumeDetail {
+                state: VolumeState::Ready,
+                ..VolumeDetail::default()
+            }]),
+        ),
+        None
+    );
+    assert_eq!(
+        crate::command_center::index_health_note(
+            &status,
+            Some(&[VolumeDetail {
+                state: VolumeState::Behind,
+                lag_bytes: 2 * 1024 * 1024,
+                ..VolumeDetail::default()
+            }]),
+        )
+        .as_deref(),
+        Some("Index is catching up · recent file changes may not appear yet")
+    );
+    assert_eq!(
+        crate::command_center::index_health_note(
+            &status,
+            Some(&[VolumeDetail {
+                state: VolumeState::RebuildWaiting,
+                rebuild_in_s: Some(360),
+                ..VolumeDetail::default()
+            }]),
+        )
+        .as_deref(),
+        Some("Index rebuild in 6 min · recent file changes may not appear yet")
+    );
+
+    let pipe = PipeQueries::new(Arc::new(move |_, query, _| {
+        assert_eq!(query.request.terms, vec![QueryTerm::StatusV2]);
+        Ok(Reply {
+            status: status.clone(),
+            status_detail: Some(vec![VolumeDetail {
+                state: VolumeState::RebuildWaiting,
+                rebuild_in_s: Some(180),
+                ..VolumeDetail::default()
+            }]),
+            ..Reply::default()
+        })
+    }));
+    let options = IndexOptions {
+        mode: IndexMode::Service,
+        ..IndexOptions::default()
+    };
+    assert_eq!(
+        crate::command_center::query_index_health(&pipe, &options).as_deref(),
+        Some("Index rebuild in 3 min · recent file changes may not appear yet")
+    );
+    let walk = IndexOptions {
+        mode: IndexMode::Walk,
+        ..options
+    };
+    assert_eq!(
+        crate::command_center::query_index_health(&pipe, &walk),
+        None
+    );
+}

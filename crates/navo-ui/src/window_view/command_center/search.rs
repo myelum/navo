@@ -134,6 +134,9 @@ impl Round {
             indexing: self
                 .active(false)
                 .find_map(|source| source.indexing(&self.request)),
+            index_health: self
+                .active(false)
+                .find_map(|source| source.index_health(&self.request)),
             offline: self
                 .active(false)
                 .find_map(|source| source.offline(&self.request)),
@@ -353,6 +356,9 @@ impl NavoWindow {
             && !open.search.cancel.is_cancelled()
         {
             open.indexing = notes.indexing.map(|note| note.text());
+            if notes.index_health.is_some() {
+                open.index_health = notes.index_health;
+            }
         }
         let rows = Results::with_cap(Results::merge(hits, scope), notes.capped);
         let rows = Results::with_offline(rows, notes.offline);

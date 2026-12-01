@@ -48,6 +48,11 @@ impl PipeQueries {
         }
     }
 
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
+    }
+
     pub fn query(&self, options: IndexOptions, query: pipe::Query, cancel: &Cancel) -> PipeAnswer {
         let deadline = Instant::now() + pipe::CONNECT_TIMEOUT + pipe::QUERY_TIMEOUT;
         if cancel.is_cancelled() {

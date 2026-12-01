@@ -24,7 +24,10 @@ pub use file_sources::{
     Frecents, HereOptions, HereSource, HereWalks, PathListings, PathsSource, RecentSource,
     TabsSnapshot, TabsSource, completion,
 };
-pub use index_source::{IndexHooks, IndexMode, IndexOptions, IndexSource, Indexing};
+pub use index_source::{
+    IndexHooks, IndexMode, IndexOptions, IndexSource, Indexing, index_health_note,
+    query_index_health,
+};
 pub use query::{Query, Scope, Term};
 pub use results::{Heading, RESULTS_MEMORY, Results, Row};
 pub use selection::Selection;

@@ -91,6 +91,7 @@ fn props(rows: Vec<Row>) -> CommandCenterProps {
         selection,
         argument: None,
         note: None,
+        index_note: None,
         error: None,
         anchor: Bounds::new(point(px(140.), px(8.)), size(px(520.), px(32.))),
         key_hints: Some(HintKeys::of(Keymap::builtin())),
@@ -400,6 +401,29 @@ fn the_footer_counts_every_match_and_shows_the_keys(cx: &mut TestAppContext) {
         center.label("command-center-hints", cx).as_deref(),
         Some("Enter run · Ctrl+Down next group · Esc close · Tab mode")
     );
+}
+
+#[gpui_kit::test]
+fn the_footer_shows_a_calm_index_note_without_hiding_results(cx: &mut TestAppContext) {
+    let mut with_note = props(mixed_rows());
+    with_note.index_note =
+        Some("Index is catching up · recent file changes may not appear yet".into());
+    let center = open(cx, with_note);
+    assert_eq!(
+        center.label("command-center-note", cx).as_deref(),
+        Some("Index is catching up · recent file changes may not appear yet")
+    );
+    cx.update_window(center.window, |_, window, cx| {
+        center
+            .center
+            .update(cx, |center, cx| center.set_query("cop", window, cx));
+    })
+    .expect("window");
+    assert_eq!(
+        center.label("command-center-note", cx).as_deref(),
+        Some("9 results · Index is catching up · recent file changes may not appear yet")
+    );
+    assert!(!center.rows(cx).is_empty());
 }
 
 #[gpui_kit::test]
