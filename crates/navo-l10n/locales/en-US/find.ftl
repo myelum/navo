@@ -33,6 +33,9 @@ find-summary-folders = Folders
 find-summary-flat = Flat
 find-summary-lines = Lines
 find-summary-keep = Keep
+find-results-list-label = Search results
+find-row-more = +{ $count } more
+find-root-folder = .
 
 cmd-find-results-focus = Go to find results
 cmd-find-results-up = Up

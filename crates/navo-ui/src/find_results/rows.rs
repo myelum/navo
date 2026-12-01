@@ -1,6 +1,7 @@
 //! Visible rows of the find results window, built from the hit store.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use super::store::{FileView, HitStore};
 
@@ -50,6 +51,12 @@ pub enum SortKey {
 /// their first file in the sorted order.
 #[must_use]
 pub fn rows(store: &HitStore, mode: &RowMode) -> Vec<Row> {
+    rows_with_expanded(store, mode, &BTreeSet::new())
+}
+
+/// Builds visible rows, showing all stored hit lines for files listed in `expanded`.
+#[must_use]
+pub fn rows_with_expanded(store: &HitStore, mode: &RowMode, expanded: &BTreeSet<u32>) -> Vec<Row> {
     let lines = match mode.lines {
         LinesShown::Auto => store.hit_total() <= AUTO_LINES_LIMIT,
         LinesShown::On => true,
@@ -62,14 +69,14 @@ pub fn rows(store: &HitStore, mode: &RowMode) -> Vec<Row> {
     let mut out = Vec::with_capacity(files.len());
     if !mode.grouped {
         for file in files {
-            push_file(&mut out, store, file, lines);
+            push_file(&mut out, store, file, lines, expanded.contains(&file));
         }
         return out;
     }
     for (folder, group) in groups(store, &files, mode.sort) {
         out.push(Row::Folder(folder));
         for file in group {
-            push_file(&mut out, store, file, lines);
+            push_file(&mut out, store, file, lines, expanded.contains(&file));
         }
     }
     out
@@ -120,8 +127,8 @@ fn groups(store: &HitStore, files: &[u32], sort: Option<(SortKey, bool)>) -> Vec
     groups
 }
 
-/// Adds a file row and, when lines show, up to three line rows and a `More` row.
-fn push_file(out: &mut Vec<Row>, store: &HitStore, file: u32, lines: bool) {
+/// Adds a file row and, when lines show, up to three (or all stored when expanded) line rows.
+fn push_file(out: &mut Vec<Row>, store: &HitStore, file: u32, lines: bool, is_expanded: bool) {
     out.push(Row::File(file));
     if !lines {
         return;
@@ -129,7 +136,11 @@ fn push_file(out: &mut Vec<Row>, store: &HitStore, file: u32, lines: bool) {
     let Some(view) = store.file(file) else {
         return;
     };
-    let shown = view.lines().take(LINES_PER_FILE).count();
+    let shown = if is_expanded {
+        view.lines().count()
+    } else {
+        view.lines().take(LINES_PER_FILE).count()
+    };
     for nth in 0..shown {
         out.push(Row::Line {
             file,

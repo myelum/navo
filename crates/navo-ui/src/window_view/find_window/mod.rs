@@ -2,6 +2,8 @@
 
 mod chip;
 pub(crate) mod keys;
+mod list;
+mod list_rows;
 mod open;
 mod query_row;
 mod summary;

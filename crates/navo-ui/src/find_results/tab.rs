@@ -100,6 +100,7 @@ pub struct FindTab {
     pub scroll: Scroll,
     pub cursor: Option<Row>,
     pub marks: BTreeSet<u32>,
+    pub expanded: BTreeSet<u32>,
     pub run: Option<FindRun>,
     pub progress: FindProgress,
     pub unreachable: Vec<UnreachableRoot>,
@@ -133,6 +134,7 @@ impl FindTab {
             scroll: Scroll::default(),
             cursor: None,
             marks: BTreeSet::new(),
+            expanded: BTreeSet::new(),
             run: None,
             progress: FindProgress::default(),
             unreachable: Vec::new(),
@@ -161,6 +163,7 @@ impl FindTab {
         self.scroll.top = 0;
         self.cursor = None;
         self.marks.clear();
+        self.expanded.clear();
         self.progress = FindProgress::default();
         self.progress_base = FindProgress::default();
         self.progress_root = None;
@@ -319,7 +322,7 @@ impl FindTab {
     }
 
     fn rebuild_rows_now(&mut self) {
-        self.rows = rows::rows(&self.store, &self.mode);
+        self.rows = rows::rows_with_expanded(&self.store, &self.mode, &self.expanded);
         self.cursor = if self.rows.is_empty() {
             None
         } else if let Some(previous) = self.cursor {

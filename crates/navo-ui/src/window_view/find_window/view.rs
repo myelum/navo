@@ -1,11 +1,11 @@
-//! Placeholder view for the floating find-results window.
+//! Root view for the floating find-results window.
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{FocusHandle, Subscription, WeakEntity};
-use navo_l10n::t;
 
 use super::super::NavoWindow;
 use super::keys;
+use super::list::ListState;
 use super::query_row::QueryEdit;
 use crate::find_results::book::FindBook;
 use crate::prelude::*;
@@ -26,6 +26,7 @@ pub(in crate::window_view) struct FindWindow {
     pinned: bool,
     pub(super) edit: Option<QueryEdit>,
     pub(super) keep_open: bool,
+    pub(super) list: ListState,
     _book_watch: Subscription,
 }
 
@@ -50,9 +51,10 @@ impl FindWindow {
             if active_id.is_none() {
                 view.keep_open = false;
             }
+            view.ensure_poll(cx);
             cx.notify();
         });
-        Self {
+        let mut this = Self {
             navo,
             navo_window,
             book,
@@ -60,8 +62,11 @@ impl FindWindow {
             pinned,
             edit: None,
             keep_open: false,
+            list: ListState::default(),
             _book_watch,
-        }
+        };
+        this.ensure_poll(cx);
+        this
     }
 
     /// Moves keyboard focus inside the results window to its main focus handle.
@@ -138,6 +143,30 @@ impl FindWindow {
         self.trigger_keep(cx);
     }
 
+    fn on_up(&mut self, _: &keys::Up, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor(-1, cx);
+    }
+
+    fn on_down(&mut self, _: &keys::Down, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor(1, cx);
+    }
+
+    fn on_page_up(&mut self, _: &keys::PageUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_page(false, cx);
+    }
+
+    fn on_page_down(&mut self, _: &keys::PageDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_page(true, cx);
+    }
+
+    fn on_first(&mut self, _: &keys::First, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_end(false, cx);
+    }
+
+    fn on_last(&mut self, _: &keys::Last, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_cursor_end(true, cx);
+    }
+
     fn stop(&mut self, _: &keys::Stop, window: &mut Window, cx: &mut Context<Self>) {
         if self.cancel_edit(window, cx) {
             return;
@@ -154,7 +183,6 @@ impl FindWindow {
 impl Render for FindWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = tokens::current(cx).clone();
-        let tabs = self.book.read(cx).len();
         div()
             .id("find-window")
             .key_context(FIND_RESULTS_CONTEXT)
@@ -167,6 +195,12 @@ impl Render for FindWindow {
             .on_action(cx.listener(Self::on_toggle_groups))
             .on_action(cx.listener(Self::on_toggle_lines))
             .on_action(cx.listener(Self::on_keep))
+            .on_action(cx.listener(Self::on_up))
+            .on_action(cx.listener(Self::on_down))
+            .on_action(cx.listener(Self::on_page_up))
+            .on_action(cx.listener(Self::on_page_down))
+            .on_action(cx.listener(Self::on_first))
+            .on_action(cx.listener(Self::on_last))
             .on_action(cx.listener(Self::stop))
             .test_support()
             .size_full()
@@ -180,26 +214,6 @@ impl Render for FindWindow {
             .child(self.query_row(window, cx))
             .child(self.progress_track(cx))
             .child(self.summary_row(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.spacing.sm)
-                    .p(theme.spacing.md)
-                    .child(
-                        div()
-                            .id("find-window-title")
-                            .test_support()
-                            .child(t!("find-title-empty")),
-                    )
-                    .child(
-                        div()
-                            .id("find-window-tabs")
-                            .test_support()
-                            .child(tabs.to_string()),
-                    ),
-            )
+            .child(self.results_list(window, cx))
     }
 }
