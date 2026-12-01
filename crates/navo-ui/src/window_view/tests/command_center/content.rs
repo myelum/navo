@@ -67,19 +67,39 @@ fn content_tokens_show_chips_and_flag_keys_toggle_them(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn ctrl_enter_starts_a_results_tab_with_the_content_filters(cx: &mut TestAppContext) {
+fn ctrl_enter_routes_content_search_to_find_results_window_and_closes_palette(
+    cx: &mut TestAppContext,
+) {
     let rig = content_rig(cx);
+    let expected_base = rig.view.read_with(cx, |view, _| {
+        view.browser.state().active_tab().base_or_location().clone()
+    });
     rig.type_query(cx, "needle ext:rs");
     rig.press(cx, "alt-c");
     let tabs = rig.tab_count(cx);
+
     rig.press(cx, "ctrl-enter");
-    assert_eq!(rig.tab_count(cx), tabs + 1);
-    rig.view.read_with(cx, |view, _| {
-        let tab = view.browser.state().active_tab();
-        assert_eq!(tab.location().provider().as_str(), "find");
-        let query = &view.browser.find_results(tab.id()).unwrap().query;
-        assert!(query.case);
-        assert_eq!(query.ext, ["rs"]);
+
+    assert!(!rig.is_open(cx));
+    assert_eq!(rig.tab_count(cx), tabs);
+    rig.view.read_with(cx, |view, cx| {
+        assert_ne!(
+            view.browser
+                .state()
+                .active_tab()
+                .location()
+                .provider()
+                .as_str(),
+            "find"
+        );
+        assert!(view.find.is_open());
+        let book = view.find.book().read(cx);
+        assert_eq!(book.len(), 1);
+        let tab = book.active().expect("find results tab");
+        assert_eq!(tab.base, expected_base);
+        assert_eq!(tab.query.text, "needle");
+        assert!(tab.query.case);
+        assert_eq!(tab.query.ext, ["rs"]);
     });
 }
 

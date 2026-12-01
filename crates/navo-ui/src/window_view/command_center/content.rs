@@ -114,12 +114,13 @@ impl NavoWindow {
             return;
         };
         if way == Way::OtherPane {
-            let query = open.content.find.clone();
+            let raw = open.center.read(cx).query(cx);
+            let text = content_query_text(&open.content.find, &raw, open.case);
             let base = open.scope.clone().unwrap_or(base);
+            let walk = self.command_center.content_source.walk();
             self.close_command_center(window, cx);
-            let pane = self.browser.state().focused_pane();
-            self.browser.start_find(pane, query, base);
-            self.focus_core_pane(window, cx);
+            self.find.add_tab(text, base, walk, cx);
+            self.open_find(window, cx);
             cx.notify();
             return;
         }
@@ -149,6 +150,25 @@ impl NavoWindow {
 
 fn input_is_empty(query: &navo_core::find::FindQuery) -> bool {
     query.text.is_empty() && query.tokens.is_empty()
+}
+
+fn content_query_text(query: &navo_core::find::FindQuery, raw: &str, case: bool) -> String {
+    let has_bad = query.tokens.iter().any(|token| token.message.is_some());
+    if !has_bad {
+        return query.to_text();
+    }
+    let mut text = raw.trim().to_owned();
+    let has_case_token = query
+        .tokens
+        .iter()
+        .any(|token| token.kind == navo_core::find::TokenKind::Case);
+    if case && !has_case_token {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str("case:on");
+    }
+    text
 }
 
 struct ContentJob {

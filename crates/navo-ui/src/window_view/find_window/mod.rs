@@ -9,8 +9,9 @@ mod title;
 mod view;
 
 use gpui_kit::Subscription;
-use navo_core::FindMemory;
+use navo_core::{FindMemory, Location};
 
+use crate::command_center::content_source::ContentWalk;
 use crate::find_results::book::FindBook;
 use crate::prelude::*;
 use crate::window_view::hand_off::{RawWindowHandle, WindowShown};
@@ -58,6 +59,24 @@ impl FindHost {
     /// Returns the shared find-results book entity owned by this window.
     pub(super) fn book(&self) -> &Entity<FindBook> {
         &self.book
+    }
+
+    /// Adds a new search tab, starts its background walk, and notifies observers.
+    pub(super) fn add_tab(
+        &self,
+        text: impl Into<String>,
+        base: Location,
+        walk: ContentWalk,
+        cx: &mut Context<super::NavoWindow>,
+    ) -> u64 {
+        self.book.update(cx, |book, cx| {
+            let id = book.add(text, base);
+            if let Some(tab) = book.tab_mut(id) {
+                tab.start(walk);
+            }
+            cx.notify();
+            id
+        })
     }
 
     /// Returns the live floating window handle, if the results window is currently open.

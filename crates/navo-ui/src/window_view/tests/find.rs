@@ -1,7 +1,7 @@
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use gpui_kit::test::TestWindowExt;
-use navo_core::find::FileHits;
+use navo_core::find::{FileHits, FindQuery};
 use navo_core::{ProviderPath, TabId};
 use navo_fs::find::{FindProgress, FoundBatch, FoundFile};
 use navo_fs::{Attributes, CancelToken, EntryKind, FsEntry};
@@ -94,12 +94,13 @@ impl Rig {
     }
 
     fn start(&self, cx: &mut TestAppContext) -> TabId {
-        self.press(cx, "alt-f7");
-        cx.update_window(self.window, |_, window, cx| {
-            window.input("needle ext:rs size:>1KB", cx);
-        })
-        .unwrap();
-        self.press(cx, "ctrl-enter");
+        self.view.update(cx, |view, cx| {
+            let pane = view.browser.state().focused_pane();
+            let base = view.browser.state().active_tab().base_or_location().clone();
+            let query = FindQuery::parse("needle ext:rs size:>1KB");
+            view.browser.start_find(pane, query, base);
+            cx.notify();
+        });
         self.started.recv_timeout(WAIT).unwrap();
         let deadline = Instant::now() + WAIT;
         loop {
@@ -139,7 +140,7 @@ impl Rig {
 }
 
 #[gpui_kit::test]
-fn ctrl_enter_opens_query_chrome_with_filters(cx: &mut TestAppContext) {
+fn pane_find_tab_opens_query_chrome_with_filters(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let tab = rig.start(cx);
     rig.view.read_with(cx, |view, _| {
