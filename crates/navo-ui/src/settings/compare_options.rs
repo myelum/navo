@@ -35,6 +35,7 @@ fn json_of(value: SettingValue) -> serde_json::Value {
     match value {
         SettingValue::Bool(flag) => flag.into(),
         SettingValue::Integer(number) => number.into(),
+        SettingValue::Tenths(tenths) => (f64::from(tenths) / 10.0).into(),
         SettingValue::Text(text) => text.into(),
         SettingValue::List(items) => items.into(),
     }

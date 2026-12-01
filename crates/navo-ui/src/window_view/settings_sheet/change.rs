@@ -1,6 +1,15 @@
 use super::controls::Status;
-use super::{Change, NavoWindow};
+use super::{Change, Field, NavoWindow, Section, section_of};
 use crate::prelude::*;
+use crate::settings::Value;
+
+fn disables_terminal_module(change: &Change) -> bool {
+    change.field == Field::ModuleTerminal
+        && matches!(
+            change.value,
+            Value::Flag(false) | Value::Reset | Value::Unset
+        )
+}
 
 impl NavoWindow {
     pub(super) fn set_from_sheet(
@@ -9,10 +18,38 @@ impl NavoWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if disables_terminal_module(&change)
+            && self.values.terminal_module_on()
+            && self.has_running_terminal_sessions(cx)
+        {
+            self.select_setting(Field::ModuleTerminal.row(), window, cx);
+            self.settings.confirming_terminal_off = true;
+            cx.notify();
+            return;
+        }
+        self.settings.confirming_terminal_off = false;
         let field = change.field;
         if self.apply_from_sheet(change, window, cx) {
             self.settings.upgrade.forget(field);
         }
+    }
+
+    pub(super) fn confirm_disable_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings.confirming_terminal_off = false;
+        let change = Change {
+            field: Field::ModuleTerminal,
+            value: Value::Flag(false),
+        };
+        if self.apply_from_sheet(change, window, cx) {
+            self.settings.upgrade.forget(Field::ModuleTerminal);
+        }
+        if section_of(self.settings.row) == Section::Terminal {
+            self.settings.row = Field::ModuleTerminal.row();
+        }
+    }
+
+    pub(super) fn cancel_disable_terminal(&mut self) {
+        self.settings.confirming_terminal_off = false;
     }
 
     pub(super) fn apply_from_sheet(
@@ -37,6 +74,15 @@ impl NavoWindow {
         let Some(old) = self.settings.undo.pop() else {
             return;
         };
+        if disables_terminal_module(&old)
+            && self.values.terminal_module_on()
+            && self.has_running_terminal_sessions(cx)
+        {
+            self.settings.undo.push(old);
+            self.select_setting(Field::ModuleTerminal.row(), window, cx);
+            self.settings.confirming_terminal_off = true;
+            return;
+        }
         let field = old.field;
         self.select_setting(field.row(), window, cx);
         self.change_setting(old, window, cx);

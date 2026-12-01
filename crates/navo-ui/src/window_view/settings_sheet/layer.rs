@@ -35,6 +35,7 @@ pub(in crate::window_view) struct SettingsSnapshot {
     summon_key_taken: bool,
     clipboard_key_taken: bool,
     automotive_restart_needed: bool,
+    confirming_terminal_off: bool,
     error: Option<SharedString>,
     service_notice: Option<SharedString>,
     filter: Filter,
@@ -79,6 +80,7 @@ impl SettingsSnapshot {
             .summon_key_taken(self.summon_key_taken)
             .clipboard_key_taken(self.clipboard_key_taken)
             .automotive_restart_needed(self.automotive_restart_needed)
+            .confirming_terminal_off(self.confirming_terminal_off)
             .messages(self.error.clone(), self.service_notice.clone())
             .filter(self.filter.clone())
             .find(find)
@@ -117,6 +119,7 @@ impl NavoWindow {
             clipboard_key_taken: self.clipboard_key_taken(),
             automotive_restart_needed: self.values.automotive_module_on()
                 != self.settings.initial_automotive,
+            confirming_terminal_off: self.settings.confirming_terminal_off,
             error,
             service_notice: self.settings.service_notice.clone(),
             filter: self.settings_filter(),

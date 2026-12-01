@@ -120,12 +120,19 @@ fn default_of(spec: &FieldSpec) -> Value {
         Field::UiScale => Value::Number(100),
         Field::ModifierHints => Value::Pick(2),
         Field::ModifierHintsDelay => Value::Number(400),
+        Field::TerminalFont => text(navo_store::Terminal::DEFAULT_FONT),
+        Field::TerminalFontSize => Value::Number(13),
+        Field::TerminalLineHeight => Value::Pick(2),
+        Field::TerminalPadding => Value::Number(8),
         Field::TerminalDrawerHeight => Value::Number(40),
         Field::TerminalSideWidth => Value::Number(440),
         Field::TerminalOpacity => Value::Number(100),
+        Field::TerminalScrollback => Value::Number(10_000),
         Field::TerminalBell => Value::Pick(1),
         Field::FoldersFirst
         | Field::ModuleAutomotive
+        | Field::TerminalBlink
+        | Field::TerminalKeepReadable
         | Field::TerminalCtrlCCopies
         | Field::TerminalPromptMarks
         | Field::SpaceMeasuresFolders
@@ -456,15 +463,6 @@ impl Values {
     /// Returns whether command marks from shell integration are shown in the terminal.
     pub fn terminal_prompt_marks(&self) -> bool {
         self.flag(Field::TerminalPromptMarks)
-    }
-
-    /// Returns the configured built-in terminal bell behaviour (never flashes).
-    pub fn terminal_bell(&self) -> navo_store::TerminalBell {
-        match self.pick(Field::TerminalBell) {
-            0 => navo_store::TerminalBell::Off,
-            2 => navo_store::TerminalBell::Sound,
-            _ => navo_store::TerminalBell::Tab,
-        }
     }
 
     pub fn editor_path(&self) -> Option<String> {

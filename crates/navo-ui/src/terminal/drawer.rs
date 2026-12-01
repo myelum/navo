@@ -18,7 +18,7 @@ use navo_term::grid::{DEFAULT_SCROLLBACK, SelectionMode};
 
 use super::RowCache;
 use super::find::FindState;
-use super::placement::{PlacementHandler, TerminalPlacement};
+use super::placement::{PlacementHandler, TerminalAppearance, TerminalPlacement};
 use super::selection::{GridLayout, TerminalPrefs, play_bell_sound};
 use super::session::{
     SessionSpawner, SessionState, SpawnOptions, TerminalSession, real_spawner,
@@ -105,6 +105,7 @@ pub struct TerminalDrawer {
     _context_menu_sub: Subscription,
     focus: FocusHandle,
     prefs: TerminalPrefs,
+    appearance: TerminalAppearance,
     on_bell_sound: Rc<dyn Fn() -> bool>,
     last_bell_sound: Option<Instant>,
     grid_layout: Rc<Cell<Option<GridLayout>>>,
@@ -186,6 +187,7 @@ impl TerminalDrawer {
             _context_menu_sub: context_menu_sub,
             focus,
             prefs: TerminalPrefs::default(),
+            appearance: TerminalAppearance::default(),
             on_bell_sound: Rc::new(play_bell_sound),
             last_bell_sound: None,
             grid_layout: Rc::new(Cell::new(None)),
@@ -248,6 +250,14 @@ impl TerminalDrawer {
     pub fn set_prefs(&mut self, prefs: TerminalPrefs, cx: &mut Context<Self>) {
         if self.prefs != prefs {
             self.prefs = prefs;
+            cx.notify();
+        }
+    }
+
+    /// Updates live grid font, typography, scheme, cursor, and padding preferences.
+    pub fn set_appearance(&mut self, appearance: TerminalAppearance, cx: &mut Context<Self>) {
+        if self.appearance != appearance {
+            self.appearance = appearance;
             cx.notify();
         }
     }

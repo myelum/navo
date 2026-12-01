@@ -146,6 +146,11 @@ pub struct Terminal {
     pub bell: TerminalBell,
 }
 
+impl Terminal {
+    /// Default monospace font family for the built-in terminal grid.
+    pub const DEFAULT_FONT: &'static str = "JetBrains Mono";
+}
+
 impl Default for Terminal {
     fn default() -> Self {
         Self {
@@ -154,7 +159,7 @@ impl Default for Terminal {
             shell: String::new(),
             start_in: TerminalStart::default(),
             prompt_marks: true,
-            font: "JetBrains Mono".to_owned(),
+            font: Self::DEFAULT_FONT.to_owned(),
             font_size: 13,
             line_height: LineHeight::default(),
             cursor: TerminalCursor::default(),

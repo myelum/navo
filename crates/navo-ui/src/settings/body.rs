@@ -40,6 +40,7 @@ impl SettingsBody {
             summon_key_taken: false,
             clipboard_key_taken: false,
             automotive_restart_needed,
+            confirming_terminal_off: false,
         }
     }
 
@@ -47,6 +48,13 @@ impl SettingsBody {
     #[must_use]
     pub fn automotive_restart_needed(mut self, needed: bool) -> Self {
         self.automotive_restart_needed = needed;
+        self
+    }
+
+    /// Shows the inline confirmation under the Terminal module row before killing live sessions.
+    #[must_use]
+    pub fn confirming_terminal_off(mut self, confirming: bool) -> Self {
+        self.confirming_terminal_off = confirming;
         self
     }
 

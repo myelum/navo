@@ -9,14 +9,6 @@ impl Field {
             self,
             Self::LightTheme
                 | Self::DarkTheme
-                | Self::TerminalDrawerHeight
-                | Self::TerminalSideWidth
-                | Self::TerminalOpacity
-                | Self::TerminalShell
-                | Self::TerminalCopyOnSelect
-                | Self::TerminalCtrlCCopies
-                | Self::TerminalBell
-                | Self::TerminalPromptMarks
                 | Self::AutomotiveMemoryStrip
                 | Self::AutomotiveCharts
                 | Self::AutomotiveRowBars

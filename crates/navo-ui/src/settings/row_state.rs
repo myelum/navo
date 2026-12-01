@@ -145,12 +145,20 @@ pub(super) fn notes(
         .into_iter()
 }
 
-/// One-line module description (and restart notice for `automotive` after a change).
+/// Module-row status flags shown under the Automotive and Terminal rows in Settings → Modules.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ModuleNoteState {
+    pub automotive_restart_needed: bool,
+    pub confirming_terminal_off: bool,
+}
+
+/// One-line module description, automotive restart notice, or inline terminal-off confirmation.
 pub(super) fn module_notes(
     t: &Theme,
     index: usize,
     spec: &FieldSpec,
-    automotive_restart_needed: bool,
+    state: ModuleNoteState,
+    send: Option<&Handler>,
 ) -> Vec<AnyElement> {
     if spec.section != Section::Modules {
         return Vec::new();
@@ -167,7 +175,7 @@ pub(super) fn module_notes(
             .child(desc)
             .into_any_element(),
     ];
-    if spec.field == Field::ModuleAutomotive && automotive_restart_needed {
+    if spec.field == Field::ModuleAutomotive && state.automotive_restart_needed {
         let restart: SharedString = navo_l10n::tr("settings-module-restart-note").into();
         lines.push(
             div()
@@ -181,7 +189,76 @@ pub(super) fn module_notes(
                 .into_any_element(),
         );
     }
+    if spec.field == Field::ModuleTerminal && state.confirming_terminal_off {
+        lines.push(terminal_disable_confirm(t, send));
+    }
     lines
+}
+
+fn terminal_disable_confirm(t: &Theme, send: Option<&Handler>) -> AnyElement {
+    let prompt: SharedString = navo_l10n::tr("settings-module-terminal-confirm-text").into();
+    let yes = {
+        let send = send.cloned();
+        Button::new(
+            "settings-module-terminal-confirm-yes",
+            navo_l10n::tr("settings-module-terminal-confirm-yes"),
+        )
+        .variant(ButtonVariant::Primary)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            if let Some(send) = &send {
+                send(&SheetEvent::ConfirmDisableTerminal, window, cx);
+            }
+        })
+    };
+    let cancel = {
+        let send = send.cloned();
+        Button::new(
+            "settings-module-terminal-confirm-cancel",
+            navo_l10n::tr("settings-module-terminal-confirm-cancel"),
+        )
+        .variant(ButtonVariant::Ghost)
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            if let Some(send) = &send {
+                send(&SheetEvent::CancelDisableTerminal, window, cx);
+            }
+        })
+    };
+    div()
+        .id("settings-module-terminal-confirm")
+        .role(Role::Status)
+        .aria_label(prompt.clone())
+        .test_support()
+        .mt(t.spacing.xs)
+        .px(t.spacing.md)
+        .py(t.spacing.sm)
+        .rounded(t.radii.md)
+        .border_1()
+        .border_color(t.colors.warn)
+        .bg(t.surfaces.field)
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap(t.spacing.sm)
+        .child(
+            div()
+                .text_size(t.typography.small)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.colors.text)
+                .child(prompt),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.spacing.xs)
+                .child(yes)
+                .child(cancel),
+        )
+        .into_any_element()
 }
 
 fn note(t: &Theme, id: &'static str, text: SharedString, color: Hsla) -> AnyElement {

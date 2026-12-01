@@ -52,6 +52,7 @@ pub(super) struct Look<'a> {
     pub summon_key_taken: bool,
     pub clipboard_key_taken: bool,
     pub automotive_restart_needed: bool,
+    pub confirming_terminal_off: bool,
     pub menus: &'a [(Field, Entity<PopupMenu>)],
 }
 
@@ -146,7 +147,10 @@ fn control(look: &Look, spec: &FieldSpec, cx: &App) -> Option<AnyElement> {
     let value = look.values.get(spec.field);
     let send = look.send.as_ref();
     match (spec.control, value) {
-        (Control::Choices(options, ChoiceLook::ColorPictures), Value::Pick(at)) => {
+        (
+            Control::Choices(options, ChoiceLook::ColorPictures | ChoiceLook::TerminalSchemes),
+            Value::Pick(at),
+        ) => {
             let name = options.get(*at).map(super::fields::Choice::text);
             Some(quiet_value(t, name.unwrap_or_default()))
         }
@@ -289,7 +293,11 @@ pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyE
         content_look.theme,
         index,
         spec,
-        look.automotive_restart_needed,
+        row_state::ModuleNoteState {
+            automotive_restart_needed: look.automotive_restart_needed,
+            confirming_terminal_off: look.confirming_terminal_off,
+        },
+        look.send.as_ref(),
     ))
     .collect();
     let row = row_frame(t, is_current)

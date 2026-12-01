@@ -272,6 +272,36 @@ impl TerminalDrawer {
             .children(find_bar)
     }
 
+    fn build_grid_style(&self, mono_font: SharedString, cx: &App) -> (GridStyle, SharedString) {
+        let t = tokens::current(cx);
+        let mut colors = tokens::TerminalColors::from_scheme(
+            self.appearance.scheme,
+            t.mode,
+            self.appearance.keep_readable,
+            &t.colors,
+        );
+        if self.placement == TerminalPlacement::Window {
+            colors.background =
+                popout_background(colors.background, self.popout_opacity, t.is_contrast);
+        }
+        let font_family = if self.appearance.font.is_empty() {
+            mono_font
+        } else {
+            self.appearance.font.clone()
+        };
+        let style = GridStyle {
+            font_family: Some(font_family.clone()),
+            font_size: px(f32::from(self.appearance.font_size)),
+            line_height: self.appearance.line_height,
+            padding: px(f32::from(self.appearance.padding)),
+            colors: Some(colors),
+            cursor_shape: Some(self.appearance.cursor_shape()),
+            blink_enabled: self.appearance.blink,
+            ..GridStyle::default()
+        };
+        (style, font_family)
+    }
+
     fn prepare_grid_frame(
         &self,
         entry: &SessionEntry,
@@ -288,15 +318,7 @@ impl TerminalDrawer {
         let total_lines = metrics.total_lines();
         let screen_lines = metrics.screen_lines.max(snapshot.rows.len());
         let top_abs = metrics.history.saturating_sub(display_offset);
-        let mut style = GridStyle::default();
-        if self.placement == TerminalPlacement::Window {
-            let t = tokens::current(cx);
-            let mut colors = t.terminal;
-            colors.background =
-                popout_background(colors.background, self.popout_opacity, t.is_contrast);
-            style.colors = Some(colors);
-        }
-        let font_family = style.font_family.clone().unwrap_or(mono_font);
+        let (style, font_family) = self.build_grid_style(mono_font, cx);
         let cell_height = self
             .grid_layout
             .get()
@@ -495,10 +517,17 @@ impl Render for TerminalDrawer {
         let toast = self.toast_layer(cx);
 
         let is_popout = self.placement == TerminalPlacement::Window;
+        let scheme_bg = tokens::TerminalColors::from_scheme(
+            self.appearance.scheme,
+            t.mode,
+            self.appearance.keep_readable,
+            &t.colors,
+        )
+        .background;
         let surface_bg = if is_popout {
-            popout_background(t.terminal.background, self.popout_opacity, t.is_contrast)
+            popout_background(scheme_bg, self.popout_opacity, t.is_contrast)
         } else {
-            t.terminal.background
+            scheme_bg
         };
 
         let root = div()

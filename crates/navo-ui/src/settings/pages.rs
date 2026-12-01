@@ -21,6 +21,7 @@ pub enum Section {
     Keyboard,
     About,
     Modules,
+    Terminal,
 }
 
 #[expect(
@@ -33,7 +34,7 @@ impl Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Appearance,
         Self::Window,
         Self::Files,
@@ -45,6 +46,7 @@ impl Section {
         Self::Keyboard,
         Self::About,
         Self::Modules,
+        Self::Terminal,
     ];
 
     /// The ftl message id of the page name.
@@ -61,6 +63,7 @@ impl Section {
             Self::Keyboard => "settings-page-keyboard",
             Self::About => "settings-page-about",
             Self::Modules => "settings-modules",
+            Self::Terminal => "settings-page-terminal",
         }
     }
 
@@ -82,6 +85,7 @@ impl Section {
             Self::Keyboard => IconName::Keyboard,
             Self::About => IconName::CircleQuestionMark,
             Self::Modules => IconName::Layers,
+            Self::Terminal => IconName::SquareTerminal,
         }
     }
 }
@@ -99,7 +103,7 @@ const fn group(label: &'static str, fields: &'static [F]) -> Group {
 
 /// Every shown field once, page by page in nav order (each field's spec names its page);
 /// retired fields are in no group.
-pub const GROUPS: [Group; 24] = [
+pub const GROUPS: [Group; 28] = [
     group(
         "settings-group-look",
         &[F::Theme, F::ColorTheme, F::Density],
@@ -248,6 +252,40 @@ pub const GROUPS: [Group; 24] = [
     group(
         "settings-group-modules",
         &[F::ModuleAutomotive, F::ModuleTerminal],
+    ),
+    group(
+        "settings-group-terminal-shell",
+        &[F::TerminalShell, F::TerminalStartIn, F::TerminalPromptMarks],
+    ),
+    group(
+        "settings-group-terminal-look",
+        &[
+            F::TerminalFont,
+            F::TerminalFontSize,
+            F::TerminalLineHeight,
+            F::TerminalCursor,
+            F::TerminalBlink,
+            F::TerminalScheme,
+            F::TerminalKeepReadable,
+            F::TerminalOpacity,
+            F::TerminalPadding,
+        ],
+    ),
+    group(
+        "settings-group-terminal-layout",
+        &[
+            F::TerminalDrawerHeight,
+            F::TerminalSideWidth,
+            F::TerminalScrollback,
+        ],
+    ),
+    group(
+        "settings-group-terminal-behavior",
+        &[
+            F::TerminalCopyOnSelect,
+            F::TerminalCtrlCCopies,
+            F::TerminalBell,
+        ],
     ),
 ];
 

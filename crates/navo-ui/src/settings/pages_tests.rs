@@ -4,7 +4,7 @@
 use super::view::section_label;
 use super::*;
 
-const PAGE_NAMES: [&str; 11] = [
+const PAGE_NAMES: [&str; 12] = [
     "Appearance",
     "Window",
     "Files",
@@ -16,10 +16,11 @@ const PAGE_NAMES: [&str; 11] = [
     "Keyboard",
     "About",
     "Modules",
+    "Terminal",
 ];
 
 /// Each shown field with the page the README map puts it on (a sample from every page).
-const MOVED: [(Field, &str); 13] = [
+const MOVED: [(Field, &str); 14] = [
     (Field::ModifierHints, "Keyboard"),
     (Field::WindowExtWidth, "Window"),
     (Field::TextSyntaxTheme, "Viewers"),
@@ -33,6 +34,7 @@ const MOVED: [(Field, &str); 13] = [
     (Field::CheckUpdates, "About"),
     (Field::ModuleAutomotive, "Modules"),
     (Field::ModuleTerminal, "Modules"),
+    (Field::TerminalShell, "Terminal"),
 ];
 
 #[test]
@@ -105,6 +107,7 @@ fn ctrl_digits_follow_the_nav_and_about_takes_zero() {
             Some(8),
             Some(9),
             Some(0),
+            None,
             None,
         ]
     );

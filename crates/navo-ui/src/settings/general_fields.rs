@@ -14,13 +14,7 @@ const TERMINAL_PROVIDERS: [Choice; 5] = [
     choice("settings-terminal-provider-custom", "custom"),
 ];
 
-const TERMINAL_BELLS: [Choice; 3] = [
-    choice("settings-terminal-bell-off", "off"),
-    choice("settings-terminal-bell-tab", "tab"),
-    choice("settings-terminal-bell-sound", "sound"),
-];
-
-pub(super) const GENERAL: [FieldSpec; 42] = [
+pub(super) const GENERAL: [FieldSpec; 34] = [
     spec(
         (F::Theme, S::Appearance, "appearance.mode"),
         ("Theme", "settings-theme-help"),
@@ -183,64 +177,6 @@ pub(super) const GENERAL: [FieldSpec; 42] = [
     spec(
         (F::ModuleTerminal, S::Modules, "modules.terminal"),
         ("settings-module-terminal", "settings-module-terminal-help"),
-        Control::Toggle,
-    ),
-    spec(
-        (F::TerminalDrawerHeight, S::Tools, "terminal.drawer-height"),
-        (
-            "settings-terminal-drawer-height",
-            "settings-terminal-drawer-height-help",
-        ),
-        Control::Number,
-    ),
-    spec(
-        (F::TerminalSideWidth, S::Tools, "terminal.side-width"),
-        (
-            "settings-terminal-side-width",
-            "settings-terminal-side-width-help",
-        ),
-        Control::Number,
-    ),
-    spec(
-        (F::TerminalOpacity, S::Tools, "terminal.opacity"),
-        (
-            "settings-terminal-opacity",
-            "settings-terminal-opacity-help",
-        ),
-        Control::Number,
-    ),
-    spec(
-        (F::TerminalShell, S::Tools, "terminal.shell"),
-        ("settings-terminal-shell", "settings-terminal-shell-help"),
-        Control::Text,
-    ),
-    spec(
-        (F::TerminalCopyOnSelect, S::Tools, "terminal.copy-on-select"),
-        (
-            "settings-terminal-copy-on-select",
-            "settings-terminal-copy-on-select-help",
-        ),
-        Control::Toggle,
-    ),
-    spec(
-        (F::TerminalCtrlCCopies, S::Tools, "terminal.ctrl-c-copies"),
-        (
-            "settings-terminal-ctrl-c-copies",
-            "settings-terminal-ctrl-c-copies-help",
-        ),
-        Control::Toggle,
-    ),
-    spec(
-        (F::TerminalBell, S::Tools, "terminal.bell"),
-        ("settings-terminal-bell", "settings-terminal-bell-help"),
-        Control::Choices(&TERMINAL_BELLS, Look::Segments),
-    ),
-    spec(
-        (F::TerminalPromptMarks, S::Tools, "terminal.prompt-marks"),
-        (
-            "settings-terminal-prompt-marks",
-            "settings-terminal-prompt-marks-help",
-        ),
         Control::Toggle,
     ),
     spec(

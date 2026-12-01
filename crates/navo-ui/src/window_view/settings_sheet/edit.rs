@@ -36,28 +36,35 @@ fn is_recorded(field: Field) -> bool {
     matches!(field, Field::SummonKey | Field::ClipboardKey)
 }
 
-/// Whether a typed number fits the field's range; only the memory budget has a narrower one.
-fn in_budget_range(field: Field, number: u16) -> bool {
-    let (low, high) = field.number_range();
-    field != Field::CompareBudgetMib || (low..=high).contains(&i64::from(number))
+/// Whether a field enforces its explicit `number_range()` during typed text validation.
+fn uses_explicit_range(field: Field) -> bool {
+    matches!(
+        field,
+        Field::CompareBudgetMib
+            | Field::TerminalFontSize
+            | Field::TerminalOpacity
+            | Field::TerminalPadding
+            | Field::TerminalDrawerHeight
+            | Field::TerminalSideWidth
+            | Field::TerminalScrollback
+    )
 }
 
 /// Checks typed or recorded text for a field; the error is the short line shown under it.
 fn parsed(field: Field, text: &str) -> Result<Value, SharedString> {
     let text = text.trim();
     match field.spec().control {
-        Control::Number => match text.parse::<u16>() {
-            Ok(number) if number > 0 && in_budget_range(field, number) => {
-                Ok(Value::Number(number.into()))
+        Control::Number => {
+            let (low, high) = if uses_explicit_range(field) {
+                field.number_range()
+            } else {
+                (1, i64::from(u16::MAX))
+            };
+            match text.parse::<i64>() {
+                Ok(number) if (low..=high).contains(&number) => Ok(Value::Number(number)),
+                _ => Err(t!("settings-number-range-problem", low = low, high = high).into()),
             }
-            _ => {
-                let (low, high) = match field {
-                    Field::CompareBudgetMib => field.number_range(),
-                    _ => (1, i64::from(u16::MAX)),
-                };
-                Err(t!("settings-number-range-problem", low = low, high = high).into())
-            }
-        },
+        }
         _ if is_recorded(field) => parse_summon_key(text)
             .map(|_| Value::Text(text.to_owned().into()))
             .map_err(|error| error.message().into()),

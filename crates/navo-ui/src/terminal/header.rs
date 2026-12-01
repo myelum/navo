@@ -97,48 +97,7 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
         .border_color(t.colors.line);
 
     if is_two_row {
-        let left_slot = match sync_bar {
-            Some(bar) => div().flex().flex_1().min_w_0().child(bar),
-            None => div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(t.typography.small)
-                .text_color(t.colors.muted)
-                .child(summary),
-        };
-        root.flex_col()
-            .w_full()
-            .child(
-                div()
-                    .id("terminal-header-row-tabs")
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .w_full()
-                    .min_w_0()
-                    .h(px(tokens::HEADER_HEIGHT))
-                    .px(t.spacing.sm)
-                    .child(tabs_strip),
-            )
-            .child(
-                div()
-                    .id("terminal-header-row-tools")
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(t.spacing.sm)
-                    .w_full()
-                    .min_w_0()
-                    .h(px(tokens::HEADER_HEIGHT))
-                    .px(t.spacing.sm)
-                    .border_t_1()
-                    .border_color(t.colors.line)
-                    .child(left_slot)
-                    .child(tools),
-            )
-            .into_any_element()
+        render_two_row_header(root, tabs_strip, sync_bar, summary, tools, t)
     } else {
         root.items_center()
             .justify_between()
@@ -157,6 +116,58 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
             )
             .into_any_element()
     }
+}
+
+fn render_two_row_header(
+    root: impl ParentElement + Styled + IntoElement,
+    tabs_strip: AnyElement,
+    sync_bar: Option<AnyElement>,
+    summary: SharedString,
+    tools: AnyElement,
+    t: &Theme,
+) -> AnyElement {
+    let left_slot = match sync_bar {
+        Some(bar) => div().flex().flex_1().min_w_0().child(bar),
+        None => div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(t.typography.small)
+            .text_color(t.colors.muted)
+            .child(summary),
+    };
+    root.flex_col()
+        .w_full()
+        .child(
+            div()
+                .id("terminal-header-row-tabs")
+                .test_support()
+                .flex()
+                .items_center()
+                .w_full()
+                .min_w_0()
+                .h(px(tokens::HEADER_HEIGHT))
+                .px(t.spacing.sm)
+                .child(tabs_strip),
+        )
+        .child(
+            div()
+                .id("terminal-header-row-tools")
+                .test_support()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(t.spacing.sm)
+                .w_full()
+                .min_w_0()
+                .h(px(tokens::HEADER_HEIGHT))
+                .px(t.spacing.sm)
+                .border_t_1()
+                .border_color(t.colors.line)
+                .child(left_slot)
+                .child(tools),
+        )
+        .into_any_element()
 }
 
 fn build_tabs_strip(

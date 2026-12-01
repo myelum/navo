@@ -41,12 +41,29 @@ fn find_needs_every_word_and_an_empty_find_keeps_all_rows() {
     let here = FIELDS
         .iter()
         .filter(|spec| cfg!(windows) || !spec.field.is_windows_only())
-        .filter(|spec| spec.section != Section::About)
+        .filter(|spec| !matches!(spec.section, Section::About | Section::Terminal))
         .filter(|spec| spec.field.is_shown() && !spec.field.is_advanced())
         .filter(|spec| spec.table() != "compare" || crate::compare_visible::compare_visible())
         .count();
     assert_eq!(matching("   ").len(), here);
     assert!(matching("zzzz").is_empty());
+
+    let terminal_on = Values::default().with(&Change {
+        field: Field::ModuleTerminal,
+        value: Value::Flag(true),
+    });
+    let with_terminal = Filter::new("   ").marking(&terminal_on);
+    let terminal_rows = FIELDS
+        .iter()
+        .filter(|spec| spec.section == Section::Terminal && spec.field.is_shown())
+        .count();
+    assert_eq!(
+        FIELDS
+            .iter()
+            .filter(|spec| with_terminal.admits(spec))
+            .count(),
+        here + terminal_rows
+    );
 }
 
 #[test]

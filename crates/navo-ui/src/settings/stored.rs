@@ -15,6 +15,13 @@ pub fn stored_value(change: &Change) -> Option<SettingValue> {
         }
         (Value::Text(text), _) if text.is_empty() => None,
         (Value::Text(text), _) => Some(SettingValue::Text(text.to_string())),
+        (Value::Pick(at), Control::Choices(..))
+            if change.field == super::Field::TerminalLineHeight =>
+        {
+            Some(SettingValue::Tenths(
+                super::terminal_fields::line_height_tenths(*at),
+            ))
+        }
         (Value::Pick(at), Control::Choices(options, _)) => options
             .get(*at)
             .map(|option| SettingValue::Text(option.toml.to_owned())),

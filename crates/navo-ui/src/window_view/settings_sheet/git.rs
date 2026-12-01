@@ -22,6 +22,7 @@ impl NavoWindow {
         self.settings
             .filter
             .clone()
+            .marking(&self.values)
             .hiding(self.values.hidden_row())
             .folding(self.settings.folds)
     }

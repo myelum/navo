@@ -5,6 +5,7 @@ fn canonical(value: Option<SettingValue>) -> Option<String> {
     let value = match value? {
         SettingValue::Bool(flag) => toml::Value::Boolean(flag),
         SettingValue::Integer(number) => toml::Value::Integer(number),
+        SettingValue::Tenths(tenths) => toml::Value::Float(f64::from(tenths) / 10.0),
         SettingValue::Text(text) => toml::Value::String(text),
         SettingValue::List(items) => {
             toml::Value::Array(items.into_iter().map(toml::Value::String).collect())

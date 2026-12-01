@@ -74,155 +74,124 @@ fn popout_window(cx: &TestAppContext, main: AnyWindowHandle) -> Option<AnyWindow
     cx.windows().into_iter().find(|&w| w != main)
 }
 
+fn assert_same_session(
+    cx: &TestAppContext,
+    view: &Entity<NavoWindow>,
+    log: &SpawnLog,
+    expected_placement: TerminalPlacement,
+    session_id: u64,
+    expected_row: &str,
+) {
+    assert_eq!(
+        view.read_with(cx, |v, _| v.terminal_placement()),
+        expected_placement
+    );
+    assert_eq!(
+        view.read_with(cx, |v, cx| v.terminal_active_session_id(cx)),
+        Some(session_id),
+        "moving to {expected_placement:?} must preserve the exact same session entity"
+    );
+    assert!(
+        view.read_with(cx, |v, cx| v.terminal_active_visible_text(cx))
+            .contains(expected_row),
+        "rows must remain intact in {expected_placement:?}"
+    );
+    assert_eq!(
+        log.handles.lock().unwrap().len(),
+        1,
+        "moving to {expected_placement:?} must not spawn a new backend"
+    );
+}
+
 #[gpui_kit::test]
 fn moving_live_session_through_drawer_side_window_and_back_keeps_same_backend_and_rows(
     cx: &mut TestAppContext,
 ) {
     let (window, view, log) = open_navo_with_terminal(cx);
 
-    // Open terminal drawer via Ctrl+`
     render(cx, window);
     cx.simulate_keystrokes(window, "ctrl-`");
     render(cx, window);
-
     assert!(view.read_with(cx, |v, _| v.is_terminal_open()));
-    assert_eq!(
-        view.read_with(cx, |v, _| v.terminal_placement()),
-        TerminalPlacement::Drawer
-    );
     let session_id = view
         .read_with(cx, |v, cx| v.terminal_active_session_id(cx))
         .expect("initial session id");
-    assert_eq!(log.handles.lock().unwrap().len(), 1);
     let handle = log.handles.lock().unwrap()[0].clone();
     handle.emit(b"NV13J-SENTINEL-ROW-1\r\nNV13J-SENTINEL-ROW-2\r\n");
     cx.run_until_parked();
     render(cx, window);
-    assert!(
-        view.read_with(cx, |v, cx| v.terminal_active_visible_text(cx))
-            .contains("NV13J-SENTINEL-ROW-1")
+    assert_same_session(
+        cx,
+        &view,
+        &log,
+        TerminalPlacement::Drawer,
+        session_id,
+        "NV13J-SENTINEL-ROW-1",
     );
 
     // 1. Drawer -> Side via Ctrl+Shift+M
     cx.simulate_keystrokes(window, "ctrl-shift-m");
     cx.run_until_parked();
     render(cx, window);
-
-    assert_eq!(
-        view.read_with(cx, |v, _| v.terminal_placement()),
-        TerminalPlacement::Side
-    );
-    assert_eq!(
-        view.read_with(cx, |v, cx| v.terminal_active_session_id(cx)),
-        Some(session_id),
-        "moving to side panel must preserve the exact same session entity"
-    );
-    assert!(
-        view.read_with(cx, |v, cx| v.terminal_active_visible_text(cx))
-            .contains("NV13J-SENTINEL-ROW-2"),
-        "rows must remain intact in side panel"
+    assert_same_session(
+        cx,
+        &view,
+        &log,
+        TerminalPlacement::Side,
+        session_id,
+        "NV13J-SENTINEL-ROW-2",
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(
-            window.try_find("terminal-side-split").is_some(),
-            "Ctrl+Shift+M from drawer must dock terminal in the side panel"
-        );
+        assert!(window.try_find("terminal-side-split").is_some());
     })
     .unwrap();
-    assert_eq!(
-        log.handles.lock().unwrap().len(),
-        1,
-        "moving to side panel must not spawn a new backend"
-    );
 
     // 2. Side -> Window via Ctrl+Shift+M
     cx.simulate_keystrokes(window, "ctrl-shift-m");
     cx.run_until_parked();
     render(cx, window);
-
-    assert_eq!(
-        view.read_with(cx, |v, _| v.terminal_placement()),
-        TerminalPlacement::Window
-    );
     let popout =
         popout_window(cx, window).expect("Ctrl+Shift+M from side must open pop-out window");
     cx.update_window(popout, |_, window, cx| {
         window.render_frame(cx);
-        assert!(
-            window.try_find("terminal-popout-window").is_some(),
-            "pop-out window must render terminal-popout-window"
-        );
-        assert!(
-            window.try_find("terminal-dock-back").is_some(),
-            "pop-out window must show Dock back action"
-        );
+        assert!(window.try_find("terminal-popout-window").is_some());
+        assert!(window.try_find("terminal-dock-back").is_some());
     })
     .unwrap();
-    assert_eq!(
-        view.read_with(cx, |v, cx| v.terminal_active_session_id(cx)),
-        Some(session_id),
-        "moving to pop-out window must preserve the exact same session entity"
-    );
-    assert!(
-        view.read_with(cx, |v, cx| v.terminal_active_visible_text(cx))
-            .contains("NV13J-SENTINEL-ROW-1"),
-        "rows must remain intact in pop-out window"
-    );
-    assert_eq!(
-        log.handles.lock().unwrap().len(),
-        1,
-        "moving to pop-out window must not spawn a new backend"
+    assert_same_session(
+        cx,
+        &view,
+        &log,
+        TerminalPlacement::Window,
+        session_id,
+        "NV13J-SENTINEL-ROW-1",
     );
 
     // Typing in pop-out window reaches the EXACT same fake backend.
     cx.simulate_keystrokes(popout, "x");
     cx.run_until_parked();
-    assert!(
-        handle.written().contains(&b'x'),
-        "keystrokes in pop-out window must reach the original fake backend"
-    );
+    assert!(handle.written().contains(&b'x'));
 
     // 3. Window -> Drawer via Ctrl+Shift+M
     cx.simulate_keystrokes(popout, "ctrl-shift-m");
     cx.run_until_parked();
     render(cx, window);
-
-    assert_eq!(
-        view.read_with(cx, |v, _| v.terminal_placement()),
-        TerminalPlacement::Drawer
-    );
-    assert!(
-        popout_window(cx, window).is_none(),
-        "Ctrl+Shift+M from pop-out window must close pop-out and dock back"
-    );
+    assert!(popout_window(cx, window).is_none());
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(
-            window.try_find("terminal-drawer-split").is_some(),
-            "cycling back from pop-out must restore bottom drawer"
-        );
+        assert!(window.try_find("terminal-drawer-split").is_some());
     })
     .unwrap();
-    assert_eq!(
-        view.read_with(cx, |v, cx| v.terminal_active_session_id(cx)),
-        Some(session_id),
-        "cycling back to drawer must preserve the exact same session entity"
+    assert_same_session(
+        cx,
+        &view,
+        &log,
+        TerminalPlacement::Drawer,
+        session_id,
+        "NV13J-SENTINEL-ROW-2",
     );
-    assert!(
-        view.read_with(cx, |v, cx| v.terminal_active_visible_text(cx))
-            .contains("NV13J-SENTINEL-ROW-2"),
-        "rows must remain intact after cycling back to drawer"
-    );
-    assert_eq!(
-        log.handles.lock().unwrap().len(),
-        1,
-        "cycling through all three placements must keep the exact same backend"
-    );
-    assert!(
-        !handle.is_dropped(),
-        "backend must remain alive across all moves"
-    );
+    assert!(!handle.is_dropped());
 }
 
 #[gpui_kit::test]

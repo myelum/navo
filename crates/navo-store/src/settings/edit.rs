@@ -7,6 +7,8 @@ use crate::text_layout::{BOM, plain_text, restore_layout};
 pub enum SettingValue {
     Bool(bool),
     Integer(i64),
+    /// Fixed-point tenths (e.g. `14` serializes to `1.4` in TOML).
+    Tenths(u16),
     Text(String),
     List(Vec<String>),
 }
@@ -16,6 +18,7 @@ impl From<SettingValue> for Value {
         match value {
             SettingValue::Bool(flag) => flag.into(),
             SettingValue::Integer(number) => number.into(),
+            SettingValue::Tenths(tenths) => (f64::from(tenths) / 10.0).into(),
             SettingValue::Text(text) => text.into(),
             SettingValue::List(items) => items.into_iter().collect::<toml_edit::Array>().into(),
         }
@@ -178,6 +181,9 @@ impl super::Settings {
         match found {
             toml::Value::Boolean(flag) => Some(SettingValue::Bool(*flag)),
             toml::Value::Integer(number) => Some(SettingValue::Integer(*number)),
+            toml::Value::Float(number) if number.is_finite() && *number >= 0.0 => {
+                Some(SettingValue::Tenths((number * 10.0).round() as u16))
+            }
             toml::Value::String(text) => Some(SettingValue::Text(text.clone())),
             toml::Value::Array(items) => items
                 .iter()

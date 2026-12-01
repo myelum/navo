@@ -49,7 +49,8 @@ pub use palette::{
     resolve_selected_fg,
 };
 pub use placement::{
-    DEFAULT_SIDE_WIDTH, MIN_SIDE_WIDTH, SIDE_STACK_BELOW, TerminalPlacement, popout_background,
+    DEFAULT_SIDE_WIDTH, MIN_SIDE_WIDTH, SIDE_STACK_BELOW, TerminalAppearance, TerminalPlacement,
+    popout_background,
 };
 pub use selection::TerminalPrefs;
 pub use session::{

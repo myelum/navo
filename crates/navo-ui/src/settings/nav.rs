@@ -176,6 +176,9 @@ pub(super) fn nav(look: &Look, state: &NavState) -> impl IntoElement + use<> {
     let is_changed_only = look.filter.is_changed_only();
     let mut items = Vec::new();
     for (index, page) in Section::ALL.into_iter().enumerate() {
+        if page == Section::Terminal && !look.values.terminal_module_on() {
+            continue;
+        }
         let item = NavItem {
             index,
             page,

@@ -4,10 +4,12 @@ use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{Hsla, Role};
+use navo_store::TerminalCursor;
+use navo_term::grid::CursorShape;
 
 use crate::prelude::*;
 use crate::primitives::{Button, ButtonVariant, IconName, Tooltip, icon};
-use crate::tokens::Theme;
+use crate::tokens::{TerminalScheme, Theme};
 
 /// Default docked side-panel width in logical pixels (SPEC / NV13j).
 pub const DEFAULT_SIDE_WIDTH: u16 = 440;
@@ -42,6 +44,46 @@ impl TerminalPlacement {
             Self::Drawer => Self::Side,
             Self::Side => Self::Window,
             Self::Window => Self::Drawer,
+        }
+    }
+}
+
+/// Visual appearance settings mirrored from Settings → Terminal onto a live [`super::TerminalDrawer`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalAppearance {
+    pub font: SharedString,
+    pub font_size: u16,
+    pub line_height: f32,
+    pub cursor: TerminalCursor,
+    pub blink: bool,
+    pub scheme: TerminalScheme,
+    pub keep_readable: bool,
+    pub padding: u16,
+}
+
+impl Default for TerminalAppearance {
+    fn default() -> Self {
+        Self {
+            font: SharedString::new_static(navo_store::Terminal::DEFAULT_FONT),
+            font_size: 13,
+            line_height: 1.4,
+            cursor: TerminalCursor::Block,
+            blink: true,
+            scheme: TerminalScheme::Navo,
+            keep_readable: true,
+            padding: 8,
+        }
+    }
+}
+
+impl TerminalAppearance {
+    /// Converts the stored cursor choice into the grid's [`CursorShape`].
+    #[must_use]
+    pub const fn cursor_shape(&self) -> CursorShape {
+        match self.cursor {
+            TerminalCursor::Block => CursorShape::Block,
+            TerminalCursor::Bar => CursorShape::Bar,
+            TerminalCursor::Underline => CursorShape::Underline,
         }
     }
 }

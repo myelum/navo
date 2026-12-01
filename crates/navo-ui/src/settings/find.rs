@@ -25,6 +25,7 @@ pub struct Filter {
     folds: Folds,
     changed_only: bool,
     changed: u128,
+    terminal_on: bool,
 }
 
 impl Filter {
@@ -36,6 +37,7 @@ impl Filter {
             folds: Folds::default(),
             changed_only: false,
             changed: 0,
+            terminal_on: false,
         }
     }
 
@@ -71,7 +73,8 @@ impl Filter {
         self.changed_only
     }
 
-    /// Records which fields are currently changed from `values` for `changed_only` filtering.
+    /// Records which fields are currently changed from `values` for `changed_only` filtering,
+    /// and mirrors whether the optional Terminal module page is active.
     #[must_use]
     pub fn marking(mut self, values: &Values) -> Self {
         self.changed = FIELDS
@@ -79,6 +82,7 @@ impl Filter {
             .enumerate()
             .filter(|(_, spec)| values.is_changed(spec.field))
             .fold(0u128, |mask, (index, _)| mask | (1u128 << index));
+        self.terminal_on = values.terminal_module_on();
         self
     }
 
@@ -107,6 +111,9 @@ impl Filter {
     /// True when Find admits `spec`, whatever the fold state.
     pub(super) fn matches(&self, spec: &FieldSpec) -> bool {
         if spec.section == Section::About {
+            return false;
+        }
+        if spec.section == Section::Terminal && !self.terminal_on {
             return false;
         }
         if !spec.field.is_shown()

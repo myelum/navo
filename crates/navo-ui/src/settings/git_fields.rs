@@ -54,6 +54,9 @@ pub(super) const FETCH_MINUTES: (i64, i64) = (5, 120);
 
 impl Field {
     pub fn number_range(self) -> (i64, i64) {
+        if let Some(range) = super::terminal_fields::number_range(self) {
+            return range;
+        }
         match self {
             Self::GitFetchMinutes => FETCH_MINUTES,
             Self::CompareBudgetMib => super::compare_fields::BUDGET_MIB,

@@ -114,6 +114,12 @@ impl NavoWindow {
     }
 
     pub(super) fn escape_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settings.confirming_terminal_off {
+            self.settings.confirming_terminal_off = false;
+            self.focus_settings(window, cx);
+            cx.notify();
+            return;
+        }
         if self.settings.is_shortcuts {
             self.close_settings(window, cx);
             return;

@@ -129,6 +129,7 @@ pub(super) struct SettingsPanel {
     pub(super) news: Option<SettingsInbox>,
     pub(super) updates: updates::Updates,
     pub(super) initial_automotive: bool,
+    pub(super) confirming_terminal_off: bool,
 }
 
 impl SettingsPanel {
@@ -195,6 +196,7 @@ impl SettingsPanel {
             news: None,
             updates: updates::Updates::new(super::UpdateHooks::none()),
             initial_automotive: true,
+            confirming_terminal_off: false,
             disk_use: Arc::new(Vec::new),
             #[cfg(feature = "tester")]
             save_diagnostic_report: SettingsHooks::none().save_diagnostic_report,
@@ -386,6 +388,7 @@ impl NavoWindow {
         self.settings.folds = Folds::default();
         self.settings.diagnostics_open = false;
         self.settings.selected_diagnostic = None;
+        self.settings.confirming_terminal_off = false;
         self.settings.updates.reset_rollback_ui();
         if drop_shortcuts {
             let failed = self
@@ -470,6 +473,8 @@ impl NavoWindow {
             SheetEvent::ClearHistory => self.clear_search_history(),
             SheetEvent::InstallService => self.install_index_service(cx),
             SheetEvent::RemoveService => self.remove_index_service(cx),
+            SheetEvent::ConfirmDisableTerminal => self.confirm_disable_terminal(window, cx),
+            SheetEvent::CancelDisableTerminal => self.cancel_disable_terminal(),
             SheetEvent::Close => self.escape_settings(window, cx),
         }
         if self.settings.filter.is_changed_only() {

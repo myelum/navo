@@ -19,8 +19,9 @@ use crate::prelude::*;
 use crate::primitives::SplitterState;
 use crate::settings::Values;
 use crate::terminal::{
-    DEFAULT_DRAWER_HEIGHT_PCT, DEFAULT_SIDE_WIDTH, SessionSpawner, SpawnOptions, TerminalDrawer,
-    TerminalDrawerConfig, TerminalPlacement, TerminalPrefs, TerminalSession, spawn_default_session,
+    DEFAULT_DRAWER_HEIGHT_PCT, DEFAULT_SIDE_WIDTH, SessionSpawner, SpawnOptions,
+    TerminalAppearance, TerminalDrawer, TerminalDrawerConfig, TerminalPlacement, TerminalPrefs,
+    TerminalSession, spawn_default_session,
 };
 use layout::{drawer_pct_to_ratio, side_px_to_ratio};
 use popout::PopoutHandle;
@@ -34,6 +35,22 @@ type TestSpawner = Rc<dyn Fn(Size, &mut Context<TerminalSession>) -> TerminalSes
 const INITIAL_SIZE: Size = Size { cols: 80, rows: 24 };
 /// Assumed initial window width before the first frame measures the actual viewport.
 const INITIAL_VIEWPORT_W: f32 = 1280.0;
+
+fn defer_placement(main: WindowHandle<NavoWindow>, next: TerminalPlacement, cx: &mut App) {
+    defer_navo_action(main, cx, move |view, window, cx| {
+        view.set_terminal_placement(next, window, cx);
+    });
+}
+
+fn defer_navo_action(
+    main: WindowHandle<NavoWindow>,
+    cx: &mut App,
+    f: impl FnOnce(&mut NavoWindow, &mut Window, &mut Context<NavoWindow>) + 'static,
+) {
+    cx.defer(move |cx| {
+        let _ = super::settings_window::update_navo(&main, cx, f);
+    });
+}
 
 /// Host hooks for launching the configured external terminal in a folder.
 pub struct TerminalHooks {
@@ -57,7 +74,7 @@ pub(super) struct TerminalHost {
     pub(super) drawer_splitter: Entity<SplitterState>,
     pub(super) side_splitter: Entity<SplitterState>,
     pub(super) placement: TerminalPlacement,
-    pub(super) popout: Option<PopoutHandle>,
+    popout: Option<PopoutHandle>,
     pub(super) is_open: bool,
     pub(super) off_notice: bool,
     #[cfg(test)]
@@ -335,35 +352,25 @@ impl NavoWindow {
             }),
             sync_target: self.active_sync_folder(),
             on_hide: Rc::new(move |_, cx| {
-                cx.defer(move |cx| {
-                    let _ = super::settings_window::update_navo(&main, cx, |view, window, cx| {
-                        view.hide_terminal(window, cx);
-                    });
-                });
+                defer_navo_action(main, cx, |view, window, cx| view.hide_terminal(window, cx));
             }),
             on_empty: Rc::new(move |_, cx| {
-                cx.defer(move |cx| {
-                    let _ = super::settings_window::update_navo(&main, cx, |view, window, cx| {
-                        view.close_empty_terminal(window, cx);
-                    });
+                defer_navo_action(main, cx, |view, window, cx| {
+                    view.close_empty_terminal(window, cx);
                 });
             }),
         };
         let prefs = self.terminal_prefs();
+        let appearance = self.terminal_appearance();
         let opacity = self.values.terminal_opacity();
         let placement = self.terminal_host.placement;
         let drawer = cx.new(|cx| {
             let mut drawer = TerminalDrawer::with_config(config, cx);
             drawer.set_prefs(prefs, cx);
+            drawer.set_appearance(appearance, cx);
             drawer.set_placement(placement, cx);
             drawer.set_popout_opacity(opacity, cx);
-            drawer.set_on_placement(move |next, _, cx| {
-                cx.defer(move |cx| {
-                    let _ = super::settings_window::update_navo(&main, cx, |view, window, cx| {
-                        view.set_terminal_placement(next, window, cx);
-                    });
-                });
-            });
+            drawer.set_on_placement(move |next, _, cx| defer_placement(main, next, cx));
             drawer
         });
         self.terminal_host.drawer = Some(drawer);
@@ -375,6 +382,19 @@ impl NavoWindow {
             ctrl_c_copies: self.values.terminal_ctrl_c_copies(),
             bell: self.values.terminal_bell(),
             prompt_marks: self.values.terminal_prompt_marks(),
+        }
+    }
+
+    fn terminal_appearance(&self) -> TerminalAppearance {
+        TerminalAppearance {
+            font: SharedString::from(self.values.terminal_font().to_owned()),
+            font_size: self.values.terminal_font_size(),
+            line_height: self.values.terminal_line_height(),
+            cursor: self.values.terminal_cursor(),
+            blink: self.values.terminal_blink(),
+            scheme: self.values.terminal_scheme(),
+            keep_readable: self.values.terminal_keep_readable(),
+            padding: self.values.terminal_padding(),
         }
     }
 
@@ -532,10 +552,12 @@ impl NavoWindow {
         };
         let shell: SharedString = self.values.terminal_shell().to_owned().into();
         let prefs = self.terminal_prefs();
+        let appearance = self.terminal_appearance();
         let opacity = self.values.terminal_opacity();
         drawer.update(cx, |drawer, cx| {
             drawer.set_configured_shell(shell, cx);
             drawer.set_prefs(prefs, cx);
+            drawer.set_appearance(appearance, cx);
             drawer.set_popout_opacity(opacity, cx);
         });
         if let Some(popout) = &self.terminal_host.popout {

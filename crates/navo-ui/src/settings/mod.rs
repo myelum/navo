@@ -34,6 +34,8 @@ mod search_page;
 mod steps;
 mod stored;
 mod summon_key;
+mod terminal_fields;
+mod terminal_preview;
 mod tray_fields;
 mod update_fields;
 mod upgrade;
@@ -157,6 +159,8 @@ pub enum SheetEvent {
     ClearHistory,
     InstallService,
     RemoveService,
+    ConfirmDisableTerminal,
+    CancelDisableTerminal,
     Close,
 }
 
@@ -198,6 +202,7 @@ pub struct SettingsBody {
     summon_key_taken: bool,
     clipboard_key_taken: bool,
     automotive_restart_needed: bool,
+    confirming_terminal_off: bool,
 }
 
 impl SettingsBody {
@@ -425,6 +430,7 @@ impl RenderOnce for SettingsBody {
             summon_key_taken: self.summon_key_taken,
             clipboard_key_taken: self.clipboard_key_taken,
             automotive_restart_needed: self.automotive_restart_needed,
+            confirming_terminal_off: self.confirming_terminal_off,
             menus: &menus,
         };
         let shown = self.shortcuts.is_none().then_some(section);

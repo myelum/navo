@@ -11,6 +11,7 @@ use super::fold;
 use super::git_page;
 use super::nav::NAV_WIDTH;
 use super::row_state;
+use super::terminal_preview::{self, TerminalPreview};
 use super::values::{Value, Values};
 use super::view::{Look, section_label, send_on_click, spoken};
 use super::{HELP_ROW, SheetEvent};
@@ -153,8 +154,9 @@ fn inspector(look: &Look, index: usize, spec: &'static FieldSpec) -> AnyElement 
             "f8",
         ))
         .child(toml(look, spec))
-        // Pictures go last, so Reset and the key stay in view on a short dialog.
+        // Pictures and live previews go last, so Reset and the key stay in view on a short dialog.
         .children(pictures(look, spec))
+        .children(terminal_live_preview(look, spec))
         .into_any_element()
 }
 
@@ -364,7 +366,30 @@ fn pictures(look: &Look, spec: &FieldSpec) -> Option<AnyElement> {
         at: *at,
         send: look.send.as_ref(),
     };
+    if choice_look == ChoiceLook::TerminalSchemes {
+        return Some(
+            terminal_preview::scheme_cards(&picks, look.values.terminal_keep_readable())
+                .into_any_element(),
+        );
+    }
     Some(controls::pictures(&picks, choice_look).into_any_element())
+}
+
+/// Live terminal grid preview for Terminal appearance rows in Settings → Terminal.
+fn terminal_live_preview(look: &Look, spec: &FieldSpec) -> Option<AnyElement> {
+    matches!(
+        spec.field,
+        Field::TerminalFont
+            | Field::TerminalFontSize
+            | Field::TerminalLineHeight
+            | Field::TerminalCursor
+            | Field::TerminalBlink
+            | Field::TerminalScheme
+            | Field::TerminalKeepReadable
+            | Field::TerminalOpacity
+            | Field::TerminalPadding
+    )
+    .then(|| TerminalPreview::from_values(look.values).into_any_element())
 }
 
 /// A button followed by the key cap of its shortcut.

@@ -67,6 +67,26 @@ impl TerminalPopout {
     }
 }
 
+fn defer_navo(
+    main: WindowHandle<NavoWindow>,
+    cx: &mut App,
+    f: impl FnOnce(&mut NavoWindow, &mut Window, &mut Context<NavoWindow>) + 'static,
+) {
+    cx.defer(move |cx| {
+        let _ = update_navo(&main, cx, f);
+    });
+}
+
+fn wire_popout_close(popout_window: &mut Window, main: WindowHandle<NavoWindow>, cx: &mut App) {
+    let popout_handle = popout_window.window_handle();
+    popout_window.on_window_should_close(cx, move |_, cx| {
+        defer_navo(main, cx, move |navo, navo_window, cx| {
+            navo.dock_terminal_from_popout(popout_handle, navo_window, cx);
+        });
+        true
+    });
+}
+
 impl Render for TerminalPopout {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens::current(cx).clone();
@@ -90,25 +110,19 @@ impl Render for TerminalPopout {
             .text_size(t.typography.body)
             .on_action(
                 cx.listener(move |_, _: &keys::MoveTerminalPlacement, _, cx| {
-                    cx.defer(move |cx| {
-                        let _ = update_navo(&main_cycle, cx, |navo, window, cx| {
-                            navo.cycle_terminal_placement(window, cx);
-                        });
+                    defer_navo(main_cycle, cx, |navo, window, cx| {
+                        navo.cycle_terminal_placement(window, cx);
                     });
                 }),
             )
             .on_action(cx.listener(move |_, _: &keys::SyncTerminal, _, cx| {
-                cx.defer(move |cx| {
-                    let _ = update_navo(&main_sync, cx, |navo, window, cx| {
-                        navo.sync_terminal(window, cx);
-                    });
+                defer_navo(main_sync, cx, |navo, window, cx| {
+                    navo.sync_terminal(window, cx);
                 });
             }))
             .on_action(cx.listener(move |_, _: &keys::InsertTerminalPath, _, cx| {
-                cx.defer(move |cx| {
-                    let _ = update_navo(&main_insert, cx, |navo, _, cx| {
-                        navo.insert_terminal_path(cx);
-                    });
+                defer_navo(main_insert, cx, |navo, _, cx| {
+                    navo.insert_terminal_path(cx);
                 });
             }))
             .child(
@@ -116,10 +130,8 @@ impl Render for TerminalPopout {
                     .menu_arrow(false)
                     .on_close(move |window, cx| {
                         let closing = window.window_handle();
-                        cx.defer(move |cx| {
-                            let _ = update_navo(&main_close, cx, |navo, navo_window, cx| {
-                                navo.dock_terminal_from_popout(closing, navo_window, cx);
-                            });
+                        defer_navo(main_close, cx, move |navo, navo_window, cx| {
+                            navo.dock_terminal_from_popout(closing, navo_window, cx);
                         });
                         window.remove_window();
                     }),
@@ -188,15 +200,7 @@ impl NavoWindow {
             ..crate::title_bar::window_options(navo_l10n::tr("terminal-window-title"))
         };
         let opened = crate::open_window(options, cx, |popout_window, cx| {
-            let popout_handle = popout_window.window_handle();
-            popout_window.on_window_should_close(cx, move |_, cx| {
-                cx.defer(move |cx| {
-                    let _ = update_navo(&main, cx, |navo, navo_window, cx| {
-                        navo.dock_terminal_from_popout(popout_handle, navo_window, cx);
-                    });
-                });
-                true
-            });
+            wire_popout_close(popout_window, main, cx);
             let view = cx.new(|cx| TerminalPopout::new(main, drawer.clone(), opacity, cx));
             popout_window.activate_window();
             view.update(cx, |view, cx| view.focus_drawer(popout_window, cx));

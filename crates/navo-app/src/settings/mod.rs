@@ -261,6 +261,13 @@ fn value_of(spec: &FieldSpec, stored: Option<SettingValue>) -> Option<Value> {
             .iter()
             .position(|option| option.toml == name)
             .map(Value::Pick),
+        (Control::Choices(options, _), Some(SettingValue::Tenths(tenths))) => {
+            let label = format!("{}.{}", tenths / 10, tenths % 10);
+            options
+                .iter()
+                .position(|option| option.toml == label)
+                .map(Value::Pick)
+        }
         (Control::Toggle, Some(SettingValue::Bool(flag))) => Some(Value::Flag(flag)),
         (Control::Number, Some(SettingValue::Integer(number))) => Some(Value::Number(number)),
         (Control::Text, Some(SettingValue::List(items))) => {

@@ -17,7 +17,7 @@ struct ModulesRig {
     _dir: TempDir,
     settings_path: std::path::PathBuf,
     window: AnyWindowHandle,
-    _view: Entity<NavoWindow>,
+    view: Entity<NavoWindow>,
     saved: Arc<Mutex<Vec<Change>>>,
 }
 
@@ -59,7 +59,7 @@ fn open_modules_rig(cx: &mut TestAppContext, initial: Values) -> ModulesRig {
         _dir: dir,
         settings_path,
         window,
-        _view: view,
+        view,
         saved,
     }
 }
@@ -318,4 +318,182 @@ fn terminal_off_notice_turn_on_opens_settings_modules_with_terminal_switch_visib
         reloaded.current().modules.is_on("terminal"),
         "pressing Space after Turn on… must enable [modules] terminal = true"
     );
+}
+
+fn section_index_by_label(
+    cx: &mut TestAppContext,
+    settings: AnyWindowHandle,
+    target: &str,
+) -> Option<usize> {
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        (0..Section::ALL.len()).find(|&index| {
+            window
+                .try_find(("settings-section", index))
+                .and_then(|found| found.label().map(str::to_owned))
+                .as_deref()
+                == Some(target)
+        })
+    })
+    .expect("settings window")
+}
+
+#[gpui_kit::test]
+fn terminal_settings_page_hidden_when_off_and_appears_immediately_when_turned_on(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_modules_rig(cx, Values::default());
+    let settings = open_settings(cx, &rig);
+
+    assert!(
+        section_index_by_label(cx, settings, "Terminal").is_none(),
+        "Terminal settings page must be absent from nav while module is off"
+    );
+
+    let modules_idx = modules_section_index(cx, settings)
+        .expect("Modules must be a live section tab in Settings nav");
+    let terminal_row = Field::ModuleTerminal.index();
+    click_in(cx, settings, ("settings-section", modules_idx));
+
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within(("settings-row", terminal_row))
+            .click("settings-toggle", cx);
+    })
+    .expect("settings window");
+    cx.run_until_parked();
+
+    let terminal_idx = section_index_by_label(cx, settings, "Terminal")
+        .expect("Terminal settings page must appear immediately without restart");
+    click_in(cx, settings, ("settings-section", terminal_idx));
+
+    let shell_row = row_index_by_key("terminal.shell").expect("terminal.shell must exist");
+    let scheme_row = row_index_by_key("terminal.scheme").expect("terminal.scheme must exist");
+    let scrollback_row =
+        row_index_by_key("terminal.scrollback").expect("terminal.scrollback must exist");
+
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find(("settings-row", shell_row)).is_some(),
+            "Terminal page must list shell setting"
+        );
+        assert!(
+            window.try_find(("settings-row", scrollback_row)).is_some(),
+            "Terminal page must list scrollback setting"
+        );
+    })
+    .expect("settings window");
+
+    click_in(cx, settings, ("settings-row", scheme_row));
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("settings-terminal-preview").is_some(),
+            "focusing terminal.scheme must render live terminal preview in inspector"
+        );
+    })
+    .expect("settings window");
+}
+
+fn click_terminal_module_toggle(cx: &mut TestAppContext, settings: AnyWindowHandle) {
+    let terminal_row = Field::ModuleTerminal.index();
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within(("settings-row", terminal_row))
+            .click("settings-toggle", cx);
+    })
+    .expect("settings window");
+    cx.run_until_parked();
+}
+
+fn open_running_terminal_rig(cx: &mut TestAppContext) -> (ModulesRig, navo_term::FakeHandle) {
+    let initial = Values::default().with(&Change {
+        field: Field::ModuleTerminal,
+        value: Value::Flag(true),
+    });
+    let rig = open_modules_rig(cx, initial);
+    let handle_slot: Arc<Mutex<Option<navo_term::FakeHandle>>> = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&handle_slot);
+    rig.view.update(cx, |view, _| {
+        view.set_terminal_spawner(std::rc::Rc::new(move |size, cx| {
+            let (session, handle) = crate::terminal::TerminalSession::with_fake(size, cx);
+            *capture.lock().unwrap() = Some(handle);
+            session
+        }));
+    });
+    cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+        .expect("navo window");
+    cx.simulate_keystrokes(rig.window, "ctrl-`");
+    cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+        .expect("navo window");
+    let fake_handle = handle_slot
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("fake terminal backend must be running");
+    (rig, fake_handle)
+}
+
+#[gpui_kit::test]
+fn disabling_terminal_module_with_running_session_confirms_before_closing(cx: &mut TestAppContext) {
+    let (rig, fake_handle) = open_running_terminal_rig(cx);
+    assert!(!fake_handle.is_dropped());
+
+    let settings = open_settings(cx, &rig);
+    let modules_idx = modules_section_index(cx, settings).expect("Modules tab");
+    let terminal_row = Field::ModuleTerminal.index();
+    click_in(cx, settings, ("settings-section", modules_idx));
+    click_terminal_module_toggle(cx, settings);
+
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-module-terminal-confirm")
+                .is_some()
+        );
+        assert_eq!(
+            window.find(("settings-row", terminal_row)).value(),
+            Some("On")
+        );
+    })
+    .expect("settings window");
+    assert!(!fake_handle.is_dropped());
+
+    click_in(cx, settings, "settings-module-terminal-confirm-cancel");
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-module-terminal-confirm")
+                .is_none()
+        );
+        assert_eq!(
+            window.find(("settings-row", terminal_row)).value(),
+            Some("On")
+        );
+    })
+    .expect("settings window");
+    assert!(!fake_handle.is_dropped());
+
+    click_terminal_module_toggle(cx, settings);
+    click_in(cx, settings, "settings-module-terminal-confirm-yes");
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-module-terminal-confirm")
+                .is_none()
+        );
+        assert_eq!(
+            window.find(("settings-row", terminal_row)).value(),
+            Some("Off")
+        );
+    })
+    .expect("settings window");
+    assert!(fake_handle.is_dropped());
+    assert!(section_index_by_label(cx, settings, "Terminal").is_none());
 }

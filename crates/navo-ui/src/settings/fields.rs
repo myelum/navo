@@ -4,6 +4,7 @@ use super::general_fields::GENERAL;
 use super::git_fields::GIT_FIELDS;
 pub use super::pages::Section;
 use super::search_fields::SEARCH_ROWS;
+use super::terminal_fields::TERMINAL_FIELDS;
 use super::tray_fields::TRAY_FIELDS;
 use super::update_fields::UPDATE_FIELDS;
 use super::viewer_fields::VIEWER_FIELDS;
@@ -38,14 +39,6 @@ pub enum Field {
     TerminalCommand,
     ModuleAutomotive,
     ModuleTerminal,
-    TerminalDrawerHeight,
-    TerminalSideWidth,
-    TerminalOpacity,
-    TerminalShell,
-    TerminalCopyOnSelect,
-    TerminalCtrlCCopies,
-    TerminalBell,
-    TerminalPromptMarks,
     EditorPath,
     CopyMode,
     CopyVerify,
@@ -112,6 +105,24 @@ pub enum Field {
     CompareBudgetMib,
     CompareContentCheck,
     CheckUpdates,
+    TerminalShell,
+    TerminalStartIn,
+    TerminalPromptMarks,
+    TerminalFont,
+    TerminalFontSize,
+    TerminalLineHeight,
+    TerminalCursor,
+    TerminalBlink,
+    TerminalScheme,
+    TerminalKeepReadable,
+    TerminalOpacity,
+    TerminalPadding,
+    TerminalDrawerHeight,
+    TerminalSideWidth,
+    TerminalScrollback,
+    TerminalCopyOnSelect,
+    TerminalCtrlCCopies,
+    TerminalBell,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -192,6 +203,7 @@ pub enum Look {
     ThemePictures,
     ColorPictures,
     DensityPictures,
+    TerminalSchemes,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -232,7 +244,7 @@ pub(super) const fn spec(
 pub(super) use Field as F;
 pub(super) use Section as S;
 
-pub const FIELDS: [FieldSpec; 100] = join([
+pub const FIELDS: [FieldSpec; 110] = join([
     &GENERAL,
     &SEARCH_ROWS,
     &GIT_FIELDS,
@@ -242,9 +254,10 @@ pub const FIELDS: [FieldSpec; 100] = join([
     &CLIPBOARD_FIELDS,
     &COMPARE_FIELDS,
     &UPDATE_FIELDS,
+    &TERMINAL_FIELDS,
 ]);
 
-const fn join<const N: usize>(parts: [&[FieldSpec]; 9]) -> [FieldSpec; N] {
+const fn join<const N: usize>(parts: [&[FieldSpec]; 10]) -> [FieldSpec; N] {
     let mut all = [parts[0][0]; N];
     let mut at = 0;
     let mut part = 0;

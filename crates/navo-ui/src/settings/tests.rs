@@ -29,6 +29,7 @@ fn tables_of(page: Section) -> &'static [&'static str] {
         Section::TrayClipboard => &["tray", "clipboard"],
         Section::About => &["updates"],
         Section::Modules => &["modules"],
+        Section::Terminal => &["terminal"],
     }
 }
 
