@@ -2,6 +2,31 @@
 
 Each entry is a pre-release build for Windows. Downloads are on the GitHub releases page.
 
+## v0.9.5 — Find Results window, Classic Find, and complete built-in terminal
+
+*2026-12-01*
+
+A major productivity release. Navo ships the owned multi-tab Find Results window with an optional Classic Find dialog, completes the built-in terminal module with folder sync, command blocks, scrollback search, side-panel and pop-out placements, and adds a live Modules page plus a full Settings → Terminal page.
+
+### Added
+
+- **Owned multi-tab Find Results window (`Ctrl+Enter` in Content search, `Ctrl+Shift+J`).** Send content searches from `Ctrl+K` or `Alt+F7` into a dedicated non-modal window that stays above Navo without taking a taskbar button, follows minimise and tray state, and offers a Pin button to stay above all apps. Supports up to 12 tabs (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`), editable query token chips (`Ctrl+L`, `Alt+C` case, `Alt+R` regex, `Ctrl+R` re-run), multi-root `in:` searches with unreachable-root notices, grouped-by-folder or flat rows (`Alt+G`) with a sticky folder header, match highlights, hit-line toggle (`Alt+H`, folded by default above 20,000 hits), reveal (`Enter`/`Shift+Enter`), target-pane swap (`Ctrl+U`), `Space` marking, `F3` viewer-at-line, in-window `F5`/`F6` copy/move confirmation (`Keep folders` or `All in one folder`), `Ctrl+Shift+Enter` to open as a pane tab, and `Ctrl+S` Keep popover to save searches or file snapshots to Collections.
+- **Classic Find dialog (`Alt+F7`, optional).** Choose `Classic` under Settings → Search → `Alt+F7 opens` for a tabbed overlay (`General`, `Text`, `Filters`, `Saved`) with Alt access keys and a live token preview line covering name masks, multiple folders, depth, whole word, inverted (`not:on`), hex bytes, text encodings, and Office/ODF/EPUB documents (`docs:on`).
+- **Settings → Modules and Settings → Terminal.** Toggle optional modules (`Terminal`, `Automotive`) from Settings → Modules; turning Terminal on or off applies immediately without restarting (with confirmation when sessions are running). Settings → Terminal adds a live colour-scheme preview (`Follow Navo`, `One Dark`, `Catppuccin`, `Tokyo Night`, `Gruvbox`, `Dracula`), readability lift, font/size/cursor/blink controls, pop-out opacity, scrollback limit, copy rules, and bell mode.
+- **Built-in terminal sync, selection, command blocks, find, and placements.** Sync the active shell to the active pane's folder (`Ctrl+Shift+H`, with a `Terminal syncs here` pane chip and waiting-reason indicator when busy or typed), insert quoted selected paths (`Ctrl+Shift+Enter`, without pressing Enter), select with the mouse (drag, double-click word, triple-click line), use smart `Ctrl+C` / `Ctrl+Shift+C` / `Ctrl+Shift+V` bracketed paste, right-click context menu, and non-flashing tab bells (with Windows SoundSentry protection). Navigate OSC 133 command blocks (`Ctrl+Up`/`Ctrl+Down`), inspect gutter marks and ruler ticks, copy command output (`Ctrl+Shift+O`), search scrollback (`Ctrl+Shift+F`, case/regex toggles, ruler ticks), and move live sessions between bottom drawer, side panel, and pop-out window (`Ctrl+Shift+M`) without restarting shells.
+
+### Fixed
+
+- **Find Results title-bar clipping and hit-count scrollbar clearance.** Multiple or long tabs in the Find Results title bar now shrink cleanly so `+`, Pin, and window controls stay visible on narrow windows, and right-aligned hit counts keep clear of the vertical scrollbar.
+- **Terminal header squeeze and synced tab label.** Long running command text no longer squeezes the session tab off the terminal header, and manual folder sync updates the session tab label.
+- **Terminal sync type-ahead safety and Fish quoting.** Typing ahead while a command runs cancels any queued folder sync instead of appending `cd` onto typed input, and Fish path quoting escapes backslashes and apostrophes safely.
+- **Classic Find modal isolation and multi-root copy/move.** Classic Find blocks background shortcuts and file drops while open, preserves the saved search's base folder on load, and keeps relative folders when `F5`/`F6` operates on hits from a single root.
+
+### Known issues
+
+- **Terminal shell picker shortcut on Windows.** `Ctrl+Shift+Space` may not open the shell picker in the live window; clicking the header chevron opens it reliably.
+- **SQLite files in F3.** Opening `.sqlite` files in F3 currently falls back to the hex viewer until the SQLite table view is wired into the F3 UI.
+
 ## v0.9.4 — Button bar, built-in terminal, F3 hex editing, and floating Settings
 
 *2026-11-28*
