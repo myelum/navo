@@ -395,7 +395,7 @@ impl FindWindow {
             .child(action_button)
     }
 
-    fn walk(&self, cx: &App) -> ContentWalk {
+    pub(super) fn walk(&self, cx: &App) -> ContentWalk {
         self.navo()
             .read_with(cx, |view, _| view.command_center.content_source.walk())
             .unwrap_or_else(|_| ContentSource::default().walk())

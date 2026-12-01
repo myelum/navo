@@ -6,6 +6,7 @@ mod list;
 mod list_rows;
 mod open;
 mod query_row;
+mod states;
 mod summary;
 mod title;
 mod view;

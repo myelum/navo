@@ -1,5 +1,7 @@
 //! Root view for the floating find-results window.
 
+use std::collections::BTreeSet;
+
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{FocusHandle, Subscription, WeakEntity};
 
@@ -26,6 +28,7 @@ pub(in crate::window_view) struct FindWindow {
     pinned: bool,
     pub(super) edit: Option<QueryEdit>,
     pub(super) keep_open: bool,
+    pub(super) show_skipped: BTreeSet<u64>,
     pub(super) list: ListState,
     _book_watch: Subscription,
 }
@@ -62,6 +65,7 @@ impl FindWindow {
             pinned,
             edit: None,
             keep_open: false,
+            show_skipped: BTreeSet::new(),
             list: ListState::default(),
             _book_watch,
         };
@@ -214,6 +218,7 @@ impl Render for FindWindow {
             .child(self.query_row(window, cx))
             .child(self.progress_track(cx))
             .child(self.summary_row(cx))
-            .child(self.results_list(window, cx))
+            .child(self.state_notices(cx))
+            .child(self.results_body(window, cx))
     }
 }

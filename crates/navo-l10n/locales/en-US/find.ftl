@@ -36,6 +36,26 @@ find-summary-keep = Keep
 find-results-list-label = Search results
 find-row-more = +{ $count } more
 find-root-folder = .
+find-state-empty-title = No hits
+find-state-empty-remove-filter = Remove { $token }
+find-state-empty-show-lines = Show match lines (Alt+H)
+find-state-empty-edit = Edit query (Ctrl+L)
+find-state-edit-query = Edit query (Ctrl+L)
+find-state-unreachable-title = { $count ->
+    [one] 1 folder could not be searched
+   *[other] { $count } folders could not be searched
+}
+find-state-search-rest = Search the rest
+find-state-skipped-count = { $count ->
+    [one] 1 file skipped
+   *[other] { $count } files skipped
+}
+find-state-show-skipped = Show skipped
+find-state-hide-skipped = Hide skipped
+find-state-skipped-summary = Binary, oversized, or unreadable files were skipped during search.
+find-state-trimmed = Earlier hit lines were trimmed to stay within the memory budget.
+find-state-lines-stopped = Hit line storage paused at the memory limit; file and hit counts continue.
+find-state-offsets-full = Result buffer limit reached; narrow your query to see more matches.
 
 cmd-find-results-focus = Go to find results
 cmd-find-results-up = Up
