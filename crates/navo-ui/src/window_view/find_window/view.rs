@@ -25,6 +25,7 @@ pub(in crate::window_view) struct FindWindow {
     focus: FocusHandle,
     pinned: bool,
     pub(super) edit: Option<QueryEdit>,
+    pub(super) keep_open: bool,
     _book_watch: Subscription,
 }
 
@@ -46,6 +47,9 @@ impl FindWindow {
             {
                 view.edit = None;
             }
+            if active_id.is_none() {
+                view.keep_open = false;
+            }
             cx.notify();
         });
         Self {
@@ -55,6 +59,7 @@ impl FindWindow {
             focus: cx.focus_handle(),
             pinned,
             edit: None,
+            keep_open: false,
             _book_watch,
         }
     }
@@ -121,8 +126,23 @@ impl FindWindow {
         self.toggle_regex(cx);
     }
 
+    fn on_toggle_groups(&mut self, _: &keys::ToggleGroups, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_groups(cx);
+    }
+
+    fn on_toggle_lines(&mut self, _: &keys::ToggleLines, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_lines(cx);
+    }
+
+    fn on_keep(&mut self, _: &keys::Keep, _: &mut Window, cx: &mut Context<Self>) {
+        self.trigger_keep(cx);
+    }
+
     fn stop(&mut self, _: &keys::Stop, window: &mut Window, cx: &mut Context<Self>) {
         if self.cancel_edit(window, cx) {
+            return;
+        }
+        if self.dismiss_keep(cx) {
             return;
         }
         if !self.stop_active(cx) {
@@ -144,6 +164,9 @@ impl Render for FindWindow {
             .on_action(cx.listener(Self::run_again))
             .on_action(cx.listener(Self::on_toggle_case))
             .on_action(cx.listener(Self::on_toggle_regex))
+            .on_action(cx.listener(Self::on_toggle_groups))
+            .on_action(cx.listener(Self::on_toggle_lines))
+            .on_action(cx.listener(Self::on_keep))
             .on_action(cx.listener(Self::stop))
             .test_support()
             .size_full()
@@ -155,6 +178,8 @@ impl Render for FindWindow {
             .text_size(theme.typography.body)
             .child(self.title_bar(cx))
             .child(self.query_row(window, cx))
+            .child(self.progress_track(cx))
+            .child(self.summary_row(cx))
             .child(
                 div()
                     .flex_1()

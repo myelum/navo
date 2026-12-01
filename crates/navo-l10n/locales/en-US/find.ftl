@@ -13,6 +13,26 @@ find-query-stop = Stop
 find-query-run-again = Run again
 find-query-remove-token = Remove { $token }
 find-query-more-tokens = +{ $count }
+find-progress-searching = Searching files
+find-summary-hits = { $count ->
+    [one] { $count } hit
+   *[other] { $count } hits
+}
+find-summary-files = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+find-summary-counts = { $hits } in { $files }
+find-summary-searched = { $count ->
+    [one] { $count } file searched
+   *[other] { $count } files searched
+}
+find-summary-with-searched = { $counts } · { $searched }
+find-summary-view-mode = View mode
+find-summary-folders = Folders
+find-summary-flat = Flat
+find-summary-lines = Lines
+find-summary-keep = Keep
 
 cmd-find-results-focus = Go to find results
 cmd-find-results-up = Up

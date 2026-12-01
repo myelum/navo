@@ -4,6 +4,7 @@ mod chip;
 pub(crate) mod keys;
 mod open;
 mod query_row;
+mod summary;
 mod title;
 mod view;
 
