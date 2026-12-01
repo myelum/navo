@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{FocusHandle, Subscription, WeakEntity};
+use navo_core::OpKind;
 
 use super::super::NavoWindow;
 use super::keys;
@@ -31,8 +32,10 @@ pub(in crate::window_view) struct FindWindow {
     pub(super) keep_open: bool,
     pub(super) show_skipped: BTreeSet<u64>,
     pub(super) pane_tab_notice: Option<SharedString>,
+    pub(super) op_notice: Option<SharedString>,
     pub(super) pane_sides: PaneSides,
     pub(super) list: ListState,
+    pub(super) op_active: bool,
     last_active_tab: Option<(u64, String)>,
     _book_watch: Subscription,
     _navo_watch: Option<Subscription>,
@@ -72,6 +75,7 @@ impl FindWindow {
             }
             if query_changed {
                 view.pane_tab_notice = None;
+                view.op_notice = None;
                 view.last_active_tab = active.map(|(id, text)| (id, text.to_owned()));
             }
             view.show_skipped
@@ -82,8 +86,7 @@ impl FindWindow {
         });
         let _navo_watch = navo.upgrade().map(|entity| {
             cx.observe(&entity, |view, navo, cx| {
-                let sides = reveal::pane_sides(navo.read(cx));
-                view.set_pane_sides(sides, cx);
+                view.sync_from_navo(&navo, cx);
             })
         });
         let mut this = Self {
@@ -96,8 +99,10 @@ impl FindWindow {
             keep_open: false,
             show_skipped: BTreeSet::new(),
             pane_tab_notice: None,
+            op_notice: None,
             pane_sides,
             list: ListState::default(),
+            op_active: false,
             last_active_tab,
             _book_watch,
             _navo_watch,
@@ -110,6 +115,21 @@ impl FindWindow {
     pub(super) fn set_pane_sides(&mut self, pane_sides: PaneSides, cx: &mut Context<Self>) {
         if self.pane_sides != pane_sides {
             self.pane_sides = pane_sides;
+            cx.notify();
+        }
+    }
+
+    fn sync_from_navo(&mut self, navo: &Entity<NavoWindow>, cx: &mut Context<Self>) {
+        let (sides, op_active) = {
+            let navo_ref = navo.read(cx);
+            (reveal::pane_sides(navo_ref), navo_ref.find.op().is_some())
+        };
+        let sides_changed = self.pane_sides != sides;
+        if sides_changed {
+            self.pane_sides = sides;
+        }
+        if sides_changed || op_active || self.op_active {
+            self.op_active = op_active;
             cx.notify();
         }
     }
@@ -238,14 +258,25 @@ impl FindWindow {
         self.open_as_pane_tab(cx);
     }
 
+    fn on_copy(&mut self, _: &keys::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        self.start_op(OpKind::Copy, cx);
+    }
+
+    fn on_move(&mut self, _: &keys::Move, _: &mut Window, cx: &mut Context<Self>) {
+        self.start_op(OpKind::Move, cx);
+    }
+
     fn stop(&mut self, _: &keys::Stop, window: &mut Window, cx: &mut Context<Self>) {
+        if self.cancel_op_dialog(window, cx) {
+            return;
+        }
         if self.cancel_edit(window, cx) {
             return;
         }
         if self.dismiss_keep(cx) {
             return;
         }
-        if self.pane_tab_notice.take().is_some() {
+        if self.pane_tab_notice.take().is_some() || self.op_notice.take().is_some() {
             cx.notify();
             return;
         }
@@ -280,8 +311,11 @@ impl Render for FindWindow {
             .on_action(cx.listener(Self::on_reveal_and_leave))
             .on_action(cx.listener(Self::on_swap_target))
             .on_action(cx.listener(Self::on_open_as_pane_tab))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_move))
             .on_action(cx.listener(Self::stop))
             .test_support()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -296,5 +330,6 @@ impl Render for FindWindow {
             .child(self.state_notices(cx))
             .child(self.results_body(window, cx))
             .child(self.footer(&theme, cx))
+            .children(self.op_dialog_overlay(cx))
     }
 }

@@ -23,6 +23,7 @@ impl NavoWindow {
     /// Polls the browser, jobs and preview after a background wake-up; redraws when one changed.
     pub(super) fn wake(&mut self, cx: &mut Context<Self>) {
         let polled = self.browser.poll() | self.show_compare_notice();
+        self.sync_find_op();
         self.note_seen(cx);
         self.clear_finished_cuts();
         self.sync_git();
@@ -35,6 +36,20 @@ impl NavoWindow {
         }
         self.linger_ended(cx);
         self.release_first_keys(cx);
+    }
+
+    fn sync_find_op(&mut self) {
+        let Some(op_id) = self.find.op() else {
+            return;
+        };
+        let replaced = self
+            .browser
+            .pending()
+            .is_some_and(|pending| pending.id != op_id);
+        let entered_jobs = self.browser.jobs().iter().any(|job| job.id == op_id);
+        if replaced || entered_jobs {
+            self.find.set_op(None);
+        }
     }
 
     fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {

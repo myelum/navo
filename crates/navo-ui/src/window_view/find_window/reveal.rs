@@ -319,6 +319,25 @@ fn pane_label(navo: &NavoWindow, pane: PaneId) -> String {
     t!("find-pane-numbered", number = number)
 }
 
+/// Returns the hit-store file id associated with `row` (files, hit lines, and `More` rows).
+pub(super) fn row_file_id(row: Row) -> Option<u32> {
+    match row {
+        Row::File(file_id) | Row::Line { file: file_id, .. } | Row::More { file: file_id, .. } => {
+            Some(file_id)
+        }
+        Row::Folder(_) => None,
+    }
+}
+
+/// Resolves the full [`Location`] of `file_id` inside `tab`.
+pub(super) fn file_location(tab: &FindTab, file_id: u32) -> Option<Location> {
+    let file = tab.store.file(file_id)?;
+    let folder_rec = tab.store.folder(file.folder_id)?;
+    let root = root_location(tab, folder_rec.root);
+    let folder = join_relative(root, file.folder)?;
+    folder.join(&ProviderPath::from_text(file.name)).ok()
+}
+
 fn cursor_reveal_target(tab: &FindTab) -> Option<RevealTarget> {
     match tab.cursor? {
         Row::Folder(folder_id) => {

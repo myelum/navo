@@ -155,6 +155,14 @@ impl NavoWindow {
                 memory.remember(&setup, place);
             }
         }
+        if let Some(op) = self.find.op()
+            && self
+                .browser
+                .pending()
+                .is_some_and(|pending| pending.id == op)
+        {
+            self.browser.dismiss();
+        }
         self.find.clear_window();
     }
 
@@ -178,6 +186,14 @@ impl NavoWindow {
         if active {
             self.find.set_hidden(false);
         } else {
+            if let Some(op) = self.find.op()
+                && self
+                    .browser
+                    .pending()
+                    .is_some_and(|pending| pending.id == op)
+            {
+                self.browser.dismiss();
+            }
             self.find.clear_window();
         }
         active

@@ -67,6 +67,7 @@ mod find;
 mod find_window;
 mod find_window_focus;
 mod find_window_list;
+mod find_window_ops;
 mod find_window_query;
 mod find_window_reveal;
 mod find_window_states;

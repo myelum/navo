@@ -55,6 +55,15 @@ impl FindWindow {
                 &t,
             ));
         }
+        if let Some(notice) = &self.op_notice {
+            stack = stack.child(notice_frame(
+                "find-state-op-notice",
+                Role::Status,
+                notice.as_ref(),
+                t.colors.warn,
+                &t,
+            ));
+        }
         stack
     }
 

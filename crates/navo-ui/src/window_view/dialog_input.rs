@@ -39,7 +39,7 @@ impl NavoWindow {
     }
 
     pub(super) fn dialog_is_open(&self) -> bool {
-        self.prompt.is_some() || self.browser.pending().is_some()
+        self.prompt.is_some() || self.own_pending_op().is_some()
     }
 
     pub(super) fn dialog_input_on(root: Div, cx: &mut Context<Self>) -> Div {

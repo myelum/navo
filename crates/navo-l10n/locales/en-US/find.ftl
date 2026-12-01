@@ -70,6 +70,10 @@ find-pane-left = Left
 find-pane-right = Right
 find-pane-numbered = Pane { $number }
 find-pane-tab-one-folder = Pane tabs search one folder
+find-op-archive-excluded = { $count ->
+    [one] 1 file inside an archive was skipped
+   *[other] { $count } files inside archives were skipped
+}
 
 cmd-find-results-focus = Go to find results
 cmd-find-results-up = Up

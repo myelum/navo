@@ -1,5 +1,7 @@
+use std::rc::Rc;
 use std::time::Duration;
 
+use gpui_kit::base::TestSupportExt;
 use navo_core::{Location, OpKind, OperationPlan};
 use navo_fs::CopyMode;
 use navo_l10n::{t, tr};
@@ -160,19 +162,48 @@ fn summary(plan: &OperationPlan, protected: bool) -> String {
     parts.join(" · ")
 }
 
+/// Callback invoked when a file-operation confirm dialog confirms (`true`) or cancels (`false`).
+pub(crate) type OnOpClose = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// Wraps a confirm dialog in the full-window modal scrim.
+pub(crate) fn op_scrim(dialog: ConfirmDialog, cx: &App) -> AnyElement {
+    div()
+        .id("scrim")
+        .test_support()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(crate::tokens::current(cx).surfaces.scrim)
+        .occlude()
+        .child(dialog)
+        .into_any_element()
+}
+
 impl NavoWindow {
-    pub(super) fn dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let pending = self.browser.pending()?;
+    /// Returns the pending operation owned by Navo's main window, ignoring any op owned by Find.
+    pub(super) fn own_pending_op(&self) -> Option<&PendingOp> {
+        self.browser
+            .pending()
+            .filter(|pending| Some(pending.id) != self.find.op())
+    }
+
+    /// Builds the confirm dialog for `pending`, routing confirm and cancel through `on_close`.
+    pub(crate) fn op_dialog(
+        &self,
+        pending: &PendingOp,
+        on_close: OnOpClose,
+        cx: &mut Context<Self>,
+    ) -> ConfirmDialog {
         let mut props = confirm_props(pending);
         props.mode = mode_label(pending.plan.kind, self.browser.copy_mode());
-        let (confirm, cancel, toggle) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+        let on_confirm = Rc::clone(&on_close);
+        let on_cancel = on_close;
+        let toggle = cx.weak_entity();
         let dialog = ConfirmDialog::new(("confirm", pending.id), props)
-            .on_confirm(move |window, cx| {
-                let _ = confirm.update(cx, |view, cx| view.close_dialog(true, window, cx));
-            })
-            .on_cancel(move |window, cx| {
-                let _ = cancel.update(cx, |view, cx| view.close_dialog(false, window, cx));
-            })
+            .on_confirm(move |window, cx| on_confirm(true, window, cx))
+            .on_cancel(move |window, cx| on_cancel(false, window, cx))
             .on_toggle(move |_, cx| {
                 let _ = toggle.update(cx, |view, cx| {
                     view.browser.toggle_structure();
@@ -180,20 +211,17 @@ impl NavoWindow {
                 });
             });
         let dialog = self.conflict_row(dialog, pending, cx);
-        let dialog = self.verify_switch(dialog, pending.id, cx);
-        Some(
-            div()
-                .id("scrim")
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(crate::tokens::current(cx).surfaces.scrim)
-                .occlude()
-                .child(dialog)
-                .into_any_element(),
-        )
+        self.verify_switch(dialog, pending.id, cx)
+    }
+
+    pub(super) fn dialog(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let pending = self.own_pending_op()?;
+        let navo = cx.weak_entity();
+        let on_close: OnOpClose = Rc::new(move |confirmed, window, cx| {
+            let _ = navo.update(cx, |view, cx| view.close_dialog(confirmed, window, cx));
+        });
+        let dialog = self.op_dialog(pending, on_close, cx);
+        Some(op_scrim(dialog, cx))
     }
 
     /// Adds the "Verify after copy" switch to `dialog` when the pending plan `id` may verify; it
@@ -213,9 +241,11 @@ impl NavoWindow {
         })
     }
 
-    fn close_dialog(&mut self, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Confirms or dismisses the pending file operation without changing pane focus.
+    /// Returns `false` if confirmation was ignored because a replan is still running.
+    pub(crate) fn settle_op(&mut self, confirmed: bool, cx: &mut Context<Self>) -> bool {
         if confirmed && self.browser.pending().is_some_and(PendingOp::is_planning) {
-            return;
+            return false;
         }
         if confirmed {
             let undone = self.browser.pending().and_then(|op| op.undo.as_ref());
@@ -228,8 +258,14 @@ impl NavoWindow {
         } else {
             self.browser.dismiss();
         }
-        self.focus_core_pane(window, cx);
         cx.notify();
+        true
+    }
+
+    fn close_dialog(&mut self, confirmed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.settle_op(confirmed, cx) {
+            self.focus_core_pane(window, cx);
+        }
     }
 
     pub(super) fn linger_ended(&mut self, cx: &mut Context<Self>) {
