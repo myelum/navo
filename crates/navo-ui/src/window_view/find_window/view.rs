@@ -9,7 +9,7 @@ use super::super::NavoWindow;
 use super::keys;
 use super::list::ListState;
 use super::query_row::QueryEdit;
-use super::reveal::PaneSides;
+use super::reveal::{self, PaneSides};
 use crate::find_results::book::FindBook;
 use crate::prelude::*;
 use crate::tokens;
@@ -34,10 +34,11 @@ pub(in crate::window_view) struct FindWindow {
     pub(super) pane_sides: PaneSides,
     pub(super) list: ListState,
     _book_watch: Subscription,
+    _navo_watch: Option<Subscription>,
 }
 
 impl FindWindow {
-    /// Builds the find-results window view and subscribes to changes in `book`.
+    /// Builds the find-results window view and subscribes to changes in `book` and `navo`.
     pub(super) fn new(
         navo: WeakEntity<NavoWindow>,
         navo_window: AnyWindowHandle,
@@ -66,6 +67,12 @@ impl FindWindow {
             view.ensure_poll(cx);
             cx.notify();
         });
+        let _navo_watch = navo.upgrade().map(|entity| {
+            cx.observe(&entity, |view, navo, cx| {
+                let sides = reveal::pane_sides(navo.read(cx));
+                view.set_pane_sides(sides, cx);
+            })
+        });
         let mut this = Self {
             navo,
             navo_window,
@@ -79,6 +86,7 @@ impl FindWindow {
             pane_sides,
             list: ListState::default(),
             _book_watch,
+            _navo_watch,
         };
         this.ensure_poll(cx);
         this

@@ -3,7 +3,6 @@
 use gpui_kit::Role;
 use gpui_kit::base::TestSupportExt;
 use navo_core::{Location, PaneId, ProviderPath};
-use navo_fs::find::search_root;
 use navo_l10n::t;
 
 use super::super::NavoWindow;
@@ -81,10 +80,9 @@ impl FindWindow {
     pub(super) fn open_as_pane_tab(&mut self, cx: &mut Context<Self>) {
         let maybe_tab = self.book().read(cx).active().map(|tab| {
             let root_count = tab.roots.len().max(tab.query.within.len());
-            let root = single_root_for(tab);
-            (root_count, tab.query.clone(), root)
+            (root_count, tab.query.clone(), tab.base.clone())
         });
-        let Some((root_count, query, root)) = maybe_tab else {
+        let Some((root_count, query, base)) = maybe_tab else {
             return;
         };
         if root_count > 1 {
@@ -97,7 +95,7 @@ impl FindWindow {
         let _ = cx.update_window(self.navo_window(), |_, window, cx| {
             let _ = navo.update(cx, |navo, cx| {
                 let pane = navo.browser.state().focused_pane();
-                navo.browser.start_find(pane, query, root);
+                navo.browser.start_find(pane, query, base);
                 window.activate_window();
                 navo.focus_core_pane(window, cx);
                 cx.notify();
@@ -144,16 +142,20 @@ impl FindWindow {
     fn pane_chip(&self, sides: PaneSides, t: &Theme, cx: &Context<Self>) -> impl IntoElement {
         let reveal_text = t!("find-footer-reveal-in", pane = sides.active.as_str());
         let swap_text = t!("find-footer-swap");
+        let sep = t!("find-footer-pane-chip-sep");
         let ops_text = sides
             .target
             .as_deref()
             .map(|pane| t!("find-footer-ops-to", pane = pane));
         let full_label = match &ops_text {
-            Some(ops) => format!("{reveal_text} | {swap_text} | {ops}"),
+            Some(ops) => t!(
+                "find-footer-pane-chip-label",
+                reveal = reveal_text.as_str(),
+                swap = swap_text.as_str(),
+                ops = ops.as_str()
+            ),
             None => reveal_text.clone(),
         };
-        let swap_tip: SharedString = t!("cmd-find-results-swap-target").into();
-        let hover = t.colors.hover;
 
         div()
             .id("find-footer-pane-chip")
@@ -175,28 +177,30 @@ impl FindWindow {
             .whitespace_nowrap()
             .child(reveal_text)
             .when_some(ops_text, |chip, ops| {
-                chip.child("|")
-                    .child(
-                        div()
-                            .id("find-footer-swap")
-                            .role(Role::Button)
-                            .aria_label(swap_tip.clone())
-                            .test_support()
-                            .tab_stop(false)
-                            .px(t.spacing.xxs)
-                            .rounded(t.radii.xs)
-                            .text_color(t.colors.accent_text)
-                            .cursor_pointer()
-                            .hover(move |style| style.bg(hover))
-                            .tooltip(move |window, cx| {
-                                Tooltip::new(swap_tip.clone()).build(window, cx)
-                            })
-                            .on_click(cx.listener(|view, _, _, cx| view.swap_target(cx)))
-                            .child(swap_text),
-                    )
-                    .child("|")
+                chip.child(sep.clone())
+                    .child(self.swap_button(swap_text, t, cx))
+                    .child(sep)
                     .child(ops)
             })
+    }
+
+    fn swap_button(&self, swap_text: String, t: &Theme, cx: &Context<Self>) -> impl IntoElement {
+        let swap_tip: SharedString = t!("cmd-find-results-swap-target").into();
+        let hover = t.colors.hover;
+        div()
+            .id("find-footer-swap")
+            .role(Role::Button)
+            .aria_label(swap_tip.clone())
+            .test_support()
+            .tab_stop(false)
+            .px(t.spacing.xxs)
+            .rounded(t.radii.xs)
+            .text_color(t.colors.accent_text)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .tooltip(move |window, cx| Tooltip::new(swap_tip.clone()).build(window, cx))
+            .on_click(cx.listener(|view, _, _, cx| view.swap_target(cx)))
+            .child(swap_text)
     }
 
     fn pane_tab_button(&self, has_tab: bool, t: &Theme, cx: &Context<Self>) -> impl IntoElement {
@@ -283,14 +287,19 @@ fn pane_label(navo: &NavoWindow, pane: PaneId) -> String {
     };
     let layout = window.layout();
     let rects = layout.rects();
-    if rects.len() == 2
-        && let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane)
-    {
-        return if rect.x + rect.width * 0.5 <= 0.5 {
-            t!("find-pane-left")
-        } else {
-            t!("find-pane-right")
-        };
+    if let [(_, first), (_, second)] = rects.as_slice() {
+        let first_cx = first.x + first.width * 0.5;
+        let second_cx = second.x + second.width * 0.5;
+        if (first_cx - second_cx).abs() > 0.01
+            && let Some((_, rect)) = rects.iter().find(|(id, _)| *id == pane)
+        {
+            let center_x = rect.x + rect.width * 0.5;
+            return if center_x < (first_cx + second_cx) * 0.5 {
+                t!("find-pane-left")
+            } else {
+                t!("find-pane-right")
+            };
+        }
     }
     let number = layout
         .numbered()
@@ -341,18 +350,6 @@ fn cursor_path_text(tab: &FindTab) -> Option<String> {
 
 fn root_location(tab: &FindTab, root_index: u32) -> &Location {
     tab.roots.get(root_index as usize).unwrap_or(&tab.base)
-}
-
-fn single_root_for(tab: &FindTab) -> Location {
-    if let Some(root) = tab.roots.first() {
-        return root.clone();
-    }
-    if let Some(within) = tab.query.within.first()
-        && let Ok(resolved) = search_root(&tab.base, Some(within))
-    {
-        return resolved;
-    }
-    tab.base.clone()
 }
 
 fn join_relative(base: &Location, relative: &str) -> Option<Location> {
