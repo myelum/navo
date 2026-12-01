@@ -77,6 +77,7 @@ impl TerminalPage {
             end_row: FAILED_END_ROW,
             kind: BlockKind::Failed,
             current: true,
+            hovered: false,
         }];
         Self {
             snapshot: Arc::new(snapshot),

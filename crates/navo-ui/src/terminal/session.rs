@@ -3,6 +3,7 @@
 //! Output from the PTY thread sets the grid's dirty flag and sends on a 1-slot bounded wake
 //! channel; a foreground task snapshots once per wake and notifies GPUI views (D161.3, R3).
 
+mod blocks;
 mod shells;
 
 use std::path::{Path, PathBuf};
@@ -419,10 +420,14 @@ impl TerminalSession {
         self.grid.has_selection()
     }
 
-    /// Clears the visible screen, scrollback history, and any selection.
+    /// Clears the visible screen, scrollback history, OSC 133 marks, and any selection.
     pub fn clear_screen(&mut self, cx: &mut Context<Self>) {
         self.last_drag_anchor = None;
+        self.viewport.offset = 0;
         self.grid.clear();
+        if let Some(session) = &self.session {
+            session.clear_marks();
+        }
         self.refresh_snapshot();
         cx.notify();
     }

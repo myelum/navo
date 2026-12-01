@@ -28,6 +28,11 @@ pub trait Sink: Send + Sync {
     fn cursor_line(&self) -> Option<usize> {
         None
     }
+    /// Absolute `(line, col)` of the cursor right after the latest `output` call; defaults to
+    /// `(cursor_line, 0)` when a sink only overrides `cursor_line`.
+    fn cursor_pos(&self) -> Option<(usize, usize)> {
+        self.cursor_line().map(|line| (line, 0))
+    }
     /// Attaches a non-blocking PTY reply sender for terminal query responses (DA1, DSR, OSC 10/11).
     /// Replies bypass user input tracking so protocol handshakes never mark the prompt as typed.
     fn attach_reply(&self, _reply: ReplyFn) {}

@@ -15,8 +15,8 @@ pub use backend::{Backend, ReplyFn, Sink};
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::{FakeBackend, FakeHandle};
 pub use prompt::{
-    MarkKind, Nonce, PromptMark, PromptSink, PromptState, PtyWriter, SyncWait, quote_insert_path,
-    quote_insert_paths,
+    CommandBlock, CommandBlockState, MarkKind, Nonce, PromptMark, PromptSink, PromptState,
+    PtyWriter, SyncWait, quote_insert_path, quote_insert_paths,
 };
 pub use pty::PtyBackend;
 pub use shells::{ShellKind, ShellSpec};
@@ -142,6 +142,16 @@ impl Session {
     /// Recorded OSC 133 marks anchored to grid lines for command blocks.
     pub fn marks(&self) -> Vec<PromptMark> {
         self.writer.marks()
+    }
+
+    /// Tracked OSC 133 command blocks anchored to absolute grid lines.
+    pub fn blocks(&self) -> Vec<CommandBlock> {
+        self.writer.blocks()
+    }
+
+    /// Clears recorded OSC 133 marks and command blocks (e.g. after clearing scrollback).
+    pub fn clear_marks(&self) {
+        self.writer.clear_marks();
     }
 
     /// Exit code reported by the latest `133;D` mark, if any.

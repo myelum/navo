@@ -697,3 +697,6 @@ terminal.next_session | ctrl-tab | Terminal
 terminal.previous_session | ctrl-shift-tab | Terminal
 terminal.copy | ctrl-shift-c | Terminal
 terminal.paste | ctrl-shift-v | Terminal
+terminal.previous_command | ctrl-up | Terminal
+terminal.next_command | ctrl-down | Terminal
+terminal.copy_command_output | ctrl-shift-o | Terminal

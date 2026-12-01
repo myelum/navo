@@ -9,6 +9,7 @@ pub mod drawer;
 mod grid;
 pub mod header;
 pub mod input;
+mod marks;
 mod palette;
 mod selection;
 pub mod session;
@@ -33,9 +34,10 @@ use navo_term::grid::{Point as GridPoint, Selection};
 pub use cache::RowCache;
 pub(crate) use drawer::bind_keys;
 pub use drawer::{
-    CONTEXT as TERMINAL_CONTEXT, Clear, CloseSession, Copy, DEFAULT_DRAWER_HEIGHT_PCT,
-    MIN_DRAWER_HEIGHT, NewSession, NextSession, OpenShellPicker, Paste, PreviousSession, SelectAll,
-    TerminalDrawer, TerminalDrawerConfig, TerminalOffNotice, title_bar_terminal_button,
+    CONTEXT as TERMINAL_CONTEXT, Clear, CloseSession, Copy, CopyCommand, CopyCommandOutput,
+    DEFAULT_DRAWER_HEIGHT_PCT, MIN_DRAWER_HEIGHT, NewSession, NextCommand, NextSession,
+    OpenShellPicker, Paste, PreviousCommand, PreviousSession, SelectAll, TerminalDrawer,
+    TerminalDrawerConfig, TerminalOffNotice, title_bar_terminal_button,
 };
 pub use grid::{BlockKind, GridStyle, RowBlock, TerminalGrid};
 pub use header::HEADER_WRAP_WIDTH;

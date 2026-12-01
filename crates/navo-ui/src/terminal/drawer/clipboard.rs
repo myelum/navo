@@ -48,6 +48,7 @@ impl TerminalDrawer {
         let Some(active) = self.active_session() else {
             return;
         };
+        self.reset_block_selection();
         active.update(cx, |session, cx| session.clear_screen(cx));
         cx.notify();
     }

@@ -14,14 +14,19 @@ use super::super::grid::{GridStyle, TerminalGrid};
 use super::super::header::{
     HEADER_WRAP_WIDTH, HeaderActions, HeaderModel, HeaderTab, render_header,
 };
+use super::super::marks::{
+    BlockStep, GutterModel, OverlayModel, RulerModel, RulerTick, ViewportProjection, VisibleBlock,
+    collect_ruler_ticks, project_visible_blocks, visible_to_row_blocks,
+};
 use super::super::selection::{GridLayout, click_selection_mode, pixel_to_cell};
 use super::super::session::{MissingShellInfo, SessionState, default_shell_index};
 use super::super::states::{render_exit_bar, render_missing_shell};
 use super::super::sync_bar::{SYNC_COMPACT_WIDTH, SyncStatus, compute_sync_status};
 use super::super::{grid_dimensions, measure_cell};
 use super::{
-    CONTEXT, Clear, CloseSession, Copy, NewSession, NextSession, OpenShellPicker, Paste,
-    PreviousSession, SelectAll, SessionEntry, TerminalDrawer,
+    CONTEXT, Clear, CloseSession, Copy, CopyCommand, CopyCommandOutput, NewSession, NextCommand,
+    NextSession, OpenShellPicker, Paste, PreviousCommand, PreviousSession, SelectAll, SessionEntry,
+    TerminalDrawer,
 };
 use crate::prelude::*;
 use crate::primitives::IconName;
@@ -32,6 +37,29 @@ fn defer_notify(weak: WeakEntity<TerminalDrawer>, cx: &mut App) {
     cx.defer(move |cx| {
         let _ = weak.update(cx, |_, cx| cx.notify());
     });
+}
+
+struct GridSurfaceParams {
+    snapshot: std::sync::Arc<navo_term::grid::Snapshot>,
+    cache: Entity<super::super::RowCache>,
+    style: GridStyle,
+    font_family: SharedString,
+    row_blocks: Vec<super::super::grid::RowBlock>,
+    overlays: Vec<AnyElement>,
+}
+
+struct GridFrameData {
+    snapshot: std::sync::Arc<navo_term::grid::Snapshot>,
+    style: GridStyle,
+    font_family: SharedString,
+    cell_height: Pixels,
+    prompt_marks_active: bool,
+    is_compact: bool,
+    visible_blocks: Vec<VisibleBlock>,
+    ticks: Vec<RulerTick>,
+    total_lines: usize,
+    screen_lines: usize,
+    top_abs: usize,
 }
 
 impl TerminalDrawer {
@@ -108,15 +136,15 @@ impl TerminalDrawer {
         render_header(model, actions, cx)
     }
 
-    fn body(&self, mono_font: SharedString, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&self, window: &Window, mono_font: SharedString, cx: &mut Context<Self>) -> AnyElement {
         let Some(entry) = self.sessions.get(self.active) else {
             return div().flex_1().min_h_0().into_any_element();
         };
         match entry.entity.read(cx).state() {
             SessionState::MissingShell(info) => self.missing_shell_body(&info, cx),
-            SessionState::Exited(code) => self.exited_body(entry, code, mono_font, cx),
+            SessionState::Exited(code) => self.exited_body(entry, window, code, mono_font, cx),
             SessionState::Running => self
-                .grid_body(entry, mono_font, tokens::current(cx).radii.card, cx)
+                .grid_body(entry, window, mono_font, tokens::current(cx).radii.card, cx)
                 .into_any_element(),
         }
     }
@@ -142,6 +170,7 @@ impl TerminalDrawer {
     fn exited_body(
         &self,
         entry: &SessionEntry,
+        window: &Window,
         code: Option<u32>,
         mono_font: SharedString,
         cx: &mut Context<Self>,
@@ -161,7 +190,7 @@ impl TerminalDrawer {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.grid_body(entry, mono_font, px(0.0), cx))
+            .child(self.grid_body(entry, window, mono_font, px(0.0), cx))
             .child(render_exit_bar(code, on_restart, on_close, cx))
             .into_any_element()
     }
@@ -169,33 +198,160 @@ impl TerminalDrawer {
     fn grid_body(
         &self,
         entry: &SessionEntry,
+        window: &Window,
         mono_font: SharedString,
         bottom_radius: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
-        let snapshot = entry.entity.read(cx).take_render_snapshot();
-        let style = GridStyle {
-            bottom_radius,
-            ..GridStyle::default()
-        };
-        let measured = Rc::clone(&self.measured_dims);
-        let grid_layout = Rc::clone(&self.grid_layout);
-        let weak = cx.weak_entity();
-        let font_family = style.font_family.clone().unwrap_or(mono_font);
-        let font_size = style.font_size;
-        let line_height = style.line_height;
-        let pad = style.padding;
+        let frame = self.prepare_grid_frame(entry, window, mono_font, cx);
+        let gutter = self.build_gutter(
+            GutterModel {
+                enabled: frame.prompt_marks_active,
+                blocks: &frame.visible_blocks,
+                cell_height: frame.cell_height,
+                padding: frame.style.padding,
+                bottom_radius,
+            },
+            cx,
+        );
+        let overlays = self.build_overlays(
+            OverlayModel {
+                enabled: frame.prompt_marks_active,
+                is_compact: frame.is_compact,
+                blocks: &frame.visible_blocks,
+                cell_height: frame.cell_height,
+                padding: frame.style.padding,
+            },
+            cx,
+        );
+        let ruler = self.build_ruler(
+            RulerModel {
+                ticks: &frame.ticks,
+                total_lines: frame.total_lines,
+                screen_lines: frame.screen_lines,
+                top_abs: frame.top_abs,
+                bottom_radius,
+                bounds_slot: Rc::clone(&self.ruler_bounds),
+            },
+            cx,
+        );
+        let surface = self.build_grid_surface(
+            GridSurfaceParams {
+                snapshot: frame.snapshot,
+                cache: entry.cache.clone(),
+                style: frame.style,
+                font_family: frame.font_family,
+                row_blocks: visible_to_row_blocks(&frame.visible_blocks),
+                overlays,
+            },
+            cx,
+        );
         div()
             .relative()
+            .flex()
+            .flex_row()
             .flex_1()
             .min_h_0()
             .w_full()
+            .child(gutter)
+            .child(surface)
+            .child(ruler)
+    }
+
+    fn prepare_grid_frame(
+        &self,
+        entry: &SessionEntry,
+        window: &Window,
+        mono_font: SharedString,
+        cx: &App,
+    ) -> GridFrameData {
+        let session = entry.entity.read(cx);
+        let snapshot = session.take_render_snapshot();
+        let display_offset = snapshot.display_offset;
+        let all_blocks = session.blocks();
+        let prompt_marks_active = self.prefs.prompt_marks && session.has_prompt_marks();
+        let history_size = session.history_len();
+        let total_lines = session.total_lines();
+        let screen_lines = session.screen_lines().max(snapshot.rows.len());
+        let style = GridStyle::default();
+        let font_family = style.font_family.clone().unwrap_or(mono_font);
+        let cell_height = self
+            .grid_layout
+            .get()
+            .map(|l| l.cell_height)
+            .unwrap_or_else(|| {
+                measure_cell(window, &font_family, style.font_size, style.line_height).height
+            });
+        let visible_blocks = if prompt_marks_active {
+            project_visible_blocks(
+                &all_blocks,
+                ViewportProjection {
+                    history_size,
+                    display_offset: snapshot.display_offset,
+                    screen_lines,
+                    cursor_line: session.cursor_line(),
+                    current_id: self.current_block,
+                    hovered_id: self.hovered_block,
+                },
+            )
+        } else {
+            Vec::new()
+        };
+        let ticks = collect_ruler_ticks(
+            if prompt_marks_active {
+                &all_blocks
+            } else {
+                &[]
+            },
+            &[],
+            total_lines,
+        );
+        let width = self
+            .measured_width
+            .get()
+            .unwrap_or_else(|| window.viewport_size().width);
+        GridFrameData {
+            snapshot,
+            style,
+            font_family,
+            cell_height,
+            prompt_marks_active,
+            is_compact: width < SYNC_COMPACT_WIDTH,
+            visible_blocks,
+            ticks,
+            total_lines,
+            screen_lines,
+            top_abs: history_size.saturating_sub(display_offset),
+        }
+    }
+
+    fn build_grid_surface(&self, params: GridSurfaceParams, cx: &mut Context<Self>) -> AnyElement {
+        let measured = Rc::clone(&self.measured_dims);
+        let grid_layout = Rc::clone(&self.grid_layout);
+        let weak = cx.weak_entity();
+        let font_family = params.font_family;
+        let font_size = params.style.font_size;
+        let line_height = params.style.line_height;
+        let pad = params.style.padding;
+        div()
+            .id("terminal-grid-surface")
+            .test_support()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_grid_left_down))
             .on_mouse_move(cx.listener(Self::on_grid_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_grid_left_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_grid_left_up))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_grid_right_down))
-            .child(TerminalGrid::new(snapshot, entry.cache.clone()).style(style))
+            .on_scroll(cx.listener(Self::on_grid_scroll_wheel))
+            .child(
+                TerminalGrid::new(params.snapshot, params.cache)
+                    .style(params.style)
+                    .blocks(params.row_blocks),
+            )
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -224,6 +380,8 @@ impl TerminalDrawer {
                 .absolute()
                 .size_full(),
             )
+            .children(params.overlays)
+            .into_any_element()
     }
 
     fn on_grid_left_down(
@@ -257,6 +415,7 @@ impl TerminalDrawer {
         cx: &mut Context<Self>,
     ) {
         if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
+            self.update_block_hover(event.position, cx);
             return;
         }
         let Some(layout) = self.grid_layout.get() else {
@@ -379,9 +538,10 @@ impl Render for TerminalDrawer {
             t.colors.line
         };
         let header = self.header(window, cx);
-        let body = self.body(t.typography.mono_font.clone(), cx);
+        let body = self.body(window, t.typography.mono_font.clone(), cx);
         let tracker = self.width_tracker(cx);
         let menu = self.context_menu_layer(cx);
+        let toast = self.toast_layer(cx);
 
         div()
             .id("terminal-drawer")
@@ -426,6 +586,18 @@ impl Render for TerminalDrawer {
             .on_action(cx.listener(|this, _: &Clear, _, cx| {
                 this.clear_active(cx);
             }))
+            .on_action(cx.listener(|this, _: &PreviousCommand, window, cx| {
+                this.step_block(BlockStep::Previous, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextCommand, window, cx| {
+                this.step_block(BlockStep::Next, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyCommandOutput, _, cx| {
+                this.copy_block_output(None, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyCommand, _, cx| {
+                this.copy_block_command(None, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -437,6 +609,7 @@ impl Render for TerminalDrawer {
             .child(tracker)
             .child(header)
             .child(body)
+            .children(toast)
             .children(menu)
     }
 }

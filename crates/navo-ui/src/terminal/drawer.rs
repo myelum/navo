@@ -2,6 +2,7 @@
 //! responsive header, exited-session restart, and missing-shell fallback.
 
 mod clipboard;
+mod marks;
 mod view;
 
 use std::cell::Cell;
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{FocusHandle, KeyDownEvent, Keystroke, Pixels, Point, Subscription, Task};
+use gpui_kit::{Bounds, FocusHandle, KeyDownEvent, Keystroke, Pixels, Point, Subscription, Task};
 use navo_term::grid::{DEFAULT_SCROLLBACK, SelectionMode};
 use navo_term::{ShellSpec, Size};
 
@@ -45,7 +46,11 @@ gpui_kit::actions!(
         Copy,
         Paste,
         SelectAll,
-        Clear
+        Clear,
+        PreviousCommand,
+        NextCommand,
+        CopyCommandOutput,
+        CopyCommand
     ]
 );
 
@@ -101,6 +106,11 @@ pub struct TerminalDrawer {
     selecting: bool,
     selection_mode: SelectionMode,
     dragged: bool,
+    current_block: Option<u64>,
+    hovered_block: Option<u64>,
+    toast: Option<SharedString>,
+    toast_task: Option<Task<()>>,
+    ruler_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     measured_width: Rc<Cell<Option<Pixels>>>,
     measured_dims: Rc<Cell<(u16, u16)>>,
     pending_dims: (u16, u16),
@@ -171,6 +181,11 @@ impl TerminalDrawer {
             selecting: false,
             selection_mode: SelectionMode::Simple,
             dragged: false,
+            current_block: None,
+            hovered_block: None,
+            toast: None,
+            toast_task: None,
+            ruler_bounds: Rc::new(Cell::new(None)),
             measured_width: Rc::new(Cell::new(None)),
             measured_dims: Rc::new(Cell::new((initial.cols, initial.rows))),
             pending_dims: (initial.cols, initial.rows),
@@ -338,6 +353,7 @@ impl TerminalDrawer {
             return;
         }
         self.active = index;
+        self.reset_block_selection();
         if let Some(entry) = self.sessions.get(index) {
             entry
                 .entity
@@ -384,6 +400,7 @@ impl TerminalDrawer {
         if index < self.active || self.active >= self.sessions.len() {
             self.active = self.active.saturating_sub(1).min(self.sessions.len() - 1);
         }
+        self.reset_block_selection();
         self.apply_current_dims_to_active(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -431,6 +448,7 @@ impl TerminalDrawer {
         let entry = make_entry(entity, cx);
         self.sessions.push(entry);
         self.active = self.sessions.len() - 1;
+        self.reset_block_selection();
         self.apply_current_dims_to_active(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -537,12 +555,16 @@ fn is_session_shortcut(keystroke: &Keystroke) -> bool {
     if keystroke.key == "tab" {
         return true;
     }
+    if !m.shift && matches!(keystroke.key.as_str(), "up" | "down") {
+        return true;
+    }
     m.shift
         && (keystroke.key.eq_ignore_ascii_case("t")
             || keystroke.key.eq_ignore_ascii_case("w")
             || keystroke.key.eq_ignore_ascii_case("h")
             || keystroke.key.eq_ignore_ascii_case("c")
             || keystroke.key.eq_ignore_ascii_case("v")
+            || keystroke.key.eq_ignore_ascii_case("o")
             || keystroke.key == "space"
             || keystroke.key == "enter")
 }

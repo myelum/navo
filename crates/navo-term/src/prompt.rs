@@ -2,6 +2,7 @@
 //! Every write to the PTY goes through `PtyWriter` under the same mutex as `PromptState`, so
 //! user keystrokes, manual sync and automatic pending-sync retries can never interleave.
 
+mod blocks;
 mod init;
 mod nonce;
 mod osc133;
@@ -16,9 +17,11 @@ use std::time::Instant;
 use parking_lot::Mutex;
 
 use crate::{Backend, ReplyFn, ShellKind, Sink, Size, TermError};
+use blocks::BlockTracker;
 use init::TempInit;
 use osc133::{MAX_COMMAND_LEN, Osc133Event, Osc133Parser};
 
+pub use blocks::{CommandBlock, CommandBlockState};
 pub use nonce::Nonce;
 pub use shell::{ShellHook, quote_insert_path, quote_insert_paths, quote_sync_command};
 
@@ -85,6 +88,7 @@ struct WriterInner {
     typed_line_dirty: bool,
     typed_while_running: bool,
     marks: VecDeque<PromptMark>,
+    blocks: BlockTracker,
     last_exit_code: Option<i32>,
     /// Temp shell init files; dropped (and deleted) on the first trusted `133;A`.
     init: Option<Arc<TempInit>>,
@@ -125,9 +129,11 @@ impl WriterInner {
             self.typed_while_running = bytes
                 .get(enter_at + 1..)
                 .is_some_and(|rest| rest.iter().any(|&b| b != b'\r' && b != b'\n'));
+            let now = Instant::now();
+            self.blocks.on_user_enter(&command, now);
             self.state = PromptState::Running {
                 command,
-                started_at: Instant::now(),
+                started_at: now,
             };
         } else {
             self.record_typed_preview(bytes);
@@ -213,9 +219,11 @@ impl WriterInner {
                 self.last_exit_code = None;
                 self.typed_while_running = false;
                 let display = command.trim_end_matches(['\r', '\n']).to_owned();
+                let now = Instant::now();
+                self.blocks.on_user_enter(&display, now);
                 self.state = PromptState::Running {
                     command: display,
-                    started_at: Instant::now(),
+                    started_at: now,
                 };
                 Ok(())
             }
@@ -245,25 +253,35 @@ impl WriterInner {
         }
     }
 
-    fn handle_osc133(&mut self, event: Osc133Event, line: Option<usize>) {
+    fn handle_osc133(&mut self, event: Osc133Event, pos: Option<(usize, usize)>) {
         let now = Instant::now();
+        let line = pos.map(|(line, _)| line);
         match event {
-            Osc133Event::PromptStart { navo_nonce } => self.on_prompt_start(navo_nonce, line, now),
+            Osc133Event::PromptStart { navo_nonce } => {
+                self.on_prompt_start(navo_nonce, pos, line, now);
+            }
             Osc133Event::CommandStart => {
                 if !matches!(self.state, PromptState::Unknown) {
                     self.record_mark(MarkKind::CommandStart, line, now);
+                    self.blocks.on_command_start(pos);
                 }
             }
             Osc133Event::CommandExecuted { command } => {
-                self.on_command_executed(command, line, now);
+                self.on_command_executed(command, pos, line, now);
             }
             Osc133Event::CommandFinished { exit_code } => {
-                self.on_command_finished(exit_code, line, now);
+                self.on_command_finished(exit_code, pos, line, now);
             }
         }
     }
 
-    fn on_prompt_start(&mut self, navo_nonce: Option<String>, line: Option<usize>, at: Instant) {
+    fn on_prompt_start(
+        &mut self,
+        navo_nonce: Option<String>,
+        pos: Option<(usize, usize)>,
+        line: Option<usize>,
+        at: Instant,
+    ) {
         let trusted = self
             .nonce
             .as_ref()
@@ -275,6 +293,7 @@ impl WriterInner {
         // The shell has read its init file; delete the temp files while holding the lock.
         self.init = None;
         self.record_mark(MarkKind::PromptStart, line, at);
+        self.blocks.on_prompt_start(pos, at);
         self.clear_typed_preview();
         if let Some(synced) = self.in_flight_sync.take()
             && self.last_exit_code == Some(0)
@@ -297,7 +316,13 @@ impl WriterInner {
         }
     }
 
-    fn on_command_executed(&mut self, command: Option<String>, line: Option<usize>, at: Instant) {
+    fn on_command_executed(
+        &mut self,
+        command: Option<String>,
+        pos: Option<(usize, usize)>,
+        line: Option<usize>,
+        at: Instant,
+    ) {
         if matches!(self.state, PromptState::Unknown) {
             return;
         }
@@ -311,11 +336,14 @@ impl WriterInner {
             line,
             at,
         );
-        let text = command.unwrap_or_else(|| match &self.state {
+        let fallback = match &self.state {
             PromptState::Running { command, .. } => command.clone(),
             _ if !self.typed_line_dirty => self.typed_line.trim().to_owned(),
             _ => String::new(),
-        });
+        };
+        self.blocks
+            .on_command_executed(command.as_deref(), &fallback, pos, at);
+        let text = command.unwrap_or(fallback);
         self.clear_typed_preview();
         self.state = PromptState::Running {
             command: text,
@@ -323,12 +351,19 @@ impl WriterInner {
         };
     }
 
-    fn on_command_finished(&mut self, exit_code: Option<i32>, line: Option<usize>, at: Instant) {
+    fn on_command_finished(
+        &mut self,
+        exit_code: Option<i32>,
+        pos: Option<(usize, usize)>,
+        line: Option<usize>,
+        at: Instant,
+    ) {
         if matches!(self.state, PromptState::Unknown) {
             return;
         }
         self.last_exit_code = exit_code;
         self.record_mark(MarkKind::CommandFinished { exit_code }, line, at);
+        self.blocks.on_command_finished(exit_code, pos, at);
         if !matches!(self.state, PromptState::Running { .. }) {
             self.clear_typed_preview();
             self.state = PromptState::Running {
@@ -378,6 +413,7 @@ impl PtyWriter {
                 typed_line_dirty: false,
                 typed_while_running: false,
                 marks: VecDeque::new(),
+                blocks: BlockTracker::default(),
                 last_exit_code: None,
                 init: None,
             }),
@@ -445,13 +481,26 @@ impl PtyWriter {
         self.inner.lock().marks.iter().cloned().collect()
     }
 
+    /// Tracked OSC 133 command blocks anchored to absolute grid lines (NV13h).
+    pub fn blocks(&self) -> Vec<CommandBlock> {
+        self.inner.lock().blocks.snapshot()
+    }
+
+    /// Clears recorded OSC 133 marks and command blocks while preserving prompt integration state.
+    pub fn clear_marks(&self) {
+        let mut inner = self.inner.lock();
+        inner.marks.clear();
+        inner.blocks.clear();
+        inner.last_exit_code = None;
+    }
+
     /// Exit code reported by the latest `133;D`, if any.
     pub fn last_exit_code(&self) -> Option<i32> {
         self.inner.lock().last_exit_code
     }
 
-    fn handle_osc133(&self, event: Osc133Event, line: Option<usize>) {
-        self.inner.lock().handle_osc133(event, line);
+    fn handle_osc133(&self, event: Osc133Event, pos: Option<(usize, usize)>) {
+        self.inner.lock().handle_osc133(event, pos);
     }
 
     fn on_exited(&self) {
@@ -521,8 +570,8 @@ impl Sink for PromptSink {
             if let Some(event) = event
                 && let Some(writer) = self.writer.upgrade()
             {
-                let line = self.inner.cursor_line();
-                writer.handle_osc133(event, line);
+                let pos = self.inner.cursor_pos();
+                writer.handle_osc133(event, pos);
             }
             rest = rest.get(consumed..).unwrap_or_default();
             if consumed == 0 {
@@ -540,6 +589,10 @@ impl Sink for PromptSink {
 
     fn cursor_line(&self) -> Option<usize> {
         self.inner.cursor_line()
+    }
+
+    fn cursor_pos(&self) -> Option<(usize, usize)> {
+        self.inner.cursor_pos()
     }
 
     fn attach_reply(&self, reply: ReplyFn) {

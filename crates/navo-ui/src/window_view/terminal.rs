@@ -251,6 +251,7 @@ impl NavoWindow {
             copy_on_select: self.values.terminal_copy_on_select(),
             ctrl_c_copies: self.values.terminal_ctrl_c_copies(),
             bell: self.values.terminal_bell(),
+            ..TerminalPrefs::default()
         }
     }
 

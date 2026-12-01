@@ -37,6 +37,7 @@ pub struct RowBlock {
     pub end_row: u16,
     pub kind: BlockKind,
     pub current: bool,
+    pub hovered: bool,
 }
 
 /// Visual parameters for painting a [`TerminalGrid`].
@@ -335,6 +336,9 @@ fn paint_blocks(
         if block.current {
             let band = Bounds::new(point(bounds.origin.x, y), size(bounds.size.width, h));
             window.paint_quad(fill(band, state.colors.block_current));
+        } else if block.hovered {
+            let band = Bounds::new(point(bounds.origin.x, y), size(bounds.size.width, h));
+            window.paint_quad(fill(band, state.colors.block_hover));
         }
         if block.current || block.kind == BlockKind::Failed {
             let bar_color = match block.kind {

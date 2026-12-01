@@ -14,7 +14,7 @@ pub(crate) struct GridLayout {
     pub rows: u16,
 }
 
-/// Interactive behaviour preferences for the built-in terminal drawer (NV13g).
+/// Interactive behaviour preferences for the built-in terminal drawer (NV13g, NV13h).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalPrefs {
     /// Whether releasing a non-empty drag selection automatically copies to the clipboard.
@@ -23,6 +23,8 @@ pub struct TerminalPrefs {
     pub ctrl_c_copies: bool,
     /// Bell notification mode (`Off`, `Tab`, or `Sound`; never flashes).
     pub bell: TerminalBell,
+    /// Whether OSC 133 gutter marks, block overlays, and command ticks are shown.
+    pub prompt_marks: bool,
 }
 
 impl Default for TerminalPrefs {
@@ -31,6 +33,7 @@ impl Default for TerminalPrefs {
             copy_on_select: false,
             ctrl_c_copies: true,
             bell: TerminalBell::Tab,
+            prompt_marks: true,
         }
     }
 }

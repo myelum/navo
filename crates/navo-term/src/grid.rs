@@ -2,6 +2,7 @@
 //! as a `Snapshot` in Navo types. Output sets a dirty flag and wakes the UI once until the next
 //! snapshot, so a burst never queues repaints.
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -264,6 +265,7 @@ pub struct Grid {
     state: Mutex<State>,
     events: GridEvents,
     dirty: AtomicBool,
+    revision: AtomicU64,
     wake: Box<dyn Fn() + Send + Sync>,
     /// Runs under the lock after each output chunk, so tests can see the handover.
     #[cfg(test)]
@@ -290,6 +292,7 @@ impl Grid {
             state: Mutex::new(state),
             events,
             dirty: AtomicBool::new(false),
+            revision: AtomicU64::new(1),
             wake: Box::new(wake),
             #[cfg(test)]
             chunk_hook: None,
@@ -324,9 +327,15 @@ impl Grid {
         self.dirty.load(Ordering::Acquire)
     }
 
+    /// Monotonic revision incremented on every grid output, resize, or clear.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
     /// Resizes the grid; the caller resizes the PTY to the same size.
     pub fn resize(&self, size: Size) {
         self.lock().term.resize(Dims(size));
+        self.revision.fetch_add(1, Ordering::AcqRel);
         self.mark_dirty();
     }
 
@@ -335,12 +344,78 @@ impl Grid {
         self.lock().term.grid().history_size()
     }
 
+    /// Total retained lines (`history_size + screen_lines`).
+    pub fn total_lines(&self) -> usize {
+        let state = self.lock();
+        let grid = state.term.grid();
+        grid.history_size().saturating_add(grid.screen_lines())
+    }
+
+    /// Visible screen line count.
+    pub fn screen_lines(&self) -> usize {
+        self.lock().term.grid().screen_lines()
+    }
+
     /// Monotonic grid line of the cursor (`history_size + cursor_row`).
     pub fn cursor_line(&self) -> usize {
+        self.cursor_position().0
+    }
+
+    /// Absolute `(line, col)` position of the cursor (`history_size + cursor_row`, `cursor_col`).
+    pub fn cursor_position(&self) -> (usize, usize) {
         let state = self.lock();
         let grid = state.term.grid();
         let row = usize::try_from(grid.cursor.point.line.0).unwrap_or(0);
-        grid.history_size().saturating_add(row)
+        let line = grid.history_size().saturating_add(row);
+        (line, grid.cursor.point.column.0)
+    }
+
+    /// Extracts plain text across absolute line range `range` (`0` = oldest retained history line),
+    /// joining wrapped lines without newlines and trimming trailing spaces on non-wrapped rows.
+    pub fn lines_text(&self, range: Range<usize>) -> String {
+        if range.start >= range.end {
+            return String::new();
+        }
+        let state = self.lock();
+        let grid = state.term.grid();
+        let history = grid.history_size();
+        let total = history.saturating_add(grid.screen_lines());
+        let cols = grid.columns();
+        let start = range.start.min(total);
+        let end = range.end.min(total);
+        if start >= end || cols == 0 {
+            return String::new();
+        }
+        let mut out = String::new();
+        let mut prev_wrapped = false;
+        for abs_line in start..end {
+            if abs_line > start && !prev_wrapped {
+                out.push('\n');
+            }
+            let Some(line_idx) = abs_to_grid_line(abs_line, history) else {
+                break;
+            };
+            let row = &grid[line_idx];
+            prev_wrapped = append_row_text(&mut out, row, 0, cols);
+        }
+        out
+    }
+
+    /// Extracts trimmed plain text from `abs_line` starting at `start_col`.
+    pub fn line_text_from_col(&self, abs_line: usize, start_col: usize) -> Option<String> {
+        let state = self.lock();
+        let grid = state.term.grid();
+        let history = grid.history_size();
+        let total = history.saturating_add(grid.screen_lines());
+        let cols = grid.columns();
+        if abs_line >= total || start_col >= cols {
+            return None;
+        }
+        let line_idx = abs_to_grid_line(abs_line, history)?;
+        let mut out = String::new();
+        append_row_text(&mut out, &grid[line_idx], start_col, cols);
+        let trimmed = out.trim().to_owned();
+        (!trimmed.is_empty()).then_some(trimmed)
     }
 
     /// The modes the shell turned on, for encoding keys and pastes.
@@ -460,6 +535,7 @@ impl Grid {
         state.term.clear_screen(ClearMode::Saved);
         state.term.goto(0, 0);
         drop(state);
+        self.revision.fetch_add(1, Ordering::AcqRel);
         self.mark_dirty();
     }
 
@@ -499,6 +575,7 @@ impl Sink for Grid {
             MutexGuard::unlock_fair(state);
         }
         if !bytes.is_empty() {
+            self.revision.fetch_add(1, Ordering::AcqRel);
             self.mark_dirty();
         }
     }
@@ -510,6 +587,10 @@ impl Sink for Grid {
 
     fn cursor_line(&self) -> Option<usize> {
         Some(self.cursor_line())
+    }
+
+    fn cursor_pos(&self) -> Option<(usize, usize)> {
+        Some(self.cursor_position())
     }
 
     fn attach_reply(&self, reply: ReplyFn) {
@@ -575,6 +656,47 @@ fn to_term_side(side: Side) -> TermSide {
 
 fn line_is_blank(row: &alacritty_terminal::grid::Row<TermCell>, cols: usize) -> bool {
     (0..cols).all(|c| row[Column(c)].c == ' ' || row[Column(c)].c == '\0')
+}
+
+fn abs_to_grid_line(abs_line: usize, history: usize) -> Option<Line> {
+    let abs = i64::try_from(abs_line).ok()?;
+    let hist = i64::try_from(history).ok()?;
+    i32::try_from(abs - hist).ok().map(Line)
+}
+
+fn append_row_text(
+    out: &mut String,
+    row: &alacritty_terminal::grid::Row<TermCell>,
+    start_col: usize,
+    cols: usize,
+) -> bool {
+    let wrapped = cols > 0 && row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+    let end_col = if wrapped {
+        cols
+    } else {
+        let mut last = cols;
+        while last > start_col {
+            let cell = &row[Column(last - 1)];
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                last -= 1;
+                continue;
+            }
+            if cell.c == ' ' || cell.c == '\0' {
+                last -= 1;
+            } else {
+                break;
+            }
+        }
+        last
+    };
+    for col in start_col..end_col {
+        let cell = &row[Column(col)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        out.push(if cell.c == '\0' { ' ' } else { cell.c });
+    }
+    wrapped
 }
 
 fn rows(term: &Term<GridEvents>) -> Vec<RowCells> {

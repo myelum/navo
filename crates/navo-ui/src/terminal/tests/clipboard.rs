@@ -105,8 +105,7 @@ fn cell_point(
 ) -> Point<Pixels> {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let drawer_bounds = window.find("terminal-drawer").bounds();
-        let header_bounds = window.find("terminal-drawer-header").bounds();
+        let surface_bounds = window.find("terminal-grid-surface").bounds();
         let t = tokens::current(cx);
         let style = GridStyle::default();
         let metrics = measure_cell(
@@ -115,8 +114,8 @@ fn cell_point(
             style.font_size,
             style.line_height,
         );
-        let origin_x = drawer_bounds.origin.x + px(1.0) + style.padding;
-        let origin_y = header_bounds.bottom() + style.padding;
+        let origin_x = surface_bounds.origin.x + style.padding;
+        let origin_y = surface_bounds.origin.y + style.padding;
         point(
             origin_x + metrics.width * (col as f32 + x_frac),
             origin_y + metrics.height * (row as f32 + 0.5),

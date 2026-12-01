@@ -2590,3 +2590,15 @@ keys = ["ctrl-shift-c"]
 [[bind]]
 command = "terminal.paste"
 keys = ["ctrl-shift-v"]
+
+[[bind]]
+command = "terminal.previous_command"
+keys = ["ctrl-up"]
+
+[[bind]]
+command = "terminal.next_command"
+keys = ["ctrl-down"]
+
+[[bind]]
+command = "terminal.copy_command_output"
+keys = ["ctrl-shift-o"]

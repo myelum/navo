@@ -62,6 +62,26 @@ pub(super) const GROUPS: [Group; 2] = [
                 "cmd-terminal-select-all",
             ),
             ("terminal::Clear", "terminal.clear", "cmd-terminal-clear"),
+            (
+                "terminal::PreviousCommand",
+                "terminal.previous_command",
+                "cmd-terminal-previous-command",
+            ),
+            (
+                "terminal::NextCommand",
+                "terminal.next_command",
+                "cmd-terminal-next-command",
+            ),
+            (
+                "terminal::CopyCommandOutput",
+                "terminal.copy_command_output",
+                "cmd-terminal-copy-command-output",
+            ),
+            (
+                "terminal::CopyCommand",
+                "terminal.copy_command",
+                "cmd-terminal-copy-command",
+            ),
         ],
     },
 ];
