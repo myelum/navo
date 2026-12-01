@@ -29,11 +29,11 @@ fn hooks(start: UpdateView) -> (UpdateHooks, Shared, Arc<AtomicUsize>) {
 
 fn open_help(cx: &mut TestAppContext, rig: &Rig) {
     rig.press(cx, "ctrl-,");
-    rig.click_in(
-        cx,
-        Target::Settings,
-        ("settings-section", Section::ALL.len() - 1),
-    );
+    let about = Section::ALL
+        .iter()
+        .position(|page| *page == Section::About)
+        .expect("About section");
+    rig.click_in(cx, Target::Settings, ("settings-section", about));
 }
 
 fn status(cx: &mut TestAppContext, rig: &Rig) -> Option<String> {

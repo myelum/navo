@@ -1,5 +1,4 @@
-//! The Settings nav: ten pages in three clusters, each page's Ctrl+digit while Ctrl is held,
-//! and the greyed-out Modules page that waits for the first optional module.
+//! The Settings nav: pages in clusters, each page's Ctrl+digit while Ctrl is held.
 
 use gpui_kit::Role;
 use gpui_kit::base::TestSupportExt;
@@ -10,14 +9,14 @@ use super::row_state;
 use super::steps::digit_of;
 use super::view::{DIMMED, Look, section_label, send_on_click};
 use crate::prelude::*;
-use crate::primitives::{IconName, Kbd, icon};
+use crate::primitives::{Kbd, icon};
 
 /// Nav width in px (README `SET_NAV_W`).
 pub(super) const NAV_WIDTH: f32 = 200.;
 const NAV_ITEM: f32 = 30.;
 const MARKER: (f32, f32) = (3., 14.);
 /// The nav draws a divider after these pages: the end of each cluster.
-const CLUSTER_ENDS: [Section; 2] = [Section::CopyDelete, Section::TrayClipboard];
+const CLUSTER_ENDS: [Section; 3] = [Section::CopyDelete, Section::TrayClipboard, Section::About];
 
 struct NavItem {
     index: usize,
@@ -105,8 +104,10 @@ fn nav_item(look: &Look, item: NavItem, shows_digits: bool) -> AnyElement {
         .count
         .map_or_else(|| item.event.is_none(), |count| count == 0);
     let digit = digit_of(item.page);
-    let cap = Kbd::new(("settings-digit", item.index), &digit.to_string())
-        .filter(|_| shows_digits && item.event.is_some());
+    let cap = digit.and_then(|digit| {
+        Kbd::new(("settings-digit", item.index), &digit.to_string())
+            .filter(|_| shows_digits && item.event.is_some())
+    });
     let count_badge = item
         .count
         .map(|count| count_label(t, item.index, count, item.is_on, item.changed_dot));
@@ -115,7 +116,9 @@ fn nav_item(look: &Look, item: NavItem, shows_digits: bool) -> AnyElement {
         .role(Role::Tab)
         .aria_label(section_label(item.page))
         .aria_selected(item.is_on)
-        .aria_keyshortcuts(format!("Control+{digit}"))
+        .when_some(digit, |element, digit| {
+            element.aria_keyshortcuts(format!("Control+{digit}"))
+        })
         .test_support()
         .relative()
         .flex()
@@ -154,30 +157,6 @@ fn nav_item(look: &Look, item: NavItem, shows_digits: bool) -> AnyElement {
     }
 }
 
-/// The page that waits for optional modules: greyed out, never clickable, announced as
-/// unavailable.
-fn modules_item(look: &Look) -> AnyElement {
-    let t = look.theme;
-    let label = navo_l10n::tr("settings-modules");
-    div()
-        .id("settings-modules")
-        .role(Role::Tab)
-        .aria_label(label.clone())
-        .aria_description(navo_l10n::tr("settings-modules-unavailable"))
-        .aria_selected(false)
-        .test_support()
-        .flex()
-        .items_center()
-        .gap(t.spacing.md)
-        .h(px(NAV_ITEM))
-        .px(t.spacing.lg)
-        .opacity(DIMMED)
-        .text_color(t.colors.faint)
-        .child(icon(IconName::Layers, t.spacing.icon, t.colors.faint))
-        .child(label)
-        .into_any_element()
-}
-
 fn divider(look: &Look) -> AnyElement {
     let t = look.theme;
     div()
@@ -189,7 +168,7 @@ fn divider(look: &Look) -> AnyElement {
         .into_any_element()
 }
 
-/// Builds the nav column: the pages in nav order with cluster dividers, then Modules.
+/// Builds the nav column: the pages in nav order with cluster dividers.
 pub(super) fn nav(look: &Look, state: &NavState) -> impl IntoElement + use<> {
     let t = look.theme;
     let shown = state.current.unwrap_or(Section::Keyboard);
@@ -210,8 +189,6 @@ pub(super) fn nav(look: &Look, state: &NavState) -> impl IntoElement + use<> {
             items.push(divider(look));
         }
     }
-    items.push(divider(look));
-    items.push(modules_item(look));
     div()
         .id("settings-nav")
         .role(Role::TabList)

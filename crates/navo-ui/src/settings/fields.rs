@@ -36,6 +36,7 @@ pub enum Field {
     RightButton,
     TerminalProvider,
     TerminalCommand,
+    ModuleAutomotive,
     ModuleTerminal,
     TerminalDrawerHeight,
     TerminalShell,
@@ -228,7 +229,7 @@ pub(super) const fn spec(
 pub(super) use Field as F;
 pub(super) use Section as S;
 
-pub const FIELDS: [FieldSpec; 96] = join([
+pub const FIELDS: [FieldSpec; 97] = join([
     &GENERAL,
     &SEARCH_ROWS,
     &GIT_FIELDS,

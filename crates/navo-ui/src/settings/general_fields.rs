@@ -20,7 +20,7 @@ const TERMINAL_BELLS: [Choice; 3] = [
     choice("settings-terminal-bell-sound", "sound"),
 ];
 
-pub(super) const GENERAL: [FieldSpec; 38] = [
+pub(super) const GENERAL: [FieldSpec; 39] = [
     spec(
         (F::Theme, S::Appearance, "appearance.mode"),
         ("Theme", "settings-theme-help"),
@@ -173,7 +173,15 @@ pub(super) const GENERAL: [FieldSpec; 38] = [
         Control::Text,
     ),
     spec(
-        (F::ModuleTerminal, S::Tools, "modules.terminal"),
+        (F::ModuleAutomotive, S::Modules, "modules.automotive"),
+        (
+            "settings-module-automotive",
+            "settings-module-automotive-help",
+        ),
+        Control::Toggle,
+    ),
+    spec(
+        (F::ModuleTerminal, S::Modules, "modules.terminal"),
         ("settings-module-terminal", "settings-module-terminal-help"),
         Control::Toggle,
     ),

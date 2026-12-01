@@ -123,6 +123,7 @@ fn default_of(spec: &FieldSpec) -> Value {
         Field::TerminalDrawerHeight => Value::Number(40),
         Field::TerminalBell => Value::Pick(1),
         Field::FoldersFirst
+        | Field::ModuleAutomotive
         | Field::TerminalCtrlCCopies
         | Field::SpaceMeasuresFolders
         | Field::TextLineNumbers
@@ -394,6 +395,12 @@ impl Values {
             }
             _ => "system",
         }
+    }
+
+    /// Returns whether the optional automotive and embedded viewers module is enabled
+    /// (`[modules] automotive`).
+    pub fn automotive_module_on(&self) -> bool {
+        self.flag(Field::ModuleAutomotive)
     }
 
     /// Returns whether the optional built-in terminal module is enabled (`[modules] terminal`).

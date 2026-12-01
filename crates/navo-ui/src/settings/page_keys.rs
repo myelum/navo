@@ -38,6 +38,19 @@ fn go_to(
     )
 }
 
+const DIGIT_PAGES: [Section; 10] = [
+    Section::Appearance,
+    Section::Window,
+    Section::Files,
+    Section::CopyDelete,
+    Section::Search,
+    Section::Viewers,
+    Section::Tools,
+    Section::TrayClipboard,
+    Section::Keyboard,
+    Section::About,
+];
+
 /// Adds the ten page keys to the sheet's key root.
 pub(super) fn register(
     root: Div,
@@ -55,7 +68,7 @@ pub(super) fn register(
         tray,
         keyboard,
         about,
-    ] = Section::ALL.map(|page| go_to(body, page, menus));
+    ] = DIGIT_PAGES.map(|page| go_to(body, page, menus));
     root.on_action(move |_: &PageAppearance, w, cx| appearance(w, cx))
         .on_action(move |_: &PageWindow, w, cx| window(w, cx))
         .on_action(move |_: &PageFiles, w, cx| files(w, cx))

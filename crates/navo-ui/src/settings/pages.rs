@@ -20,6 +20,7 @@ pub enum Section {
     TrayClipboard,
     Keyboard,
     About,
+    Modules,
 }
 
 #[expect(
@@ -32,7 +33,7 @@ impl Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Appearance,
         Self::Window,
         Self::Files,
@@ -43,6 +44,7 @@ impl Section {
         Self::TrayClipboard,
         Self::Keyboard,
         Self::About,
+        Self::Modules,
     ];
 
     /// The ftl message id of the page name.
@@ -58,6 +60,7 @@ impl Section {
             Self::TrayClipboard => "settings-page-tray-clipboard",
             Self::Keyboard => "settings-page-keyboard",
             Self::About => "settings-page-about",
+            Self::Modules => "settings-modules",
         }
     }
 
@@ -78,6 +81,7 @@ impl Section {
             Self::TrayClipboard => IconName::Clipboard,
             Self::Keyboard => IconName::Keyboard,
             Self::About => IconName::CircleQuestionMark,
+            Self::Modules => IconName::Layers,
         }
     }
 }
@@ -95,7 +99,7 @@ const fn group(label: &'static str, fields: &'static [F]) -> Group {
 
 /// Every shown field once, page by page in nav order (each field's spec names its page);
 /// retired fields are in no group.
-pub const GROUPS: [Group; 23] = [
+pub const GROUPS: [Group; 24] = [
     group(
         "settings-group-look",
         &[F::Theme, F::ColorTheme, F::Density],
@@ -241,6 +245,10 @@ pub const GROUPS: [Group; 23] = [
         &[F::ModifierHints, F::ModifierHintsDelay],
     ),
     group("settings-group-navo", &[F::CheckUpdates]),
+    group(
+        "settings-group-modules",
+        &[F::ModuleAutomotive, F::ModuleTerminal],
+    ),
 ];
 
 /// Every grouped row as `(row, spec)`, in page order and then in the order the page shows them.

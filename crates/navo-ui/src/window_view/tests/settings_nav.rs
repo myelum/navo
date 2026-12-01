@@ -1,4 +1,4 @@
-//! Tests for the Settings nav: the greyed-out Modules page, the Ctrl+digit caps, and the
+//! Tests for the Settings nav: the live Modules page, the Ctrl+digit caps, and the
 //! Keyboard page that holds both the modifier hints and the shortcut list.
 
 use std::time::Duration;
@@ -48,21 +48,24 @@ fn row(cx: &mut TestAppContext, rig: &Rig) -> usize {
 }
 
 #[gpui_kit::test]
-fn modules_is_greyed_out_after_the_pages_and_shortcuts_has_no_tab(cx: &mut TestAppContext) {
+fn modules_is_clickable_after_about_and_shortcuts_has_no_tab(cx: &mut TestAppContext) {
     let rig = rig(cx, ThemeChoice::System);
     open(cx, &rig);
+    let modules = Section::ALL
+        .iter()
+        .position(|page| *page == Section::Modules)
+        .expect("Modules section");
     assert_eq!(
-        label(cx, &rig, "settings-modules").as_deref(),
+        label(cx, &rig, ("settings-section", modules)).as_deref(),
         Some("Modules")
     );
     assert_eq!(
         label(cx, &rig, ("settings-section", Section::ALL.len())),
         None
     );
-    let before = row(cx, &rig);
-    rig.click_in(cx, Target::Settings, "settings-modules");
-    assert_eq!(row(cx, &rig), before);
-    assert!(is_selected(cx, &rig, Section::Appearance));
+    rig.click_in(cx, Target::Settings, ("settings-section", modules));
+    assert!(is_selected(cx, &rig, Section::Modules));
+    assert_eq!(row(cx, &rig), Field::ModuleAutomotive.index());
 }
 
 #[gpui_kit::test]
@@ -113,10 +116,11 @@ fn ctrl_digits_and_ctrl_tab_change_the_page(cx: &mut TestAppContext) {
     for (key, page) in [
         ("ctrl-3", Section::Files),
         ("ctrl-0", Section::About),
+        ("ctrl-tab", Section::Modules),
         ("ctrl-tab", Section::Appearance),
         ("ctrl-pagedown", Section::Window),
         ("ctrl-shift-tab", Section::Appearance),
-        ("ctrl-pageup", Section::About),
+        ("ctrl-pageup", Section::Modules),
         ("ctrl-9", Section::Keyboard),
     ] {
         rig.press_in(cx, Target::Settings, key);

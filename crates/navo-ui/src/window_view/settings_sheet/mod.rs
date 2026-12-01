@@ -128,6 +128,7 @@ pub(super) struct SettingsPanel {
     pub(super) take_guide_hint: Arc<dyn Fn() -> bool + Send + Sync>,
     pub(super) news: Option<SettingsInbox>,
     pub(super) updates: updates::Updates,
+    pub(super) initial_automotive: bool,
 }
 
 impl SettingsPanel {
@@ -136,6 +137,7 @@ impl SettingsPanel {
         search: &SearchHooks,
         cx: &mut App,
     ) -> (Values, Saver, Self) {
+        let initial_automotive = hooks.values.automotive_module_on();
         let saver = Saver::new(hooks.save, hooks.load_error, hooks.values.clone())
             .editing_layout(hooks.edit_layout);
         (
@@ -144,6 +146,7 @@ impl SettingsPanel {
             Self {
                 news: hooks.news,
                 updates: updates::Updates::new(hooks.updates),
+                initial_automotive,
                 disk_use: hooks.disk_use,
                 data_folder: hooks.data_folder,
                 #[cfg(feature = "tester")]
@@ -191,6 +194,7 @@ impl SettingsPanel {
             index_upgrade_due: false,
             news: None,
             updates: updates::Updates::new(super::UpdateHooks::none()),
+            initial_automotive: true,
             disk_use: Arc::new(Vec::new),
             #[cfg(feature = "tester")]
             save_diagnostic_report: SettingsHooks::none().save_diagnostic_report,

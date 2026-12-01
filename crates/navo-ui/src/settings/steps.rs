@@ -129,8 +129,9 @@ pub fn child_of(filter: &Filter, row: usize) -> Option<usize> {
         .position(|line| matches!(line, Line::Row(at) | Line::Fold(at) if *at == row))
 }
 
-/// The Ctrl+digit of a page: 1 to 9 in nav order, then 0 for the tenth page (About).
-pub fn digit_of(page: Section) -> u8 {
-    let position = Section::ALL.iter().position(|shown| *shown == page);
-    position.map_or(0, |position| ((position + 1) % 10) as u8)
+/// The Ctrl+digit of a page: 1 to 9 in nav order, 0 for the tenth page (About),
+/// and `None` for pages beyond the ten digit shortcuts (Modules).
+pub fn digit_of(page: Section) -> Option<u8> {
+    let position = Section::ALL.iter().position(|shown| *shown == page)?;
+    (position < 10).then_some(((position + 1) % 10) as u8)
 }

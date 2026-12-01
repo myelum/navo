@@ -4,7 +4,7 @@
 use gpui_kit::Role;
 use gpui_kit::base::TestSupportExt;
 
-use super::fields::Field;
+use super::fields::{Field, FieldSpec, Section};
 use super::values::{Change, Values};
 use super::{Handler, SheetEvent};
 use crate::prelude::*;
@@ -143,6 +143,45 @@ pub(super) fn notes(
     taken_note(field, taken)
         .map(|(id, key)| note(t, id, navo_l10n::tr(key).into(), t.colors.mark))
         .into_iter()
+}
+
+/// One-line module description (and restart notice for `automotive` after a change).
+pub(super) fn module_notes(
+    t: &Theme,
+    index: usize,
+    spec: &FieldSpec,
+    automotive_restart_needed: bool,
+) -> Vec<AnyElement> {
+    if spec.section != Section::Modules {
+        return Vec::new();
+    }
+    let desc = spec.help();
+    let mut lines = vec![
+        div()
+            .id(("settings-module-desc", index))
+            .role(Role::Note)
+            .aria_label(desc.clone())
+            .test_support()
+            .text_size(t.typography.small)
+            .text_color(t.colors.muted)
+            .child(desc)
+            .into_any_element(),
+    ];
+    if spec.field == Field::ModuleAutomotive && automotive_restart_needed {
+        let restart: SharedString = navo_l10n::tr("settings-module-restart-note").into();
+        lines.push(
+            div()
+                .id("settings-module-automotive-restart")
+                .role(Role::Status)
+                .aria_label(restart.clone())
+                .test_support()
+                .text_size(t.typography.small)
+                .text_color(t.colors.accent_text)
+                .child(restart)
+                .into_any_element(),
+        );
+    }
+    lines
 }
 
 fn note(t: &Theme, id: &'static str, text: SharedString, color: Hsla) -> AnyElement {

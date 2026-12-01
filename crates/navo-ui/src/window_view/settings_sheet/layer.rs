@@ -34,6 +34,7 @@ pub(in crate::window_view) struct SettingsSnapshot {
     rollback: RollbackState,
     summon_key_taken: bool,
     clipboard_key_taken: bool,
+    automotive_restart_needed: bool,
     error: Option<SharedString>,
     service_notice: Option<SharedString>,
     filter: Filter,
@@ -77,6 +78,7 @@ impl SettingsSnapshot {
             .rollback(self.rollback.clone())
             .summon_key_taken(self.summon_key_taken)
             .clipboard_key_taken(self.clipboard_key_taken)
+            .automotive_restart_needed(self.automotive_restart_needed)
             .messages(self.error.clone(), self.service_notice.clone())
             .filter(self.filter.clone())
             .find(find)
@@ -113,6 +115,8 @@ impl NavoWindow {
             rollback: self.settings.updates.rollback_state(),
             summon_key_taken: self.summon_key_taken(),
             clipboard_key_taken: self.clipboard_key_taken(),
+            automotive_restart_needed: self.values.automotive_module_on()
+                != self.settings.initial_automotive,
             error,
             service_notice: self.settings.service_notice.clone(),
             filter: self.settings_filter(),

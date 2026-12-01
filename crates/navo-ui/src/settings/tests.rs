@@ -25,9 +25,10 @@ fn tables_of(page: Section) -> &'static [&'static str] {
         Section::CopyDelete => &["copy", "retention"],
         Section::Search => &["search"],
         Section::Viewers => &["text", "image", "markdown", "preview", "automotive"],
-        Section::Tools => &["modules", "terminal", "editor", "git", "compare"],
+        Section::Tools => &["terminal", "editor", "git", "compare"],
         Section::TrayClipboard => &["tray", "clipboard"],
         Section::About => &["updates"],
+        Section::Modules => &["modules"],
     }
 }
 
@@ -115,8 +116,12 @@ fn arrows_step_a_number_and_text_needs_editing() {
 fn tab_jumps_to_the_next_page_and_wraps() {
     let walk = |row, forward| section_of(next_section(&Filter::default(), row, forward));
     assert_eq!(walk(0, true), Section::Window);
-    assert_eq!(next_section(&Filter::default(), HELP_ROW, true), 0);
-    assert_eq!(walk(0, false), Section::About);
+    assert_eq!(walk(HELP_ROW, true), Section::Modules);
+    assert_eq!(
+        next_section(&Filter::default(), first_row(Section::Modules), true),
+        0
+    );
+    assert_eq!(walk(0, false), Section::Modules);
     assert_eq!(walk(first_row(Section::Keyboard), true), Section::About);
 }
 
@@ -128,7 +133,7 @@ fn rows_move_across_pages_and_stop_at_the_ends() {
         Section::Window
     );
     assert_eq!(moved(&filter, 0, false), 0);
-    let last = Field::ModifierHintsDelay.index();
+    let last = Field::ModuleTerminal.index();
     assert_eq!(moved(&filter, last, true), last);
 }
 

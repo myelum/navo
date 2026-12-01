@@ -150,11 +150,11 @@ fn open_the_line_in_the_inspector_runs_the_f3_path(cx: &mut TestAppContext) {
 fn f3_on_the_help_row_opens_the_updates_line(cx: &mut TestAppContext) {
     let rig = rig(cx, ThemeChoice::System);
     open(cx, &rig);
-    rig.click_in(
-        cx,
-        Target::Settings,
-        ("settings-section", Section::ALL.len() - 1),
-    );
+    let about = Section::ALL
+        .iter()
+        .position(|page| *page == Section::About)
+        .expect("About section");
+    rig.click_in(cx, Target::Settings, ("settings-section", about));
     assert_eq!(label(cx, &rig, "settings-error"), None);
     rig.press_in(cx, Target::Settings, "f3");
     assert_eq!(

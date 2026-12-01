@@ -48,6 +48,8 @@ mod find_tests;
 #[cfg(test)]
 mod hidden_tests;
 #[cfg(test)]
+mod modules_tests;
+#[cfg(test)]
 mod pages_tests;
 #[cfg(test)]
 mod tests;
@@ -195,6 +197,7 @@ pub struct SettingsBody {
     on_event: Option<Handler>,
     summon_key_taken: bool,
     clipboard_key_taken: bool,
+    automotive_restart_needed: bool,
 }
 
 impl SettingsBody {
@@ -421,6 +424,7 @@ impl RenderOnce for SettingsBody {
             send: self.on_event.clone(),
             summon_key_taken: self.summon_key_taken,
             clipboard_key_taken: self.clipboard_key_taken,
+            automotive_restart_needed: self.automotive_restart_needed,
             menus: &menus,
         };
         let shown = self.shortcuts.is_none().then_some(section);

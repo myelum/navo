@@ -455,7 +455,7 @@ impl NavoWindow {
             move |window, cx| {
                 let _ = turn_on.update(cx, |view, cx| {
                     view.terminal_host.off_notice = false;
-                    view.open_settings(window, cx);
+                    view.open_settings_at(Field::ModuleTerminal, window, cx);
                     cx.notify();
                 });
             },

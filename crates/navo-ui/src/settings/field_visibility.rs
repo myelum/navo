@@ -9,7 +9,6 @@ impl Field {
             self,
             Self::LightTheme
                 | Self::DarkTheme
-                | Self::ModuleTerminal
                 | Self::TerminalDrawerHeight
                 | Self::TerminalShell
                 | Self::TerminalCopyOnSelect

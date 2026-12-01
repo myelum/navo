@@ -10,10 +10,16 @@ use crate::settings::{FIELDS, Section};
 use crate::tokens::ThemeChoice;
 use crate::window_view::tests::{fake, open_options, options_for, two_panes, viewer_open};
 
+fn about_index() -> usize {
+    Section::ALL
+        .iter()
+        .position(|page| *page == Section::Help)
+        .expect("About section")
+}
+
 fn open_help(cx: &mut TestAppContext, rig: &Rig) {
     rig.press(cx, "ctrl-,");
-    let last = Section::ALL.len() - 1;
-    rig.click_in(cx, Target::Settings, ("settings-section", last));
+    rig.click_in(cx, Target::Settings, ("settings-section", about_index()));
 }
 
 fn is_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
@@ -37,8 +43,8 @@ fn label_of(cx: &mut TestAppContext, rig: &Rig, id: &'static str) -> Option<Stri
 }
 
 #[gpui_kit::test]
-fn help_is_the_last_section_with_both_buttons_and_the_version(cx: &mut TestAppContext) {
-    assert_eq!(Section::ALL.last(), Some(&Section::Help));
+fn help_is_the_about_section_with_both_buttons_and_the_version(cx: &mut TestAppContext) {
+    assert_eq!(Section::ALL.get(about_index()), Some(&Section::Help));
     let rig = rig(cx, ThemeChoice::System);
     open_help(cx, &rig);
     let row = rig.view.read_with(cx, |view, _| view.settings_row());

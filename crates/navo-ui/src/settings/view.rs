@@ -51,6 +51,7 @@ pub(super) struct Look<'a> {
     pub send: Option<Handler>,
     pub summon_key_taken: bool,
     pub clipboard_key_taken: bool,
+    pub automotive_restart_needed: bool,
     pub menus: &'a [(Field, Entity<PopupMenu>)],
 }
 
@@ -284,6 +285,12 @@ pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyE
         (look.summon_key_taken, look.clipboard_key_taken),
     )
     .chain(command_problem(look, spec.field))
+    .chain(row_state::module_notes(
+        content_look.theme,
+        index,
+        spec,
+        look.automotive_restart_needed,
+    ))
     .collect();
     let row = row_frame(t, is_current)
         .id(("settings-row", index))

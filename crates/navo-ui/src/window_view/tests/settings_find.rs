@@ -233,8 +233,9 @@ fn nav_shows_page_counts_and_dims_zero_count_pages(cx: &mut TestAppContext) {
         label(cx, &rig, ("settings-section-count", tools)).as_deref(),
         Some(expected_tools.to_string().as_str())
     );
+    let modules = page_index(Section::Modules);
     assert_eq!(
-        label(cx, &rig, "settings-modules").as_deref(),
+        label(cx, &rig, ("settings-section", modules)).as_deref(),
         Some("Modules")
     );
     assert!(shows(

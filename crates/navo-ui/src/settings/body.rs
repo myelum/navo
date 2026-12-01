@@ -13,6 +13,7 @@ use crate::window_view::UpdateView;
 
 impl SettingsBody {
     pub fn new(values: Values, row: usize) -> Self {
+        let automotive_restart_needed = values.is_changed(super::Field::ModuleAutomotive);
         Self {
             filter: Filter::default().hiding(values.hidden_row()),
             values,
@@ -38,7 +39,15 @@ impl SettingsBody {
             on_event: None,
             summon_key_taken: false,
             clipboard_key_taken: false,
+            automotive_restart_needed,
         }
+    }
+
+    /// Shows the `"Restart Navo to apply"` note under the automotive module row.
+    #[must_use]
+    pub fn automotive_restart_needed(mut self, needed: bool) -> Self {
+        self.automotive_restart_needed = needed;
+        self
     }
 
     #[must_use]

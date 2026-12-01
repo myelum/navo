@@ -4,7 +4,7 @@
 use super::view::section_label;
 use super::*;
 
-const PAGE_NAMES: [&str; 10] = [
+const PAGE_NAMES: [&str; 11] = [
     "Appearance",
     "Window",
     "Files",
@@ -15,10 +15,11 @@ const PAGE_NAMES: [&str; 10] = [
     "Tray and clipboard",
     "Keyboard",
     "About",
+    "Modules",
 ];
 
 /// Each shown field with the page the README map puts it on (a sample from every page).
-const MOVED: [(Field, &str); 11] = [
+const MOVED: [(Field, &str); 13] = [
     (Field::ModifierHints, "Keyboard"),
     (Field::WindowExtWidth, "Window"),
     (Field::TextSyntaxTheme, "Viewers"),
@@ -30,6 +31,8 @@ const MOVED: [(Field, &str); 11] = [
     (Field::RetentionDays, "Copy and delete"),
     (Field::ClipboardOn, "Tray and clipboard"),
     (Field::CheckUpdates, "About"),
+    (Field::ModuleAutomotive, "Modules"),
+    (Field::ModuleTerminal, "Modules"),
 ];
 
 #[test]
@@ -89,5 +92,20 @@ fn down_from_the_last_row_of_a_page_goes_to_the_next_page_first_row() {
 #[test]
 fn ctrl_digits_follow_the_nav_and_about_takes_zero() {
     let digits = Section::ALL.map(digit_of);
-    assert_eq!(digits, [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]);
+    assert_eq!(
+        digits,
+        [
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(8),
+            Some(9),
+            Some(0),
+            None,
+        ]
+    );
 }

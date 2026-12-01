@@ -245,6 +245,7 @@ fn walk_pages(cx: &mut TestAppContext) {
         "Tray and clipboard",
         "Keyboard",
         "About",
+        "Modules",
         "Appearance",
     ];
     for (step, name) in pages.iter().enumerate() {
@@ -260,7 +261,7 @@ fn walk_pages(cx: &mut TestAppContext) {
         let shown = current.and_then(|index| label(cx, &rig, ("settings-section", index)));
         assert_eq!(shown.as_deref(), Some(*name));
     }
-    for _ in 0..9 {
+    for _ in 0..10 {
         rig.press_in(cx, Target::Settings, "shift-tab");
     }
     assert_eq!(
