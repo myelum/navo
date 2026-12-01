@@ -8,7 +8,9 @@ pub use records::{ROWS_BYTES, RecordIndex, RowSlice, STRIDE, index_records, read
 pub use sniff::{Dialect, sniff};
 pub use sort::{SortMemo, is_numeric_column};
 pub use sources::{
-    BLOB_PREVIEW_BYTES, QueryResult, SheetInfo, SheetKind, SourceError, SqliteTableSource,
+    BLOB_PREVIEW_BYTES, MAX_ODS_EXPANDED_CELLS, MAX_SPREADSHEET_FILE_BYTES, MAX_SPREADSHEET_ROWS,
+    MAX_ZIP_ENTRIES, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_UNCOMPRESSED_BYTES, QueryResult, SheetInfo,
+    SheetKind, SourceError, SpreadsheetFormat, SpreadsheetTableSource, SqliteTableSource,
     TablePage, quote_identifier,
 };
 

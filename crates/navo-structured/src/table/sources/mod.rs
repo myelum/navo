@@ -1,7 +1,10 @@
-//! Multi-sheet table sources (read-only SQLite in E11a; extensible for spreadsheets in E11b).
+//! Multi-sheet table sources (read-only SQLite in E11a; XLSX/ODS spreadsheets in E11b).
 
+pub mod spreadsheet;
 pub mod sqlite;
 
+#[cfg(test)]
+mod spreadsheet_tests;
 #[cfg(test)]
 mod tests;
 
@@ -9,6 +12,10 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+pub use spreadsheet::{
+    MAX_ODS_EXPANDED_CELLS, MAX_SPREADSHEET_FILE_BYTES, MAX_SPREADSHEET_ROWS, MAX_ZIP_ENTRIES,
+    MAX_ZIP_ENTRY_BYTES, MAX_ZIP_UNCOMPRESSED_BYTES, SpreadsheetFormat, SpreadsheetTableSource,
+};
 pub use sqlite::{BLOB_PREVIEW_BYTES, SqliteTableSource, quote_identifier};
 
 /// Kind of sheet exposed by a structured table source.
@@ -16,9 +23,10 @@ pub use sqlite::{BLOB_PREVIEW_BYTES, SqliteTableSource, quote_identifier};
 pub enum SheetKind {
     Table,
     View,
+    Worksheet,
 }
 
-/// Metadata for a single selectable sheet (table or view).
+/// Metadata for a single selectable sheet (table, view, or worksheet).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SheetInfo {
     pub name: String,
@@ -54,6 +62,10 @@ pub enum SourceError {
     },
     #[error("not a valid SQLite database: {path}")]
     NotSqlite { path: PathBuf },
+    #[error("not a valid XLSX or ODS spreadsheet: {path}")]
+    NotSpreadsheet { path: PathBuf },
+    #[error("spreadsheet exceeds safety limit for {path}: {detail}")]
+    TooLarge { path: PathBuf, detail: String },
     #[error("corrupt SQLite database: {message}")]
     Corrupt { message: String },
     #[error("sheet not found: {name}")]
@@ -62,6 +74,8 @@ pub enum SourceError {
     ReadOnly { message: String },
     #[error("SQLite query exceeded execution limit: {message}")]
     QueryLimitExceeded { message: String },
+    #[error("spreadsheet error: {message}")]
+    Spreadsheet { message: String },
     #[error("SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 }
