@@ -1,14 +1,30 @@
+//! Built-in User Guide viewer integration: embedded guide source, chapter index, Quick Start
+//! cards, live cross-chapter search, and structured Keyboard Cheat Sheet.
+
+mod cheat_sheet;
+mod index;
+mod search_view;
+mod shell;
+
 use std::sync::Arc;
 
 use navo_core::Location;
 
+use super::body::Host;
 use super::{FileHooks, FileText, Head, SaveError, Viewer};
 use crate::prelude::*;
 use crate::window_view::NavoWindow;
 
-const TEXT: &str = include_str!("../../../../../docs/user-guide.md");
+pub(super) use shell::GuideShell;
+
+const TEXT: &str = include_str!("../../../../../../docs/user-guide.md");
 const NAME: &str = "navo-user-guide.md";
 const HEAD: usize = 8 * 1024;
+
+/// True when `host` represents the embedded in-app User Guide document.
+pub(super) fn is_guide_host(host: &Host) -> bool {
+    !host.is_preview && host.location.as_str() == NAME
+}
 
 fn hooks() -> FileHooks {
     let head = |_: &Location| {

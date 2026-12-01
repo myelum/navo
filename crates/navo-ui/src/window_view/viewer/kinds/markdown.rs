@@ -86,13 +86,18 @@ impl ViewerKind for MarkdownKind {
     fn attach(
         &self,
         attach: Attach,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Result<Box<dyn ViewerBody>, String> {
         let file = attach
             .loaded
             .downcast::<MarkdownFile>()
             .map_err(|_| "The markdown view got data it cannot show.".to_owned())?;
-        Ok(Box::new(MarkdownBody::new(*file, attach.host, cx)))
+        Ok(Box::new(MarkdownBody::new_in(
+            *file,
+            attach.host,
+            window,
+            cx,
+        )))
     }
 }

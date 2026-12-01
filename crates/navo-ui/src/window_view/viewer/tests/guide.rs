@@ -1,4 +1,5 @@
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AnyWindowHandle, AppContext as _, ElementId, Entity, TestAppContext};
 
 use super::{editor_text, has_editor, redraw, text_of, window_with};
 use crate::window_view::NavoWindow;
@@ -72,4 +73,120 @@ fn a_contents_link_jumps_to_its_heading(cx: &mut TestAppContext) {
         "Working with files"
     );
     assert_eq!(text_of(cx, window, "markdown-status"), "");
+}
+
+fn shows(cx: &mut TestAppContext, window: AnyWindowHandle, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).is_some_and(|found| found.visible())
+    })
+    .expect("window")
+}
+
+fn click(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<NavoWindow>,
+    id: impl Into<ElementId>,
+) {
+    let id = id.into();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .expect("window");
+    settle(cx, view);
+    redraw(cx, window);
+}
+
+#[gpui_kit::test]
+fn guide_renders_toc_quick_start_and_jumps_on_toc_click(cx: &mut TestAppContext) {
+    let (window, view) = open_guide(cx);
+    assert!(shows(cx, window, "guide-toc"));
+    assert!(shows(cx, window, "guide-quickstart-cards"));
+    click(
+        cx,
+        window,
+        &view,
+        ElementId::Name("guide-toc-working-with-files".into()),
+    );
+    assert_eq!(
+        body_of(cx, &view, MarkdownBody::top_text),
+        "Working with files"
+    );
+}
+
+fn set_guide_query(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<NavoWindow>,
+    query: &str,
+) {
+    let md = view
+        .read_with(cx, |view, _| {
+            view.viewer
+                .as_ref()
+                .and_then(|v| v.body.as_ref())
+                .and_then(|b| b.as_any().downcast_ref::<MarkdownBody>())
+                .map(|b| b.0.clone())
+        })
+        .expect("guide markdown body");
+    cx.update_window(window, |_, window, cx| {
+        md.update(cx, |md, cx| md.set_guide_query(query, window, cx));
+    })
+    .expect("window");
+    settle(cx, view);
+    redraw(cx, window);
+}
+
+#[gpui_kit::test]
+fn guide_live_cross_chapter_search_filters_and_jumps(cx: &mut TestAppContext) {
+    let (window, view) = open_guide(cx);
+    set_guide_query(cx, window, &view, "Multi-rename");
+
+    assert!(shows(cx, window, "guide-search-results"));
+    assert!(shows(cx, window, "guide-search-count"));
+    assert!(shows(
+        cx,
+        window,
+        ElementId::Name("guide-toc-match-working-with-files".into())
+    ));
+
+    click(
+        cx,
+        window,
+        &view,
+        ElementId::Name("guide-search-hit-0".into()),
+    );
+    assert!(!shows(cx, window, "guide-search-results"));
+    assert!(shows(cx, window, "markdown-body"));
+
+    set_guide_query(cx, window, &view, "xyzzy-unmatched-term");
+
+    assert!(shows(cx, window, "guide-search-empty"));
+    click(cx, window, &view, "guide-search-clear");
+    assert!(!shows(cx, window, "guide-search-empty"));
+    assert!(shows(cx, window, "markdown-body"));
+}
+
+#[gpui_kit::test]
+fn guide_keyboard_cheat_sheet_renders_groups_and_toggles(cx: &mut TestAppContext) {
+    let (window, view) = open_guide(cx);
+    assert!(!shows(cx, window, "guide-cheatsheet"));
+    click(cx, window, &view, "guide-cheatsheet-btn");
+    assert!(shows(cx, window, "guide-cheatsheet"));
+    assert!(shows(
+        cx,
+        window,
+        ElementId::Name("guide-cheat-group-navigation".into())
+    ));
+    assert!(shows(
+        cx,
+        window,
+        ElementId::Name("guide-cheat-group-file-ops".into())
+    ));
+    click(cx, window, &view, "guide-cheatsheet-btn");
+    assert!(!shows(cx, window, "guide-cheatsheet"));
+    assert!(shows(cx, window, "markdown-body"));
 }

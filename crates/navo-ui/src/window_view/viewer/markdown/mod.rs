@@ -19,6 +19,7 @@ use navo_structured::markdown::{BlockKind, Document};
 
 use super::background::{Job, spawn_job};
 use super::body::{BodyKeys, Host, MenuEntry, ViewerBody};
+use super::guide::{GuideShell, is_guide_host};
 use super::rich_header::{HeaderParts, header};
 use super::search::view_find::{ViewFind, find_strip};
 use super::{GoEnd, GoStart, PageDown, PageUp, RowDown, RowUp, ScrollLeft, ScrollRight};
@@ -69,6 +70,7 @@ pub(super) struct MarkdownView {
     checking: Option<Job>,
     tables: Rc<TableScrolls>,
     is_preview: bool,
+    guide: Option<GuideShell>,
     #[cfg(test)]
     drawn: Rc<std::cell::Cell<usize>>,
 }
@@ -94,9 +96,117 @@ impl MarkdownView {
             checking: None,
             tables: Rc::default(),
             is_preview: false,
+            guide: None,
             #[cfg(test)]
             drawn: Rc::default(),
         }
+    }
+
+    fn new_in(file: MarkdownFile, host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let attach_guide = is_guide_host(&host);
+        let mut view = Self::new(file, host, cx);
+        if attach_guide {
+            view.guide = Some(GuideShell::new(&view.doc, window, cx));
+        }
+        view
+    }
+
+    pub(in crate::window_view::viewer) fn guide_query_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(guide) = self.guide.as_mut()
+            && guide.sync_query(&self.doc, cx)
+        {
+            cx.notify();
+        }
+    }
+
+    /// Sets the live cross-chapter search query in the User Guide shell.
+    #[cfg(test)]
+    pub(in crate::window_view::viewer) fn set_guide_query(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(guide) = self.guide.as_mut() {
+            guide.set_query(&self.doc, query, window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::window_view::viewer) fn clear_guide_query(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(guide) = self.guide.as_mut() {
+            guide.clear_query(&self.doc, window, cx);
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::window_view::viewer) fn select_guide_chapter(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(guide) = self.guide.as_mut() else {
+            return;
+        };
+        guide.clear_query(&self.doc, window, cx);
+        if let Some(block_ix) = guide.select_chapter(index) {
+            self.list.scroll_to(ListOffset {
+                item_ix: block_ix,
+                offset_in_item: px(0.),
+            });
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub(in crate::window_view::viewer) fn toggle_guide_cheat_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(guide) = self.guide.as_mut() {
+            guide.clear_query(&self.doc, window, cx);
+            guide.toggle_cheat_sheet();
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::window_view::viewer) fn open_guide_cheat_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(guide) = self.guide.as_mut() {
+            guide.clear_query(&self.doc, window, cx);
+            guide.show_cheat_sheet();
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(in crate::window_view::viewer) fn jump_to_guide_hit(
+        &mut self,
+        chapter_ix: usize,
+        block_ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(guide) = self.guide.as_mut() {
+            guide.jump_to_hit(&self.doc, chapter_ix, window, cx);
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix: block_ix,
+            offset_in_item: px(0.),
+        });
+        window.focus(&self.focus, cx);
+        cx.notify();
     }
 
     fn say(&mut self, note: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -303,8 +413,39 @@ impl Render for MarkdownView {
             .id("markdown")
             .key_context(CONTEXT)
             .track_focus(&self.focus);
-        Self::find_keys(Self::keys(Self::forget_pointed(root, cx), cx), cx)
-            .flex()
+        let root = Self::find_keys(Self::keys(Self::forget_pointed(root, cx), cx), cx);
+        let body = div()
+            .id("markdown-body")
+            .test_support()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(self.blocks(page))
+            .child(
+                Scrollbar::vertical(&self.list)
+                    .id("markdown-scrollbar")
+                    .mode(ScrollbarMode::Always),
+            );
+        if let Some(guide) = &self.guide {
+            let reading = div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .bg(t.colors.surface)
+                .children(self.find.as_ref().map(|find| find_strip(&t, find)))
+                .child(body)
+                .into_any_element();
+            return root
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .size_full()
+                .child(guide.render(&t, self.title.clone(), self.note.clone(), reading, cx));
+        }
+        root.flex()
             .flex_col()
             .flex_1()
             .min_h_0()
@@ -315,28 +456,20 @@ impl Render for MarkdownView {
             .line_height(t.typography.line_height)
             .when(!self.is_preview, |root| root.child(header(&t, parts)))
             .children(self.find.as_ref().map(|find| find_strip(&t, find)))
-            .child(
-                div()
-                    .id("markdown-body")
-                    .test_support()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.blocks(page))
-                    .child(
-                        Scrollbar::vertical(&self.list)
-                            .id("markdown-scrollbar")
-                            .mode(ScrollbarMode::Always),
-                    ),
-            )
+            .child(body)
     }
 }
 
 pub(super) struct MarkdownBody(pub Entity<MarkdownView>);
 
 impl MarkdownBody {
-    pub(super) fn new(file: MarkdownFile, host: Host, cx: &mut App) -> Self {
-        Self(cx.new(|cx| MarkdownView::new(file, host, cx)))
+    pub(super) fn new_in(
+        file: MarkdownFile,
+        host: Host,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self(cx.new(|cx| MarkdownView::new_in(file, host, window, cx)))
     }
 
     #[cfg(test)]

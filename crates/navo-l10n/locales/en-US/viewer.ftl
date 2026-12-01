@@ -269,3 +269,75 @@ hex-edit-stamp-error = Cannot inspect file stamp: { $error }
 hex-edit-stamp-missing = Cannot verify file stamp before saving.
 hex-edit-cannot-save = Files cannot be saved here.
 hex-edit-save-failed = Could not save.
+
+# In-App User Guide (F1 / Shift+F1) shell, search, Quick Start cards, and Keyboard Cheat Sheet.
+guide-search-placeholder = Search guide & shortcuts…
+guide-search-label = Search user guide
+guide-search-clear = Clear search
+guide-search-count = { $count ->
+    [one] { $count } match
+   *[other] { $count } matches
+}
+guide-search-summary = Showing { $count ->
+    [one] { $count } match
+   *[other] { $count } matches
+} for “{ $query }”
+guide-search-empty-title = No matches found
+guide-search-empty-body = Try a different keyword or clear the search filter.
+guide-toc-heading = Chapters
+guide-toc-region = Guide chapters
+guide-toc-cheatsheet = Keyboard cheat sheet
+guide-cheatsheet-btn = Cheat sheet
+guide-cheatsheet-title = Keyboard cheat sheet
+guide-cheatsheet-lead = Compact shortcut reference for daily Navo workflows.
+guide-quickstart-heading = Quick start
+guide-qs-1-title = Navigate panes
+guide-qs-1-desc = Switch panes with Tab, open folders with Enter, and step up with Backspace.
+guide-qs-2-title = Mark & operate
+guide-qs-2-desc = Mark items with Space or Insert, copy with F5, move with F6, and undo with Ctrl+Z.
+guide-qs-3-title = Jump anywhere
+guide-qs-3-desc = Open Command Center with Ctrl+K for commands and files, or Alt+F7 to search inside files.
+guide-cheat-group-navigation = Navigation & Panes
+guide-cheat-group-tabs = Tabs & Path Bar
+guide-cheat-group-marking = Selecting & Marking
+guide-cheat-group-file-ops = File Ops & Safety Net
+guide-cheat-group-find = Command Center & Find
+guide-cheat-group-viewers = Viewer, Editor & Compare
+guide-cheat-switch-pane = Switch active pane
+guide-cheat-open-item = Open folder or launch file
+guide-cheat-parent = Parent folder
+guide-cheat-history = Back / Forward history
+guide-cheat-layout = Layout switcher
+guide-cheat-reload = Reload folder
+guide-cheat-new-tab = New tab
+guide-cheat-close-tab = Close tab
+guide-cheat-next-tab = Next / Previous tab
+guide-cheat-clone-tab = Clone tab to other pane
+guide-cheat-edit-path = Edit path as text
+guide-cheat-drives = Drive picker
+guide-cheat-copy-path = Copy full path
+guide-cheat-toggle-mark = Toggle mark on cursor
+guide-cheat-mark-step = Mark and step down
+guide-cheat-range-mark = Extend range mark
+guide-cheat-mark-all = Mark all / Unmark all
+guide-cheat-copy = Copy to target pane
+guide-cheat-move = Move to target pane
+guide-cheat-new-folder = New folder
+guide-cheat-rename = Rename / Multi-rename
+guide-cheat-delete = Delete to Trash / Bin
+guide-cheat-delete-perm = Permanent delete
+guide-cheat-undo = Undo last operation
+guide-cheat-command-center = Command Center
+guide-cheat-find-content = Search inside files
+guide-cheat-reveal = Reveal in parent folder
+guide-cheat-other-pane = Open hit in other pane
+guide-cheat-new-tab-hit = Open hit in new tab
+guide-cheat-clipboard = Clipboard history
+guide-cheat-view-file = View file (Text / Hex / Rich)
+guide-cheat-edit-file = Edit file / Switch to editor
+guide-cheat-find-viewer = Find in viewer
+guide-cheat-follow = Follow growing file (tail)
+guide-cheat-compare = Compare two panes
+guide-cheat-diff-change = Next / Previous diff change
+guide-cheat-git = Git repository menu
+guide-cheat-settings = Open Settings
