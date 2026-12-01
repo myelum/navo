@@ -6,12 +6,14 @@ use std::rc::Rc;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, Toggled, Window,
+    StatefulInteractiveElement, Styled, Toggled, Window, div, px,
 };
 
 use super::{KeyLayer, pill};
 use crate::FluentBuilder as _;
 use crate::tokens::Theme;
+
+const PIN_DOT_SIZE: f32 = 4.;
 
 /// Called with the pill's layer when the pill is clicked.
 pub type OnPin = Rc<dyn Fn(KeyLayer, &mut Window, &mut App)>;
@@ -21,6 +23,17 @@ pub type OnPin = Rc<dyn Fn(KeyLayer, &mut Window, &mut App)>;
 pub(super) struct Pins {
     pub(super) pinned: Option<KeyLayer>,
     pub(super) on_pin: Option<OnPin>,
+}
+
+/// Circular indicator shown inside a pinned modifier pill so pinned reads apart from held.
+fn pin_dot(t: &Theme, index: usize) -> impl IntoElement {
+    div()
+        .id(("fkey-mod-pin", index))
+        .test_support()
+        .flex_none()
+        .size(px(PIN_DOT_SIZE))
+        .rounded(t.radii.full)
+        .bg(t.surfaces.keycap_lit_label)
 }
 
 /// One pill per modifier, lit for the held or pinned layer; a button when `pins` has a handler.
@@ -56,6 +69,7 @@ pub(super) fn modifier_pills(t: &Theme, held: Option<KeyLayer>, pins: &Pins) -> 
                 })
                 .test_support()
                 .flex_none()
+                .gap(t.spacing.xs)
                 .px(t.spacing.md)
                 .text_size(t.typography.small)
                 .when(is_lit, |pill| {
@@ -67,6 +81,7 @@ pub(super) fn modifier_pills(t: &Theme, held: Option<KeyLayer>, pins: &Pins) -> 
                     pill.on_click(move |_, window, cx| on_pin(layer, window, cx))
                 })
                 .child(layer.name())
+                .when(is_pinned, |pill| pill.child(pin_dot(t, index)))
                 .into_any_element()
         })
         .collect()

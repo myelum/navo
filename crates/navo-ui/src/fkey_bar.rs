@@ -4,7 +4,7 @@
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, InteractiveElement,
+    Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, Hsla, InteractiveElement,
     IntoElement, Modifiers, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
@@ -23,6 +23,38 @@ const KEY_HEIGHT: f32 = 24.;
 const CHIP_HEIGHT: f32 = 18.;
 const CHIP_WIDTH: f32 = 24.;
 const DIMMED: f32 = 0.45;
+
+pub(crate) const DANGER_BG_ALPHA: f32 = 0.10;
+pub(crate) const DANGER_CHIP_BG_ALPHA: f32 = 0.16;
+pub(crate) const DANGER_EDGE_ALPHA: f32 = 0.45;
+pub(crate) const DANGER_ICON_INSET: f32 = 2.;
+
+/// Shared mark-tinted palette for permanent-delete keys (`Shift+F8` and `Shift+Del`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct DangerStyle {
+    pub bg: Hsla,
+    pub edge: Hsla,
+    pub chip_bg: Hsla,
+    pub fg: Hsla,
+}
+
+impl DangerStyle {
+    /// Derives the danger palette from `t.colors.mark`, keeping high-contrast edges solid.
+    #[must_use]
+    pub(crate) fn of(t: &Theme) -> Self {
+        let edge = if t.is_contrast {
+            t.colors.mark
+        } else {
+            t.colors.mark.opacity(DANGER_EDGE_ALPHA)
+        };
+        Self {
+            bg: t.colors.mark.opacity(DANGER_BG_ALPHA),
+            edge,
+            chip_bg: t.colors.mark.opacity(DANGER_CHIP_BG_ALPHA),
+            fg: t.colors.mark,
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KeyLayer {
@@ -170,7 +202,13 @@ fn pill(t: &Theme) -> Div {
         .whitespace_nowrap()
 }
 
-fn chip(t: &Theme, key: SharedString) -> Div {
+fn chip(t: &Theme, key: SharedString, is_danger: bool) -> Div {
+    let (bg, fg) = if is_danger {
+        let danger = DangerStyle::of(t);
+        (danger.chip_bg, danger.fg)
+    } else {
+        (t.surfaces.field, t.colors.accent_text)
+    };
     div()
         .flex()
         .flex_none()
@@ -180,11 +218,11 @@ fn chip(t: &Theme, key: SharedString) -> Div {
         .min_w(px(CHIP_WIDTH))
         .px(t.spacing.xs)
         .rounded(t.radii.full)
-        .bg(t.surfaces.field)
+        .bg(bg)
         .font_family(t.typography.mono_font.clone())
         .text_size(t.typography.small)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(t.colors.accent_text)
+        .text_color(fg)
         .child(key)
 }
 
@@ -209,18 +247,37 @@ struct LabelMotion {
     layer: Option<KeyLayer>,
 }
 
-fn warning_icon(t: &Theme) -> impl IntoElement {
-    icon(IconName::Trash, t.spacing.icon - px(2.), t.colors.mark)
+fn warning_icon(t: &Theme, id: Option<usize>) -> AnyElement {
+    let glyph = icon(
+        IconName::Trash,
+        t.spacing.icon - px(DANGER_ICON_INSET),
+        t.colors.mark,
+    );
+    match id {
+        Some(index) => div()
+            .id(("fkey-danger", index))
+            .test_support()
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(glyph)
+            .into_any_element(),
+        None => glyph.into_any_element(),
+    }
 }
 
-fn label_text(t: &Theme, text: SharedString, has_icon: bool) -> Div {
+fn label_text(t: &Theme, text: SharedString, is_danger: bool, danger_id: Option<usize>) -> Div {
     div()
         .flex()
         .items_center()
         .gap(t.spacing.xs)
         .min_w_0()
+        .when(is_danger, |d| {
+            d.text_color(DangerStyle::of(t).fg)
+                .font_weight(FontWeight::MEDIUM)
+                .child(warning_icon(t, danger_id))
+        })
         .child(div().min_w_0().truncate().child(text))
-        .when(has_icon, |d| d.child(warning_icon(t)))
 }
 
 fn sizer(t: &Theme, sizers: Sizers) -> Div {
@@ -234,7 +291,7 @@ fn sizer(t: &Theme, sizers: Sizers) -> Div {
             labels
                 .into_iter()
                 .enumerate()
-                .map(|(layer, text)| label_text(t, text, icon_in == Some(layer)).flex_none()),
+                .map(|(layer, text)| label_text(t, text, icon_in == Some(layer), None).flex_none()),
         )
 }
 
@@ -276,6 +333,7 @@ fn label_area(t: &Theme, cell: &Cell, shown: Div) -> AnyElement {
 
 fn cell(t: &Theme, cell: Cell) -> impl IntoElement {
     let is_dimmed = cell.label.is_empty();
+    let is_danger = cell.warning.is_some();
     let key = cell.key.clone();
     let spoken: SharedString = match (&cell.warning, is_dimmed) {
         (Some(warning), _) => format!("{key} {warning}").into(),
@@ -287,7 +345,7 @@ fn cell(t: &Theme, cell: Cell) -> impl IntoElement {
     } else {
         cell.label.clone()
     };
-    let shown = label_text(t, text, cell.warning.is_some());
+    let shown = label_text(t, text, is_danger, is_danger.then_some(cell.index));
     let area = label_area(t, &cell, shown);
     pill(t)
         .id(("fkey", cell.index))
@@ -299,11 +357,15 @@ fn cell(t: &Theme, cell: Cell) -> impl IntoElement {
         .gap(t.spacing.sm)
         .pl(t.spacing.xxs)
         .pr(t.spacing.sm)
+        .when(is_danger, |pill| {
+            let danger = DangerStyle::of(t);
+            pill.bg(danger.bg).border_color(danger.edge)
+        })
         .when(is_dimmed, |pill| pill.opacity(DIMMED))
         .when_some(cell.warning, |pill, warning| {
             pill.tooltip(move |window, cx| Tooltip::new(warning.clone()).build(window, cx))
         })
-        .child(chip(t, key))
+        .child(chip(t, key, is_danger))
         .child(area)
 }
 

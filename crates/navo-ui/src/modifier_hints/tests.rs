@@ -539,3 +539,54 @@ fn delete_for_good_uses_the_mark_colour_and_reads_at_aa() {
         assert!(ratio >= 4.5, "{mode:?} mark on sheet: {ratio}");
     }
 }
+
+fn composite_over(fg: gpui_kit::Hsla, bg: gpui_kit::Hsla) -> gpui_kit::Hsla {
+    let src = gpui_kit::Rgba::from(fg);
+    let dst = gpui_kit::Rgba::from(bg);
+    let a = src.a;
+    gpui_kit::Rgba {
+        r: src.r * a + dst.r * (1. - a),
+        g: src.g * a + dst.g * (1. - a),
+        b: src.b * a + dst.b * (1. - a),
+        a: 1.,
+    }
+    .into()
+}
+
+#[test]
+fn danger_tint_parity_reads_at_aa_in_both_themes() {
+    use crate::fkey_bar::DangerStyle;
+    use crate::tokens::{Mode, Theme, contrast_ratio};
+    let shift = layer_in(Keymap::builtin(), Combo::SHIFT);
+    let shift_del = shift
+        .groups
+        .iter()
+        .flat_map(|g| &g.entries)
+        .find(|e| e.command == "files.delete")
+        .expect("Shift+Del");
+    let shift_f8 = shift
+        .fkeys
+        .iter()
+        .find(|e| e.command == "files.delete")
+        .expect("Shift+F8");
+    for mode in [Mode::Light, Mode::Dark] {
+        let t = Theme::new(mode);
+        let danger = DangerStyle::of(&t);
+        assert_eq!(super::drawer::entry_color(&t, shift_del), danger.fg);
+        assert_eq!(super::drawer::entry_color(&t, shift_f8), danger.fg);
+        for (name, base, tint) in [
+            ("fkey pill", t.colors.rail, danger.bg),
+            ("fkey chip", t.colors.rail, danger.chip_bg),
+            ("ribbon row", t.surfaces.sheet, danger.bg),
+            ("ribbon cap", t.surfaces.field, t.surfaces.field),
+        ] {
+            let bg = if tint == base {
+                base
+            } else {
+                composite_over(tint, base)
+            };
+            let ratio = contrast_ratio(danger.fg, bg);
+            assert!(ratio >= 4.5, "{mode:?} {name}: {ratio:.2}");
+        }
+    }
+}

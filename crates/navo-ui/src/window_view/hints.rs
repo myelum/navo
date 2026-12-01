@@ -215,23 +215,36 @@ impl NavoWindow {
         (is_on && is_free).then_some(combo)
     }
 
-    fn hint_layer(&self, window: &Window, cx: &App) -> Option<Layer> {
+    /// Returns the active hint combo and whether it is pinned open rather than held.
+    fn active_hint_combo(&self, window: &Window) -> Option<(Combo, bool)> {
+        if self.workspace_keys.visible {
+            return None;
+        }
         let held = self
             .hints
             .hold
             .shown()
             .filter(|_| self.hints_fit(window))
             .filter(|_| !self.hints.buttons.is_any() || self.hints.keeps_open);
-        let combo = held
-            .or_else(|| self.pinned_combo())
-            .filter(|_| !self.workspace_keys.visible)?;
+        if let Some(combo) = held {
+            return Some((combo, false));
+        }
+        self.pinned_combo().map(|combo| (combo, true))
+    }
+
+    fn hint_layer_state(&self, window: &Window, cx: &App) -> Option<(Layer, bool)> {
+        let (combo, is_pinned) = self.active_hint_combo(window)?;
         let focus = self.focus.get(&self.browser.state().focused_pane())?;
         let is_handled = |spec: &CommandSpec| {
             spec.action
                 .and_then(|name| cx.build_action(name, None).ok())
                 .is_some_and(|action| window.is_action_available_in(action.as_ref(), focus))
         };
-        Some(layer_where(active(cx), combo, &is_handled))
+        Some((layer_where(active(cx), combo, &is_handled), is_pinned))
+    }
+
+    fn hint_layer(&self, window: &Window, cx: &App) -> Option<Layer> {
+        self.hint_layer_state(window, cx).map(|(layer, _)| layer)
     }
 
     /// Where the drawer sits: the window's width and whether the F-key bar shows.
@@ -255,7 +268,7 @@ impl NavoWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let layer = self.hint_layer(window, cx)?;
+        let (layer, is_pinned) = self.hint_layer_state(window, cx)?;
         let t = tokens::current(cx).clone();
         let key = active(cx)
             .keys_of("settings.toggle")
@@ -263,6 +276,7 @@ impl NavoWindow {
             .map(str::to_owned);
         let (this, pressed) = (cx.weak_entity(), cx.weak_entity());
         let drawer = HintsDrawer::new(layer, self.hint_fit(window, &t))
+            .pinned(is_pinned)
             .settings_key(key.as_deref())
             .on_turn_off(move |window, cx| {
                 let _ = this.update(cx, |view, cx| view.turn_off_hints(window, cx));

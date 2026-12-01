@@ -9,6 +9,7 @@ use gpui_kit::{Animation, AnimationExt, ElementId, RenderOnce, Role};
 
 use super::drawer_header::{HEADER_HEIGHT, TurnOffParts, header};
 use super::layer::{Entry, Group, Layer, Shape};
+use crate::fkey_bar::{DANGER_ICON_INSET, DangerStyle};
 use crate::prelude::*;
 use crate::primitives::{IconName, Tooltip, icon};
 use crate::tokens::{self, Theme};
@@ -53,6 +54,7 @@ impl Fit {
 pub struct HintsDrawer {
     layer: Layer,
     fit: Fit,
+    is_pinned: bool,
     turn_off: TurnOffParts,
 }
 
@@ -119,12 +121,20 @@ impl HintsDrawer {
         Self {
             layer,
             fit,
+            is_pinned: false,
             turn_off: TurnOffParts {
                 key: None,
                 on_click: None,
                 on_press: None,
             },
         }
+    }
+
+    /// Shows the quiet pinned indicator in the header while pinned open by a modifier pill.
+    #[must_use]
+    pub fn pinned(mut self, is_pinned: bool) -> Self {
+        self.is_pinned = is_pinned;
+        self
     }
 
     #[must_use]
@@ -169,29 +179,53 @@ pub(super) fn cap(t: &Theme, key: SharedString) -> Div {
         .child(key)
 }
 
+/// Key cap with danger border and mark colour when the bound command deletes permanently.
+fn entry_cap(t: &Theme, key: SharedString, is_danger: bool) -> Div {
+    cap(t, key).when(is_danger, |c| {
+        let danger = DangerStyle::of(t);
+        c.border_color(danger.edge).text_color(danger.fg)
+    })
+}
+
 /// The label colour: the mark colour for an entry that deletes for good.
 pub(super) fn entry_color(t: &Theme, entry: &Entry) -> Hsla {
     if entry.is_danger {
-        t.colors.mark
+        DangerStyle::of(t).fg
     } else {
         t.colors.text
     }
 }
 
-/// The short label, in the mark colour with a trash icon for a danger entry.
-fn label(t: &Theme, entry: &Entry) -> Div {
+/// The short label, in the mark colour with a leading trash icon for a danger entry.
+fn label(t: &Theme, entry: &Entry, danger_id: Option<SharedString>) -> Div {
     let color = entry_color(t, entry);
-    let trash = entry
-        .is_danger
-        .then(|| icon(IconName::Trash, t.spacing.icon - px(3.), t.colors.mark));
+    let trash = entry.is_danger.then(|| {
+        let glyph = icon(
+            IconName::Trash,
+            t.spacing.icon - px(DANGER_ICON_INSET),
+            t.colors.mark,
+        );
+        match danger_id {
+            Some(id) => div()
+                .id(id)
+                .test_support()
+                .flex()
+                .flex_none()
+                .items_center()
+                .child(glyph)
+                .into_any_element(),
+            None => glyph.into_any_element(),
+        }
+    });
     div()
         .flex()
         .items_center()
         .gap(t.spacing.xs)
         .min_w_0()
         .text_color(color)
-        .child(div().min_w_0().truncate().child(entry.short.clone()))
+        .when(entry.is_danger, |d| d.font_weight(FontWeight::MEDIUM))
         .children(trash)
+        .child(div().min_w_0().truncate().child(entry.short.clone()))
 }
 
 /// The accessible name: "Ctrl+C or Ctrl+Insert Copy to clipboard".
@@ -208,6 +242,9 @@ fn spoken(layer: &Layer, entry: &Entry) -> String {
 fn entry(t: &Theme, layer: &Layer, entry: &Entry, cap_width: f32) -> impl IntoElement + use<> {
     let full = entry.label.clone();
     let key = entry.keys.first().cloned().unwrap_or_default();
+    let danger_id = entry
+        .is_danger
+        .then(|| SharedString::from(format!("hint-danger-{}", entry.command)));
     div()
         .id(SharedString::from(format!("hint-{}", entry.command)))
         .role(Role::Label)
@@ -217,6 +254,12 @@ fn entry(t: &Theme, layer: &Layer, entry: &Entry, cap_width: f32) -> impl IntoEl
         .items_center()
         .gap(t.spacing.md)
         .h(t.spacing.row_height)
+        .when(entry.is_danger, |row| {
+            row.px(t.spacing.xs)
+                .mx(-t.spacing.xs)
+                .rounded(t.radii.sm)
+                .bg(DangerStyle::of(t).bg)
+        })
         .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
         .child(
             div()
@@ -224,9 +267,9 @@ fn entry(t: &Theme, layer: &Layer, entry: &Entry, cap_width: f32) -> impl IntoEl
                 .flex_none()
                 .justify_end()
                 .w(px(cap_width))
-                .child(cap(t, key)),
+                .child(entry_cap(t, key, entry.is_danger)),
         )
-        .child(label(t, entry).w(px(LABEL_WIDTH)))
+        .child(label(t, entry, danger_id).w(px(LABEL_WIDTH)))
 }
 
 fn group(t: &Theme, layer: &Layer, group: &Group, rows: usize) -> impl IntoElement + use<> {
@@ -293,13 +336,16 @@ fn fkey(t: &Theme, layer: &Layer, number: u8) -> impl IntoElement + use<> {
         .fkeys
         .iter()
         .find(|entry| entry.keys.first().is_some_and(|key| *key == name));
+    let is_danger = shown.is_some_and(|entry| entry.is_danger);
     let (cap_color, spoken) = match shown {
+        Some(entry) if entry.is_danger => (DangerStyle::of(t).fg, spoken(layer, entry)),
         Some(entry) => (t.colors.accent_text, spoken(layer, entry)),
         None => (
             t.colors.faint,
             format!("{}+{name} unused", layer.combo.name()),
         ),
     };
+    let danger_id = is_danger.then(|| SharedString::from(format!("hint-fkey-danger-{name}")));
     div()
         .id(SharedString::from(format!("hint-{name}")))
         .role(Role::Label)
@@ -312,12 +358,17 @@ fn fkey(t: &Theme, layer: &Layer, number: u8) -> impl IntoElement + use<> {
         .gap(t.spacing.sm)
         .min_w_0()
         .h(px(FROW_HEIGHT))
+        .when(is_danger, |cell| {
+            cell.px(t.spacing.xs)
+                .rounded(t.radii.sm)
+                .bg(DangerStyle::of(t).bg)
+        })
         .child(
-            cap(t, name.into())
+            entry_cap(t, name.into(), is_danger)
                 .min_w(px(FKEY_CAP_WIDTH))
                 .text_color(cap_color),
         )
-        .children(shown.map(|entry| label(t, entry)))
+        .children(shown.map(|entry| label(t, entry, danger_id)))
 }
 
 fn frow(t: &Theme, layer: &Layer) -> impl IntoElement + use<> {
@@ -372,7 +423,7 @@ impl RenderOnce for HintsDrawer {
             .shadow(t.shadows.up.clone())
             .text_size(t.typography.body)
             .text_color(t.colors.text)
-            .child(header(&t, &self.layer, self.turn_off))
+            .child(header(&t, &self.layer, self.is_pinned, self.turn_off))
             .child(body(&t, &self.layer, rows, is_calm))
             .children(frow);
         fade(&t, card, "modifier-hints-enter", is_calm)

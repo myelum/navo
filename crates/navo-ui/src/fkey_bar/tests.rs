@@ -434,3 +434,79 @@ fn right_slot_content_sits_in_the_reserved_pill_area(cx: &mut TestAppContext) {
     })
     .expect("window");
 }
+
+struct PinnedBar {
+    held: Option<KeyLayer>,
+    pinned: Option<KeyLayer>,
+}
+
+impl Render for PinnedBar {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let on_pin = std::rc::Rc::new(|_, _: &mut Window, _: &mut gpui_kit::App| {});
+        FKeyBar::new("fkeys", layer_keys(self.held.or(self.pinned)))
+            .layers(self.held.or(self.pinned), key_labels())
+            .pins(self.pinned, on_pin)
+            .warn(KeyLayer::Shift, 7, "Delete for good")
+    }
+}
+
+#[gpui_kit::test]
+fn a_pinned_modifier_pill_shows_its_pin_dot_while_held_alone_does_not(cx: &mut TestAppContext) {
+    let (window, view) = open_sized(cx, px(1280.), |_, _| PinnedBar {
+        held: Some(KeyLayer::Ctrl),
+        pinned: None,
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.within("fkeys");
+        assert_eq!(bar.find(("fkey-mod", 1usize)).selected(), Some(true));
+        for index in 0..3usize {
+            assert!(bar.try_find(("fkey-mod-pin", index)).is_none());
+        }
+    })
+    .expect("window");
+    view.update(cx, |bar, cx| {
+        bar.held = None;
+        bar.pinned = Some(KeyLayer::Ctrl);
+        cx.notify();
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.within("fkeys");
+        let pill = bar.find(("fkey-mod", 1usize)).bounds();
+        let dot = bar.find(("fkey-mod-pin", 1usize)).bounds();
+        assert!(dot.size.width > px(0.) && dot.size.height > px(0.));
+        assert!(dot.left() >= pill.left() && dot.right() <= pill.right());
+        assert!(bar.try_find(("fkey-mod-pin", 0usize)).is_none());
+        assert!(bar.try_find(("fkey-mod-pin", 2usize)).is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_warned_key_shows_its_danger_indicator_only_on_the_danger_layer(cx: &mut TestAppContext) {
+    let (window, view) = open_sized(cx, px(1280.), |_, _| PinnedBar {
+        held: None,
+        pinned: None,
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.within("fkeys");
+        assert!(bar.try_find(("fkey-danger", 7usize)).is_none());
+    })
+    .expect("window");
+    view.update(cx, |bar, cx| {
+        bar.held = Some(KeyLayer::Shift);
+        cx.notify();
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.within("fkeys");
+        let cell = bar.find(("fkey", 7usize)).bounds();
+        let glyph = bar.find(("fkey-danger", 7usize)).bounds();
+        assert!(glyph.size.width > px(0.) && glyph.size.height > px(0.));
+        assert!(glyph.left() >= cell.left() && glyph.right() <= cell.right());
+        assert!(bar.try_find(("fkey-danger", 3usize)).is_none());
+    })
+    .expect("window");
+}

@@ -615,6 +615,7 @@ ribbon-group-panes = Panes
 ribbon-group-files-and-panes = Files and panes
 ribbon-group-window = Window
 ribbon-group-workspaces = Workspaces
+ribbon-pinned = Pinned · Esc
 cmd-files-clipboard-copy-short = Copy
 cmd-files-clipboard-cut-short = Cut
 cmd-files-undo-short = Undo

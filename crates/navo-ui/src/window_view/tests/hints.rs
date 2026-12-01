@@ -349,3 +349,78 @@ fn a_pill_click_never_pins_while_hints_are_off(cx: &mut TestAppContext) {
     assert_eq!(drawer(cx, rig.window), None);
     assert_eq!(key_labels(cx, rig.window).1, [Some(false); 3]);
 }
+
+const SHIFT_MOD: Modifiers = Modifiers {
+    shift: true,
+    control: false,
+    alt: false,
+    platform: false,
+    function: false,
+};
+
+fn has_pin_dot(cx: &mut TestAppContext, window: AnyWindowHandle, index: usize) -> bool {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within("fkeys")
+            .try_find(("fkey-mod-pin", index))
+            .is_some()
+    })
+    .expect("window")
+}
+
+fn has_fkey_danger(cx: &mut TestAppContext, window: AnyWindowHandle, index: usize) -> bool {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within("fkeys")
+            .try_find(("fkey-danger", index))
+            .is_some()
+    })
+    .expect("window")
+}
+
+#[gpui_kit::test]
+fn pinning_a_pill_shows_the_pin_dot_and_ribbon_pinned_badge_until_unpinned(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig_with_hints(cx, HintsMode::All);
+    // Held alone: drawer opens without pin dot or pinned badge.
+    hold_open(cx, rig.window);
+    assert!(!has_pin_dot(cx, rig.window, 1));
+    assert!(!has_entry(cx, rig.window, "modifier-hints-pinned"));
+    hold(cx, rig.window, Modifiers::default());
+
+    // Pin Ctrl: pin dot on Ctrl pill + pinned badge & dot in ribbon header.
+    rig.click(cx, CTRL_PILL);
+    assert!(has_pin_dot(cx, rig.window, 1));
+    assert!(!has_pin_dot(cx, rig.window, 0));
+    assert!(has_entry(cx, rig.window, "modifier-hints-pinned"));
+    assert!(has_entry(cx, rig.window, "modifier-hints-pinned-dot"));
+    assert!(!has_fkey_danger(cx, rig.window, 7));
+
+    // Switch pin to Shift: pin dot moves to Shift + Shift+F8 & Shift+Del danger parity.
+    rig.click(cx, SHIFT_PILL);
+    assert!(has_pin_dot(cx, rig.window, 0));
+    assert!(!has_pin_dot(cx, rig.window, 1));
+    assert!(has_entry(cx, rig.window, "modifier-hints-pinned"));
+    assert!(has_fkey_danger(cx, rig.window, 7));
+    assert!(has_entry(cx, rig.window, "hint-danger-files.delete"));
+
+    // Escape clears pin dot, pinned badge, and danger Shift layer.
+    rig.press(cx, "escape");
+    assert!(!has_pin_dot(cx, rig.window, 0));
+    assert_eq!(drawer(cx, rig.window), None);
+    assert!(!has_fkey_danger(cx, rig.window, 7));
+}
+
+#[gpui_kit::test]
+fn shift_f8_in_the_hidden_bar_f_row_has_danger_parity_with_shift_del(cx: &mut TestAppContext) {
+    let values = Values::default().with(&Change::modifier_hints(HintsMode::All));
+    let rig = rig_on(cx, values, None);
+    hold(cx, rig.window, SHIFT_MOD);
+    wait(cx, 400);
+    assert!(has_entry(cx, rig.window, "hint-danger-files.delete"));
+    assert!(has_entry(cx, rig.window, "hint-fkey-danger-F8"));
+    assert!(!has_entry(cx, rig.window, "hint-fkey-danger-F4"));
+}

@@ -13,6 +13,7 @@ use crate::tokens::Theme;
 pub(super) const HEADER_HEIGHT: f32 = 24.;
 const CHIP_HEIGHT: f32 = 22.;
 const SEPARATOR_HEIGHT: f32 = 16.;
+const PIN_DOT_SIZE: f32 = 5.;
 
 /// Turn off's shortcut (for its accessible name) and its click and press handlers.
 pub(super) struct TurnOffParts {
@@ -129,8 +130,34 @@ fn turn_off(t: &Theme, parts: TurnOffParts) -> impl IntoElement {
         .when_some(shortcut, |button, keys| button.aria_keyshortcuts(keys))
 }
 
-/// The header row: held keys, count, combo hints, then a separator and Turn off at the right.
-pub(super) fn header(t: &Theme, layer: &Layer, parts: TurnOffParts) -> Div {
+/// Quiet status indicator shown while the card is pinned open by a modifier pill.
+fn pinned_badge(t: &Theme) -> impl IntoElement {
+    let label: SharedString = navo_l10n::tr("ribbon-pinned").into();
+    div()
+        .id("modifier-hints-pinned")
+        .role(Role::Label)
+        .aria_label(label.clone())
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(t.spacing.xs)
+        .text_size(t.typography.tiny)
+        .text_color(t.colors.muted)
+        .child(
+            div()
+                .id("modifier-hints-pinned-dot")
+                .test_support()
+                .flex_none()
+                .size(px(PIN_DOT_SIZE))
+                .rounded(t.radii.full)
+                .bg(t.colors.accent),
+        )
+        .child(label)
+}
+
+/// The header row: held keys, count, combo hints, optional pinned badge, separator and Turn off.
+pub(super) fn header(t: &Theme, layer: &Layer, is_pinned: bool, parts: TurnOffParts) -> Div {
     let text = (!layer.is_empty()).then(|| {
         let summary = summary(layer);
         div()
@@ -153,6 +180,7 @@ pub(super) fn header(t: &Theme, layer: &Layer, parts: TurnOffParts) -> Div {
         .children(text)
         .children(combo_hints(t, layer))
         .child(div().flex_1())
+        .when(is_pinned, |row| row.child(pinned_badge(t)))
         .child(div().w(px(1.)).h(px(SEPARATOR_HEIGHT)).bg(t.colors.line))
         .child(turn_off(t, parts))
 }
