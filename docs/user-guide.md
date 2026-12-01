@@ -14,6 +14,7 @@ This guide is for people who try Navo for the first time. You do not need to kno
 - [Clipboard history](#clipboard-history)
 - [Git](#git)
 - [Compare](#compare)
+- [Built-in terminal](#built-in-terminal)
 - [Settings and themes](#settings-and-themes)
 - [Installing and uninstalling](#installing-and-uninstalling)
 - [Updates](#updates)
@@ -196,9 +197,21 @@ icon = "lucide:archive"
 
 ### Searching inside files
 
-Press `Alt+F7` to search for text inside the files of the current folder. This opens the Content mode of the command center. You can also type your text in Content mode with `Tab`.
+Press `Alt+F7` to search inside files in the current folder, or switch `Ctrl+K` to Content mode with `Tab`. Press `Ctrl+Enter` to open the search as a tab in the **Find Results** window.
 
-Inside a Git repository, the search skips files and folders that `.gitignore` ignores. Add `git:off` to search them too.
+Inside a Git repository, the search skips ignored files. Add `git:off` to include them. Useful tokens:
+
+- `name:*.rs;!target*` or `name:/regex/` filters file names.
+- `in:"C:\folder"` searches one or more folders; `depth:N` limits subfolder depth.
+- `word:on`, `case:on`, `not:on`, `hex:4D5A`, `enc:utf8,utf16,ansi,dos`, `docs:on` (Word, Excel, PowerPoint, OpenDocument, EPUB), and `mod:7d`.
+
+In the **Find Results** window (`Ctrl+Shift+J` switches focus between Navo and the window):
+
+- `Enter` reveals the file in Navo; `Shift+Enter` reveals and focuses Navo; `Ctrl+U` swaps the target pane.
+- `Space` marks files; `F3` views at the matched line; `F5` copies and `F6` moves marked files; `Ctrl+Shift+Enter` opens the search as a pane tab.
+- `Ctrl+T` opens a new tab, `Ctrl+W` closes one, `Ctrl+L` edits the query, `Alt+G` switches Folders/Flat, `Alt+H` toggles hit lines, and `Ctrl+S` saves the search or a file snapshot.
+
+To open a tabbed **Classic Find** dialog (`General`, `Text`, `Filters`, `Saved`) on `Alt+F7`, change **Settings** → **Search** → **Alt+F7 opens** to **Classic**.
 
 ### Recently deleted
 
@@ -442,6 +455,25 @@ The hex view for binary files never wraps and never scrolls sideways.
 ### The Stream
 
 Press `Alt+F` to see every difference under the current folder as cards in one scroll. Text cards show syntax colours. `Alt+Z` wraps their long lines. Cards never scroll sideways. Press `Enter` on a card to open its file diff.
+
+## Built-in terminal
+
+The built-in terminal is an optional module. Turn it on in **Settings** → **Modules** → **Terminal** (no restart needed), then customise appearance and shells in **Settings** → **Terminal**.
+
+| Key | What it does |
+| --- | --- |
+| `Ctrl+\`` | Show, focus, or hide the terminal |
+| `Ctrl+Shift+M` | Move sessions between bottom drawer, side panel, and pop-out window |
+| `Ctrl+Shift+H` | Sync the shell to the active pane's folder (when at an idle prompt) |
+| `Ctrl+Shift+Enter` | Insert the selected file or folder path (quoted, without pressing Enter) |
+| `Ctrl+Shift+T` / `Ctrl+Shift+W` | New session tab / close session tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous session tab |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy / bracketed paste (`Ctrl+C` also copies when text is selected) |
+| `Ctrl+Up` / `Ctrl+Down` | Jump to the previous / next command block |
+| `Ctrl+Shift+O` | Copy the current command block's output |
+| `Ctrl+Shift+F` | Find in terminal scrollback (`Alt+C` case, `Alt+R` regex, `F3`/`Shift+F3` next/prev) |
+
+With the module off, `Ctrl+\`` offers quick buttons to turn it on or launch your external terminal.
 
 ## Settings and themes
 
