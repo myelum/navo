@@ -278,7 +278,30 @@ settings-index-state-help = What the index service is doing now. It checks again
 settings-index-state-not-running = Not running
 settings-index-state-building = Building
 settings-index-state-updating = Updating
+settings-index-state-behind = Catching up
+settings-index-state-behind-lag = Catching up · { $lag } behind
+settings-index-state-rebuild-waiting-label = Rebuild waiting
+settings-index-state-rebuild-waiting = Rebuild in { $minutes } min. The drive changed in a way the index cannot follow.
+settings-index-state-stale-label = Not updating
+settings-index-state-stale = Not updating: { $error }. Search still works on the last index.
+settings-index-state-stale-unknown = unknown error
 settings-index-state-ready = Ready
+settings-index-building-percent = { $percent } %
+settings-index-building-estimate = { $percent } % · about { $total } files
+settings-index-building-files = Building · about { $total } files
+settings-index-last-build = Last full build { $age } · { $builds ->
+    [one] { $builds } build since start
+   *[other] { $builds } builds since start
+}
+settings-index-builds-since-start = { $builds ->
+    [one] { $builds } build since start
+   *[other] { $builds } builds since start
+}
+settings-index-age-just-now = just now
+settings-index-age-seconds = { $count } s ago
+settings-index-age-minutes = { $count } min ago
+settings-index-age-hours = { $count } h ago
+settings-index-age-days = { $count } d ago
 settings-index-current = Working on { $root }
 settings-index-files = { $files ->
     [one] 1 file

@@ -38,19 +38,19 @@ pub(super) fn fetch(
     ] {
         match ask(terms, 1) {
             PipeAnswer::Replied(reply) => {
-                status = Some(reply.status);
+                status = Some((reply.status, reply.status_detail));
                 break;
             }
             PipeAnswer::Absent => return Some(IndexProgress::default()),
             PipeAnswer::Silent => {}
         }
     }
-    let status = status?;
+    let (status, detail) = status?;
     let memory = match ask(vec![QueryTerm::MemoryV1], 2) {
         PipeAnswer::Replied(reply) => reply.memory,
         PipeAnswer::Silent | PipeAnswer::Absent => None,
     };
-    let progress = IndexProgress::of(Some(&status), memory.as_ref());
+    let progress = IndexProgress::of_detail(Some(&status), detail.as_deref(), memory.as_ref());
     let roots = root_totals(totals, &progress.roots());
     Some(progress.with_totals(&roots))
 }
@@ -339,6 +339,47 @@ mod tests {
             Err(PipeError::Io(std::io::ErrorKind::TimedOut.into()))
         }));
         assert!(fetch(&queries, &no_folder_totals(), &options()).is_none());
+    }
+
+    #[test]
+    fn status_v2_detail_reaches_the_settings_view() {
+        let (queries, _) = pipe(Box::new(|query| {
+            if query.request.terms == vec![QueryTerm::StatusV2] {
+                Ok(Reply {
+                    status: Status {
+                        volumes: vec![VolumeStatus {
+                            root: "C:".into(),
+                            entries: 100,
+                            progress: None,
+                            errors: Vec::new(),
+                            total_files: Some(2_600_000),
+                        }],
+                    },
+                    status_detail: Some(vec![navo_index::pipe::VolumeDetail {
+                        state: navo_index::pipe::VolumeState::Building,
+                        total_files: Some(2_600_000),
+                        lag_bytes: 0,
+                        rebuild_in_s: None,
+                        full_builds: 1,
+                        last_full_build_age_s: Some(3 * 3600),
+                    }]),
+                    ..Reply::default()
+                })
+            } else if query.request.terms == vec![QueryTerm::MemoryV1] {
+                Ok(memory(2048))
+            } else {
+                panic!("unexpected query: {:?}", query.request.terms);
+            }
+        }));
+        let view = fetch(&queries, &no_folder_totals(), &options()).unwrap();
+        assert_eq!(view.state(), IndexState::Building);
+        assert_eq!(view.volumes[0].total_files, Some(2_600_000));
+        assert_eq!(view.volumes[0].full_builds, 1);
+        assert_eq!(view.volumes[0].last_full_build_age_s, Some(3 * 3600));
+        assert_eq!(
+            view.build_summary_text().as_deref(),
+            Some("Last full build 3 h ago · 1 build since start")
+        );
     }
 
     #[test]

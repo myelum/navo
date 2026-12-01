@@ -17,16 +17,18 @@ fn dot_color(t: &Theme, state: IndexState) -> Hsla {
     match state {
         IndexState::Ready => t.colors.ok,
         IndexState::Building | IndexState::Updating => t.colors.accent,
+        IndexState::Behind | IndexState::RebuildWaiting => t.colors.warn,
+        IndexState::Stale => t.colors.mark,
         IndexState::NotRunning => t.colors.muted,
     }
 }
 
-fn state_chip(t: &Theme, state: IndexState) -> Div {
+fn state_chip(t: &Theme, state: IndexState, text: SharedString) -> Div {
     div()
         .flex()
-        .flex_none()
         .items_center()
         .gap(t.spacing.sm)
+        .min_w_0()
         .text_size(t.typography.small)
         .child(
             div()
@@ -35,7 +37,7 @@ fn state_chip(t: &Theme, state: IndexState) -> Div {
                 .rounded(t.radii.full)
                 .bg(dot_color(t, state)),
         )
-        .child(state.text())
+        .child(div().min_w_0().child(text))
 }
 
 fn muted(t: &Theme, text: impl Into<SharedString>) -> Div {
@@ -65,10 +67,11 @@ fn count_text(entries: u64, split: Option<Split>) -> String {
 
 fn state_row(t: &Theme, progress: &IndexProgress) -> AnyElement {
     let state = progress.state();
-    let chip = state_chip(t, state)
+    let chip_text = progress.chip_text();
+    let chip = state_chip(t, state, chip_text.clone())
         .id("settings-index-state")
         .role(Role::Status)
-        .aria_label(state.text())
+        .aria_label(chip_text)
         .test_support();
     let mut controls = vec![chip.into_any_element()];
     if let Some(current) = progress.current() {
@@ -85,6 +88,15 @@ fn state_row(t: &Theme, progress: &IndexProgress) -> AnyElement {
         ("settings-index-state", "settings-index-state-help"),
         controls,
     )
+    .when_some(progress.build_summary_text(), |row, summary| {
+        row.child(
+            muted(t, summary.clone())
+                .id("settings-index-last-build")
+                .role(Role::Note)
+                .aria_label(summary)
+                .test_support(),
+        )
+    })
     .into_any_element()
 }
 
@@ -161,6 +173,12 @@ fn bar(t: &Theme, index: usize, percent: u8) -> impl IntoElement + use<> {
 
 fn volume_row(t: &Theme, index: usize, volume: &VolumeProgress) -> AnyElement {
     let files = count_text(volume.entries, volume.split);
+    let chip_text = volume.chip_text();
+    let chip = state_chip(t, volume.state, chip_text.clone())
+        .id(("settings-index-volume-state", index))
+        .role(Role::Status)
+        .aria_label(chip_text)
+        .test_support();
     let title = div()
         .flex()
         .items_center()
@@ -168,10 +186,11 @@ fn volume_row(t: &Theme, index: usize, volume: &VolumeProgress) -> AnyElement {
         .gap(t.spacing.lg)
         .child(
             div()
+                .flex_none()
                 .font_weight(FontWeight::MEDIUM)
                 .child(volume.root.clone()),
         )
-        .child(state_chip(t, volume.state));
+        .child(chip);
     let meter = div()
         .flex()
         .items_center()
@@ -194,6 +213,9 @@ fn volume_row(t: &Theme, index: usize, volume: &VolumeProgress) -> AnyElement {
         .py(t.spacing.md)
         .child(title)
         .child(meter)
+        .when_some(volume.build_summary_text(), |card, summary| {
+            card.child(muted(t, summary))
+        })
         .into_any_element()
 }
 
@@ -211,4 +233,154 @@ pub(super) fn progress_block(t: &Theme, progress: &IndexProgress) -> Vec<AnyElem
             .map(|(index, volume)| volume_row(t, index, volume)),
     );
     block
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{Context, Render, Role, TestAppContext, Window};
+    use navo_index::pipe::{Status, VolumeDetail, VolumeState, VolumeStatus};
+
+    use super::*;
+    use crate::test_window::open;
+
+    struct Host {
+        progress: IndexProgress,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = crate::tokens::current(cx);
+            div()
+                .flex()
+                .flex_col()
+                .children(progress_block(t, &self.progress))
+        }
+    }
+
+    fn render_and_check(
+        cx: &mut TestAppContext,
+        progress: IndexProgress,
+    ) -> (String, Option<String>) {
+        let (window, _) = open(cx, |_, _| Host { progress });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let chip = window
+                .try_find("settings-index-state")
+                .expect("state chip must be rendered");
+            assert_eq!(chip.role(), Some(Role::Status));
+            let label = chip
+                .label()
+                .expect("state chip must carry aria label")
+                .to_owned();
+            let vol_chip = window
+                .try_find(("settings-index-volume-state", 0usize))
+                .expect("volume chip must be rendered");
+            assert_eq!(vol_chip.role(), Some(Role::Status));
+            assert_eq!(vol_chip.label(), Some(label.as_str()));
+            let last_build = window
+                .try_find("settings-index-last-build")
+                .and_then(|node| node.label().map(str::to_owned));
+            (label, last_build)
+        })
+        .expect("render host")
+    }
+
+    #[gpui_kit::test]
+    fn settings_index_page_renders_all_six_states_and_last_full_build(cx: &mut TestAppContext) {
+        let cases = [
+            (
+                VolumeStatus {
+                    root: "C:".into(),
+                    entries: 100,
+                    ..VolumeStatus::default()
+                },
+                VolumeDetail {
+                    state: VolumeState::Ready,
+                    full_builds: 1,
+                    last_full_build_age_s: Some(3 * 3600),
+                    ..VolumeDetail::default()
+                },
+                "Ready",
+                Some("Last full build 3 h ago · 1 build since start"),
+            ),
+            (
+                VolumeStatus {
+                    root: "C:".into(),
+                    progress: Some(34),
+                    total_files: Some(2_600_000),
+                    ..VolumeStatus::default()
+                },
+                VolumeDetail {
+                    state: VolumeState::Building,
+                    total_files: Some(2_600_000),
+                    ..VolumeDetail::default()
+                },
+                "34 % · about 2.6 M files",
+                None,
+            ),
+            (
+                VolumeStatus {
+                    root: "C:".into(),
+                    progress: Some(100),
+                    ..VolumeStatus::default()
+                },
+                VolumeDetail {
+                    state: VolumeState::Updating,
+                    ..VolumeDetail::default()
+                },
+                "Updating",
+                None,
+            ),
+            (
+                VolumeStatus {
+                    root: "C:".into(),
+                    ..VolumeStatus::default()
+                },
+                VolumeDetail {
+                    state: VolumeState::Behind,
+                    lag_bytes: 0,
+                    ..VolumeDetail::default()
+                },
+                "Catching up",
+                None,
+            ),
+            (
+                VolumeStatus {
+                    root: "C:".into(),
+                    ..VolumeStatus::default()
+                },
+                VolumeDetail {
+                    state: VolumeState::RebuildWaiting,
+                    rebuild_in_s: Some(360),
+                    ..VolumeDetail::default()
+                },
+                "Rebuild in 6 min. The drive changed in a way the index cannot follow.",
+                None,
+            ),
+            (
+                VolumeStatus {
+                    root: "C:".into(),
+                    errors: vec!["updating volume index: access denied".into()],
+                    ..VolumeStatus::default()
+                },
+                VolumeDetail {
+                    state: VolumeState::Stale,
+                    ..VolumeDetail::default()
+                },
+                "Not updating: access denied. Search still works on the last index.",
+                None,
+            ),
+        ];
+
+        for (vol_status, detail, expected_chip, expected_last) in cases {
+            let status = Status {
+                volumes: vec![vol_status],
+            };
+            let progress = IndexProgress::of_detail(Some(&status), Some(&[detail]), None);
+            let (label, last_build) = render_and_check(cx, progress);
+            assert_eq!(label, expected_chip);
+            assert_eq!(last_build.as_deref(), expected_last);
+        }
+    }
 }
