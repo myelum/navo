@@ -201,10 +201,28 @@ fn bad_token_banner_shows_error_and_ctrl_l_edit_above_visible_results(cx: &mut T
     .expect("find window");
 }
 
+fn abs_root(name: &str) -> String {
+    if cfg!(windows) {
+        format!(r"C:\{name}")
+    } else {
+        format!("/{name}")
+    }
+}
+
+fn abs_sub(root: &str, sub: &str) -> String {
+    if cfg!(windows) {
+        format!(r"C:\{root}\{sub}")
+    } else {
+        format!("/{root}/{sub}")
+    }
+}
+
 #[gpui_kit::test]
 fn unreachable_folders_banner_lists_roots_and_searches_the_rest(cx: &mut TestAppContext) {
     let rig = rig(cx);
-    let id = rig.add_tab(cx, "needle in:/good in:/missing");
+    let good = abs_root("good");
+    let missing = abs_root("missing");
+    let id = rig.add_tab(cx, &format!("needle in:{good} in:{missing}"));
     rig.push_sample(cx, id, 0);
     rig.view.update(cx, |view, cx| {
         view.find.book().update(cx, |book, cx| {
@@ -212,7 +230,7 @@ fn unreachable_folders_banner_lists_roots_and_searches_the_rest(cx: &mut TestApp
                 .expect("tab")
                 .unreachable
                 .push(UnreachableRoot::Unresolved {
-                    within: "/missing".into(),
+                    within: missing.clone(),
                     error: "Folder not found".into(),
                 });
             cx.notify();
@@ -225,9 +243,7 @@ fn unreachable_folders_banner_lists_roots_and_searches_the_rest(cx: &mut TestApp
         let banner = window.find("find-state-unreachable");
         assert!(banner.visible());
         assert!(
-            banner
-                .label()
-                .is_some_and(|label| label.contains("/missing")),
+            banner.label().is_some_and(|label| label.contains(&missing)),
             "expected unreachable path in {:?}",
             banner.label()
         );
@@ -242,7 +258,7 @@ fn unreachable_folders_banner_lists_roots_and_searches_the_rest(cx: &mut TestApp
         .walk_rx
         .recv_timeout(Duration::from_secs(2))
         .expect("search the rest restarts walk");
-    assert_eq!(root.as_str(), "/good");
+    assert_eq!(root.as_str(), good);
     let remaining_within = rig.view.read_with(cx, |view, cx| {
         view.find
             .book()
@@ -253,7 +269,7 @@ fn unreachable_folders_banner_lists_roots_and_searches_the_rest(cx: &mut TestApp
             .within
             .clone()
     });
-    assert_eq!(remaining_within, vec!["/good".to_owned()]);
+    assert_eq!(remaining_within, vec![good]);
 }
 
 #[gpui_kit::test]
@@ -435,10 +451,14 @@ fn multi_root_search_shows_root_folder_paths_unreachable_banner_and_partial_summ
     use navo_fs::find::FindError;
 
     let rig = rig(cx);
+    let good = abs_root("good");
+    let good_sub = abs_sub("good", "sub");
+    let missing = abs_root("missing");
+    let missing_for_walk = missing.clone();
     rig.view.update(cx, |view, _| {
         view.command_center.content_source =
-            ContentSource::with_walk(Arc::new(|root, _, _, sink| {
-                if root.as_str() == "/missing" {
+            ContentSource::with_walk(Arc::new(move |root, _, _, sink| {
+                if root.as_str() == missing_for_walk {
                     return Err(FindError::Invalid("Folder not found".into()));
                 }
                 let progress = FindProgress {
@@ -456,7 +476,7 @@ fn multi_root_search_shows_root_folder_paths_unreachable_banner_and_partial_summ
             }));
     });
 
-    let id = rig.add_tab(cx, "needle in:/good in:/missing");
+    let id = rig.add_tab(cx, &format!("needle in:{good} in:{missing}"));
     run_tab_until_done(&rig, cx, id);
 
     let find = rig.open_find(cx);
@@ -465,14 +485,18 @@ fn multi_root_search_shows_root_folder_paths_unreachable_banner_and_partial_summ
         let banner = window.find("find-state-unreachable");
         assert!(banner.visible());
         assert!(
-            banner
-                .label()
-                .is_some_and(|label| label.contains("/missing")),
-            "expected /missing in unreachable banner: {:?}",
+            banner.label().is_some_and(|label| label.contains(&missing)),
+            "expected {missing} in unreachable banner: {:?}",
             banner.label()
         );
-        assert_eq!(window.find(("find-row", 0usize)).label(), Some("/good"));
-        assert_eq!(window.find(("find-row", 3usize)).label(), Some("/good/sub"));
+        assert_eq!(
+            window.find(("find-row", 0usize)).label(),
+            Some(good.as_str())
+        );
+        assert_eq!(
+            window.find(("find-row", 3usize)).label(),
+            Some(good_sub.as_str())
+        );
         assert_eq!(
             window.find("find-summary-text").label(),
             Some("3 hits in 2 files · 5 files searched · 2 folders · 1 unreachable")
@@ -484,10 +508,15 @@ fn multi_root_search_shows_root_folder_paths_unreachable_banner_and_partial_summ
 #[gpui_kit::test]
 fn two_healthy_roots_prefix_matching_subfolders_once_and_sum_summary(cx: &mut TestAppContext) {
     let rig = rig(cx);
+    let root_a = abs_root("root_a");
+    let root_b = abs_root("root_b");
+    let root_a_sub = abs_sub("root_a", "sub");
+    let root_b_sub = abs_sub("root_b", "sub");
+    let root_a_for_walk = root_a.clone();
     rig.view.update(cx, |view, _| {
         view.command_center.content_source =
-            ContentSource::with_walk(Arc::new(|root, _, _, sink| {
-                let (file_name, hits, scanned) = if root.as_str() == "/root_a" {
+            ContentSource::with_walk(Arc::new(move |root, _, _, sink| {
+                let (file_name, hits, scanned) = if root.as_str() == root_a_for_walk {
                     ("sub/a.rs", 2u32, 4u64)
                 } else {
                     ("sub/b.rs", 3u32, 6u64)
@@ -507,7 +536,7 @@ fn two_healthy_roots_prefix_matching_subfolders_once_and_sum_summary(cx: &mut Te
             }));
     });
 
-    let id = rig.add_tab(cx, "needle in:/root_a in:/root_b");
+    let id = rig.add_tab(cx, &format!("needle in:{root_a} in:{root_b}"));
     run_tab_until_done(&rig, cx, id);
 
     let find = rig.open_find(cx);
@@ -516,12 +545,12 @@ fn two_healthy_roots_prefix_matching_subfolders_once_and_sum_summary(cx: &mut Te
         assert!(window.try_find("find-state-unreachable").is_none());
         assert_eq!(
             window.find(("find-row", 0usize)).label(),
-            Some("/root_a/sub")
+            Some(root_a_sub.as_str())
         );
         assert_eq!(window.find(("find-row", 1usize)).label(), Some("a.rs"));
         assert_eq!(
             window.find(("find-row", 4usize)).label(),
-            Some("/root_b/sub")
+            Some(root_b_sub.as_str())
         );
         assert_eq!(window.find(("find-row", 5usize)).label(), Some("b.rs"));
         assert_eq!(

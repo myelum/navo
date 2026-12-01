@@ -158,11 +158,16 @@ fn zsh_hook_uses_private_zdotdir_and_precmd() {
 fn fish_hook_sources_temp_file_and_wraps_fish_prompt() {
     let hook = hook_for(ShellKind::Fish, &[]);
     let path = init_path(&hook);
+    let escaped = path
+        .display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'");
     assert_eq!(
         hook.args(),
         [
             String::from("--init-command"),
-            format!("source '{}'", path.display())
+            format!("source '{escaped}'")
         ]
     );
     let expected = format!(

@@ -549,11 +549,8 @@ fn trim_trailing_sep(s: &str, windows: bool) -> &str {
 }
 
 fn same_folder(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
     let (Some(a), Some(b)) = (a.to_str(), b.to_str()) else {
-        return false;
+        return a == b;
     };
     let windows = is_windows_path(a) || is_windows_path(b);
     let (a, b) = (trim_trailing_sep(a, windows), trim_trailing_sep(b, windows));
