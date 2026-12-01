@@ -11,7 +11,8 @@ use crate::tokens::{self, Theme};
 use crate::window_view::viewer::view_menu::view_button;
 use crate::window_view::viewer::{
     ActualSize, CopyColourHex, CopyColourOklch, CopyColourRgb, CopyImage, FitImage, IMAGE_CONTEXT,
-    RowDown, RowUp, ScrollLeft, ScrollRight, ToggleEyedropper, ToggleInfo, ZoomIn, ZoomOut,
+    RowDown, RowUp, ScrollLeft, ScrollRight, ToggleEyedropper, ToggleInfo, ToggleSvgSource, ZoomIn,
+    ZoomOut,
 };
 
 const NO_EXIF: &str = "No EXIF data in this file.";
@@ -89,6 +90,19 @@ impl ImageView {
                     .font_family(t.typography.numbers_font.clone())
                     .font_features(t.typography.numbers_font_features.clone()),
             )
+            .when(self.has_svg_source(), |row| {
+                row.child(
+                    IconButton::new(
+                        "image-svg-source-toggle",
+                        IconName::CodeXml,
+                        navo_l10n::tr("viewer-image-svg-source-tooltip"),
+                    )
+                    .selected(self.is_svg_source_shown())
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ToggleSvgSource), cx);
+                    }),
+                )
+            })
             .child(
                 IconButton::new("image-info-toggle", IconName::Info, "Details (I)")
                     .selected(self.info)
@@ -138,6 +152,9 @@ impl ImageView {
             .on_action(cx.listener(|view, _: &ScrollRight, _, cx| view.pan_step(-1., 0., cx)))
             .on_action(cx.listener(|view, _: &RowUp, _, cx| view.pan_step(0., 1., cx)))
             .on_action(cx.listener(|view, _: &RowDown, _, cx| view.pan_step(0., -1., cx)))
+            .on_action(cx.listener(|view, _: &ToggleSvgSource, window, cx| {
+                view.toggle_svg_source(window, cx);
+            }))
     }
 
     /// Binds the eyedropper toggle and its three copy actions on the image root.
@@ -174,6 +191,7 @@ impl Render for ImageView {
                     .flex_1()
                     .min_h_0()
                     .child(self.stage(&t, cx))
+                    .children(self.svg_source_panel(&t))
                     .when(self.info, |row| row.child(self.info_panel(&t))),
             )
             .children(self.colour_line(&t, cx))

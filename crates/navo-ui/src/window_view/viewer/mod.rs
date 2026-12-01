@@ -69,8 +69,8 @@ pub(in crate::window_view) use keys::{
     OpenGoTo, OpenReplace, PreviousBookmark, PreviousFile, ReplaceAll, RightDrawer, SaveFile,
     ShowHex, ShowLineEnds, ShowMenu, ShowRich, ShowText, SpaceKey, ToggleBookmark, ToggleCharts,
     ToggleEyedropper, ToggleFollow, ToggleInfo, ToggleLineNumbers, ToggleMemoryStrip,
-    ToggleOpensInspector, TogglePreview, ToggleRegex, ToggleRowBars, ToggleUsageBars,
-    ToggleWhoUses, ViewMenu, ZoomIn, ZoomOut,
+    ToggleOpensInspector, TogglePreview, ToggleRegex, ToggleRowBars, ToggleSvgSource,
+    ToggleUsageBars, ToggleWhoUses, ViewMenu, ZoomIn, ZoomOut,
 };
 pub(in crate::window_view) use keys::{
     Back, BackspaceKey, KeepViewDefault, ResetView, ToggleSoftWrap,

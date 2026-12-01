@@ -360,6 +360,7 @@ image.eyedropper | Turn the eyedropper on or off | Image
 image.copy_hex | Copy colour as Hex | Image
 image.copy_rgb | Copy colour as RGB | Image
 image.copy_oklch | Copy colour as OKLCH | Image
+image.toggle_svg_source | Show or hide SVG source | Image
 image.copy_path | Copy path | Image
 space.next_part | Move focus to the next part: table, memory strips, treemap | Space
 space.previous_part | Move focus to the previous part | Space

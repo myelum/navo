@@ -344,6 +344,7 @@ cmd-image-eyedropper = Turn the eyedropper on or off
 cmd-image-copy-hex = Copy colour as Hex
 cmd-image-copy-rgb = Copy colour as RGB
 cmd-image-copy-oklch = Copy colour as OKLCH
+cmd-image-toggle-svg-source = Show or hide SVG source
 cmd-tree-expand-branch = Open branch
 cmd-tree-collapse-branch = Fold branch
 cmd-tree-expand-all = Open all

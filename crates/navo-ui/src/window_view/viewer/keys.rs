@@ -73,6 +73,7 @@ gpui_kit::actions!(
         CopyColourHex,
         CopyColourRgb,
         CopyColourOklch,
+        ToggleSvgSource,
         TogglePreview,
         FocusPreview,
         LeavePreview,

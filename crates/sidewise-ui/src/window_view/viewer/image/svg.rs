@@ -13,6 +13,7 @@ const GZIP: [u8; 2] = [0x1f, 0x8b];
 const SVG_STACK: usize = 16 << 20;
 const MAX_DEPTH: usize = 256;
 const MAX_LAYERS: usize = 16;
+const MAX_SVG_SOURCE: usize = 2 * 1024 * 1024;
 const NESTED: &str = "This SVG is nested too deeply to show here.";
 
 #[doc(hidden)]
@@ -180,6 +181,8 @@ fn rendered(bytes: &[u8], size: u64) -> Result<Picture, String> {
         .for_each(unpremultiply);
     let buffer = RgbaImage::from_raw(pixels_wide, pixels_tall, data)
         .ok_or_else(|| "Cannot show this SVG.".to_owned())?;
+    let svg_source =
+        (bytes.len() <= MAX_SVG_SOURCE).then(|| String::from_utf8_lossy(bytes).into_owned());
     Ok(Picture {
         width: width.round().max(1.) as u32,
         height: height.round().max(1.) as u32,
@@ -188,6 +191,7 @@ fn rendered(bytes: &[u8], size: u64) -> Result<Picture, String> {
         vector: true,
         exif: Vec::new(),
         pixels: buffer,
+        svg_source,
     })
 }
 

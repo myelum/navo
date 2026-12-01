@@ -360,6 +360,7 @@ image.eyedropper | Image | true
 image.copy_hex | Image | true
 image.copy_rgb | Image | true
 image.copy_oklch | Image | true
+image.toggle_svg_source | Image | true
 image.copy_path | Image | true
 space.next_part | Space | false
 space.previous_part | Space | false

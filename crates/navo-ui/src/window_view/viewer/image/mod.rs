@@ -7,6 +7,7 @@ use sidewise_ui::window_view::viewer::image::exif;
 mod grid;
 #[cfg(test)]
 use sidewise_ui::window_view::viewer::image::svg;
+mod svg_source;
 mod view;
 mod zoom;
 
@@ -42,6 +43,7 @@ pub struct ImageView {
     focus: FocusHandle,
     copying: Option<Task<()>>,
     eyedropper: Eyedropper,
+    svg_source: Option<svg_source::SvgSourcePane>,
 }
 
 impl ImageView {
@@ -58,6 +60,10 @@ impl ImageView {
             std::mem::take(&mut picture.pixels),
             &crate::primitives::gpu_images(cx),
         );
+        let svg_source = picture
+            .svg_source
+            .take()
+            .map(svg_source::SvgSourcePane::new);
         let zoom = Zoom::new(picture.width, picture.height, picture.vector);
         Self {
             title: title.into(),
@@ -71,6 +77,7 @@ impl ImageView {
             focus: cx.focus_handle(),
             copying: None,
             eyedropper: Eyedropper::default(),
+            svg_source,
         }
     }
 
@@ -158,6 +165,7 @@ impl ViewerBody for ImageBody {
     }
 
     fn keys(&self, cx: &App) -> BodyKeys {
+        let has_svg = self.0.read(cx).has_svg_source();
         let keys = [
             hint(cx, "image.fit", IMAGE_CONTEXT, "Fit"),
             hint(cx, "image.actual_size", IMAGE_CONTEXT, "100 %"),
@@ -169,6 +177,9 @@ impl ViewerBody for ImageBody {
             ),
             Some(("Arrows/Drag", "Pan")),
             next_previous(cx),
+            has_svg
+                .then(|| hint(cx, "image.toggle_svg_source", IMAGE_CONTEXT, "Source"))
+                .flatten(),
             hint(cx, "view.right_drawer", "Viewer", "Details"),
         ];
         BodyKeys::Normal(keys.into_iter().flatten().collect())
@@ -193,12 +204,20 @@ impl ViewerBody for ImageBody {
     }
 
     fn view_tools(&self, cx: &App) -> Vec<MenuEntry> {
-        let is_on = self.0.read(cx).eyedropper.is_on;
-        vec![MenuEntry::Run(
+        let view = self.0.read(cx);
+        let mut entries = vec![MenuEntry::Run(
             navo_l10n::tr("viewer-image-eyedropper").into(),
             Box::new(super::ToggleEyedropper),
-            is_on,
-        )]
+            view.eyedropper.is_on,
+        )];
+        if view.has_svg_source() {
+            entries.push(MenuEntry::Run(
+                navo_l10n::tr("viewer-image-svg-source").into(),
+                Box::new(super::ToggleSvgSource),
+                view.is_svg_source_shown(),
+            ));
+        }
+        entries
     }
 
     fn set_note(&self, note: SharedString, cx: &mut App) {

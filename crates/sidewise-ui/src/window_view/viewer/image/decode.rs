@@ -23,6 +23,7 @@ pub struct Picture {
     pub vector: bool,
     pub exif: Vec<ExifEntry>,
     pub pixels: RgbaImage,
+    pub svg_source: Option<String>,
 }
 
 fn extension(name: &str) -> Option<String> {
@@ -123,6 +124,7 @@ fn raster(bytes: &[u8], format: ImageFormat) -> Result<Picture, String> {
         vector: false,
         exif: raw.map(exif::listed).unwrap_or_default(),
         pixels: to_bgra(shown.into_rgba8()),
+        svg_source: None,
     })
 }
 

@@ -549,6 +549,11 @@ pub(super) const GROUPS: [Group; 6] = [
                 "cmd-image-copy-oklch",
             ),
             (
+                "viewer::ToggleSvgSource",
+                "image.toggle_svg_source",
+                "cmd-image-toggle-svg-source",
+            ),
+            (
                 "viewer::CopyFilePath",
                 "image.copy_path",
                 "cmd-image-copy-path",

@@ -358,6 +358,7 @@ image.eyedropper | e | Image
 image.fit | 0 | Image
 image.fit | ctrl-0 | Image
 image.toggle_info | i | Image
+image.toggle_svg_source | s | Image
 image.zoom_in | + | Image
 image.zoom_in | = | Image
 image.zoom_in | shift-= | Image
