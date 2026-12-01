@@ -25,7 +25,7 @@ const CHIP_WIDTH: f32 = 24.;
 const DIMMED: f32 = 0.45;
 
 pub(crate) const DANGER_BG_ALPHA: f32 = 0.10;
-pub(crate) const DANGER_CHIP_BG_ALPHA: f32 = 0.16;
+pub(crate) const DANGER_CHIP_BG_ALPHA: f32 = 0.12;
 pub(crate) const DANGER_EDGE_ALPHA: f32 = 0.45;
 pub(crate) const DANGER_ICON_INSET: f32 = 2.;
 
