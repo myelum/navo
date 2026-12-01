@@ -54,6 +54,14 @@ pub(super) const GROUPS: [Group; 2] = [
                 "terminal.previous_session",
                 "cmd-terminal-previous-session",
             ),
+            ("terminal::Copy", "terminal.copy", "cmd-terminal-copy"),
+            ("terminal::Paste", "terminal.paste", "cmd-terminal-paste"),
+            (
+                "terminal::SelectAll",
+                "terminal.select_all",
+                "cmd-terminal-select-all",
+            ),
+            ("terminal::Clear", "terminal.clear", "cmd-terminal-clear"),
         ],
     },
 ];

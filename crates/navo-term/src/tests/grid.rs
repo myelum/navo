@@ -232,6 +232,46 @@ fn real_fish_or_posix_shell_boots_and_runs_command_via_grid_replies() {
     assert!(saw_output, "expected command output in grid snapshot");
 }
 
+#[test]
+fn grid_selection_word_line_select_all_clear_and_bell_count() {
+    use crate::grid::{SelectionMode, Side};
+
+    let grid = Grid::new(Size { cols: 40, rows: 6 }, 100, || {});
+    grid.output(b"first second third\r\nsecond line\r\n");
+
+    // Simple drag over "first".
+    grid.start_selection(0, 0, Side::Left, SelectionMode::Simple);
+    grid.update_selection(0, 4, Side::Right);
+    assert_eq!(grid.selected_text().as_deref(), Some("first"));
+
+    // Double-click word selection on "second".
+    grid.start_selection(0, 8, Side::Left, SelectionMode::Word);
+    assert_eq!(grid.selected_text().as_deref(), Some("second"));
+
+    // Triple-click line selection on row 0.
+    grid.start_selection(0, 8, Side::Left, SelectionMode::Line);
+    assert_eq!(
+        grid.selected_text().as_deref().map(str::trim),
+        Some("first second third")
+    );
+
+    // Select all includes both non-empty lines.
+    grid.select_all();
+    let all = grid.selected_text().expect("select_all must select text");
+    assert!(all.contains("first second third") && all.contains("second line"));
+
+    // Clear removes content and selection.
+    grid.clear();
+    assert!(grid.selected_text().is_none());
+    let snap = grid.snapshot(Viewport::default());
+    assert!(snap.rows.iter().all(|r| r.iter().all(|c| c.c == ' ')));
+
+    // Bell count increments on BEL without touching grid content.
+    assert_eq!(grid.bell_count(), 0);
+    grid.output(b"\x07\x07");
+    assert_eq!(grid.bell_count(), 2);
+}
+
 /// The lock handover test reads `/proc` to see the reader block, so it runs on Linux only.
 #[cfg(target_os = "linux")]
 mod handover {

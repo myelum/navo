@@ -695,3 +695,5 @@ terminal.open_shell_picker | ctrl-shift-space | Terminal
 terminal.close_session | ctrl-shift-w | Terminal
 terminal.next_session | ctrl-tab | Terminal
 terminal.previous_session | ctrl-shift-tab | Terminal
+terminal.copy | ctrl-shift-c | Terminal
+terminal.paste | ctrl-shift-v | Terminal

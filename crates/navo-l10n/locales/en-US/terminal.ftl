@@ -5,6 +5,10 @@ cmd-terminal-next-session = Next terminal session
 cmd-terminal-previous-session = Previous terminal session
 cmd-terminal-sync = Sync terminal to this folder
 cmd-terminal-insert-path = Insert selected path into terminal
+cmd-terminal-copy = Copy terminal selection
+cmd-terminal-paste = Paste into terminal
+cmd-terminal-select-all = Select all terminal text
+cmd-terminal-clear = Clear terminal
 
 terminal-tabs-label = Terminal sessions
 terminal-new-session = New session
@@ -51,3 +55,20 @@ terminal-sync-wait-unusual = Cannot sync: folder name has unsupported characters
 terminal-sync-wait-unusual-short = Unsupported folder name
 terminal-pane-syncs-here = Terminal syncs here
 terminal-pane-syncs-here-tip = Sync terminal to this folder uses this pane (Ctrl+Shift+H)
+
+terminal-status-bell = Bell
+terminal-menu-label = Terminal actions
+terminal-menu-copy = Copy
+terminal-menu-paste = Paste
+terminal-menu-select-all = Select all
+terminal-menu-clear = Clear
+
+settings-terminal-copy-on-select = Copy on select
+settings-terminal-copy-on-select-help = Copy terminal text automatically when dragging a selection
+settings-terminal-ctrl-c-copies = Ctrl+C copies selection
+settings-terminal-ctrl-c-copies-help = Copy with Ctrl+C when text is selected; otherwise send interrupt
+settings-terminal-bell = Bell
+settings-terminal-bell-help = How the terminal signals a bell without flashing
+settings-terminal-bell-off = Off
+settings-terminal-bell-tab = Mark the tab
+settings-terminal-bell-sound = Sound

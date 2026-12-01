@@ -3,12 +3,14 @@
 //! character alignment, and cursor rendering.
 
 mod cache;
+mod context_menu;
 mod cursor;
 pub mod drawer;
 mod grid;
 pub mod header;
 pub mod input;
 mod palette;
+mod selection;
 pub mod session;
 mod states;
 mod sync_bar;
@@ -31,9 +33,9 @@ use navo_term::grid::{Point as GridPoint, Selection};
 pub use cache::RowCache;
 pub(crate) use drawer::bind_keys;
 pub use drawer::{
-    CONTEXT as TERMINAL_CONTEXT, CloseSession, DEFAULT_DRAWER_HEIGHT_PCT, MIN_DRAWER_HEIGHT,
-    NewSession, NextSession, OpenShellPicker, PreviousSession, TerminalDrawer,
-    TerminalDrawerConfig, TerminalOffNotice, title_bar_terminal_button,
+    CONTEXT as TERMINAL_CONTEXT, Clear, CloseSession, Copy, DEFAULT_DRAWER_HEIGHT_PCT,
+    MIN_DRAWER_HEIGHT, NewSession, NextSession, OpenShellPicker, Paste, PreviousSession, SelectAll,
+    TerminalDrawer, TerminalDrawerConfig, TerminalOffNotice, title_bar_terminal_button,
 };
 pub use grid::{BlockKind, GridStyle, RowBlock, TerminalGrid};
 pub use header::HEADER_WRAP_WIDTH;
@@ -42,6 +44,7 @@ pub use palette::{
     BgRun, CellColors, block_cursor_glyph_color, coalesce_bg_runs, resolve_cell_colors,
     resolve_selected_fg,
 };
+pub use selection::TerminalPrefs;
 pub use session::{
     MissingShellInfo, SessionSpawner, SessionState, ShellChoice, SpawnOptions, TerminalSession,
     real_spawner, resolve_configured_shell, spawn_default_session,

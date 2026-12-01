@@ -3,14 +3,17 @@
 //! snapshot, so a burst never queues repaints.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{self, Column, Line};
+use alacritty_terminal::index::{self, Column, Line, Side as TermSide};
+use alacritty_terminal::selection::{Selection as TermSelection, SelectionType};
 use alacritty_terminal::term::cell::{Cell as TermCell, Flags};
 use alacritty_terminal::term::{Config, Term, TermDamage, TermMode};
-use alacritty_terminal::vte::ansi::{self, CursorShape as TermShape, NamedColor, Processor, Rgb};
+use alacritty_terminal::vte::ansi::{
+    self, ClearMode, CursorShape as TermShape, Handler as _, NamedColor, Processor, Rgb,
+};
 use parking_lot::{Mutex, MutexGuard};
 
 use crate::{ReplyFn, Sink, Size};
@@ -124,6 +127,24 @@ pub struct Selection {
     pub block: bool,
 }
 
+/// Which granularity a pointer selection expands to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionMode {
+    /// Character-by-character range.
+    Simple,
+    /// Word under the pointer (double-click).
+    Word,
+    /// Entire line under the pointer (triple-click).
+    Line,
+}
+
+/// Which half of a cell a pointer anchor lies on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 /// Which part of the history to show: `offset` lines above the bottom (clamped to the history).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Viewport {
@@ -170,11 +191,12 @@ impl Default for ThemeRgb {
     }
 }
 
-/// Forwards terminal query replies (`PtyWrite`, OSC 10/11/12 `ColorRequest`) back to the PTY.
+/// Forwards terminal query replies (`PtyWrite`, OSC 10/11/12 `ColorRequest`) and tracks bell events.
 #[derive(Clone, Default)]
 struct GridEvents {
     reply: Arc<Mutex<Option<ReplyFn>>>,
     theme: Arc<Mutex<ThemeRgb>>,
+    bell_count: Arc<AtomicU64>,
 }
 
 impl GridEvents {
@@ -205,6 +227,9 @@ impl EventListener for GridEvents {
                     let reply = formatter(Rgb { r, g, b });
                     self.send_reply(reply.as_bytes());
                 }
+            }
+            Event::Bell => {
+                self.bell_count.fetch_add(1, Ordering::AcqRel);
             }
             _ => {}
         }
@@ -338,6 +363,90 @@ impl Grid {
         self.mark_dirty();
     }
 
+    /// Monotonic count of BEL (`0x07`) events received from the shell (never flashes).
+    pub fn bell_count(&self) -> u64 {
+        self.events.bell_count.load(Ordering::Acquire)
+    }
+
+    /// Starts a selection anchored at visible viewport `(row, col)` and `side`.
+    pub fn start_selection(&self, row: usize, col: usize, side: Side, mode: SelectionMode) {
+        let mut state = self.lock();
+        let point = clamp_point(&state.term, row, col);
+        let ty = match mode {
+            SelectionMode::Simple => SelectionType::Simple,
+            SelectionMode::Word => SelectionType::Semantic,
+            SelectionMode::Line => SelectionType::Lines,
+        };
+        state.term.selection = Some(TermSelection::new(ty, point, to_term_side(side)));
+        drop(state);
+        self.mark_dirty();
+    }
+
+    /// Extends the active selection to visible viewport `(row, col)` and `side`.
+    pub fn update_selection(&self, row: usize, col: usize, side: Side) {
+        let mut state = self.lock();
+        let point = clamp_point(&state.term, row, col);
+        if let Some(sel) = state.term.selection.as_mut() {
+            sel.update(point, to_term_side(side));
+        }
+        drop(state);
+        self.mark_dirty();
+    }
+
+    /// Clears any active selection; returns whether a selection was present.
+    pub fn clear_selection(&self) -> bool {
+        let had = self.lock().term.selection.take().is_some();
+        if had {
+            self.mark_dirty();
+        }
+        had
+    }
+
+    /// Selects all non-empty scrollback and screen content.
+    pub fn select_all(&self) {
+        let mut state = self.lock();
+        let grid = state.term.grid();
+        let history = i32::try_from(grid.history_size()).unwrap_or(i32::MAX);
+        let screen = i32::try_from(grid.screen_lines()).unwrap_or(1);
+        let cols = grid.columns();
+        if cols == 0 || screen <= 0 {
+            return;
+        }
+        let top = Line(-history);
+        let mut bottom = Line(screen - 1);
+        while bottom > top && line_is_blank(&grid[bottom], cols) {
+            bottom -= 1;
+        }
+        let mut sel = TermSelection::new(
+            SelectionType::Simple,
+            index::Point::new(top, Column(0)),
+            TermSide::Left,
+        );
+        sel.update(index::Point::new(bottom, Column(cols - 1)), TermSide::Right);
+        state.term.selection = Some(sel);
+        drop(state);
+        self.mark_dirty();
+    }
+
+    /// Returns the currently selected text, or `None` when no non-empty selection exists.
+    pub fn selected_text(&self) -> Option<String> {
+        self.lock()
+            .term
+            .selection_to_string()
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Clears the visible screen, scrollback history, and any selection.
+    pub fn clear(&self) {
+        let mut state = self.lock();
+        state.term.selection = None;
+        state.term.grid_mut().clear_history();
+        state.term.clear_screen(ClearMode::All);
+        state.term.grid_mut().cursor.point = index::Point::new(Line(0), Column(0));
+        drop(state);
+        self.mark_dirty();
+    }
+
     /// Clears the dirty flag and reads the visible rows at `viewport`. Damage is taken: the
     /// next snapshot reports only rows changed after this one.
     pub fn snapshot(&self, viewport: Viewport) -> Snapshot {
@@ -431,6 +540,25 @@ fn take_damage(term: &mut Term<GridEvents>) -> Vec<u16> {
 fn line_of(row: usize, display_offset: usize) -> Line {
     let row = i32::try_from(row).unwrap_or(i32::MAX);
     Line(row.saturating_sub(i32::try_from(display_offset).unwrap_or(i32::MAX)))
+}
+
+fn clamp_point(term: &Term<GridEvents>, row: usize, col: usize) -> index::Point {
+    let grid = term.grid();
+    let max_row = grid.screen_lines().saturating_sub(1);
+    let max_col = grid.columns().saturating_sub(1);
+    let line = line_of(row.min(max_row), grid.display_offset());
+    index::Point::new(line, Column(col.min(max_col)))
+}
+
+fn to_term_side(side: Side) -> TermSide {
+    match side {
+        Side::Left => TermSide::Left,
+        Side::Right => TermSide::Right,
+    }
+}
+
+fn line_is_blank(row: &alacritty_terminal::grid::Row<TermCell>, cols: usize) -> bool {
+    (0..cols).all(|c| row[Column(c)].c == ' ' || row[Column(c)].c == '\0')
 }
 
 fn rows(term: &Term<GridEvents>) -> Vec<RowCells> {

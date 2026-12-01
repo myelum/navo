@@ -537,6 +537,10 @@ terminal.open_shell_picker | New session with shell… | Terminal
 terminal.close_session | Close terminal session | Terminal
 terminal.next_session | Next terminal session | Terminal
 terminal.previous_session | Previous terminal session | Terminal
+terminal.copy | Copy terminal selection | Terminal
+terminal.paste | Paste into terminal | Terminal
+terminal.select_all | Select all terminal text | Terminal
+terminal.clear | Clear terminal | Terminal
 find_results.focus | Go to find results | global
 find_results.up | Up | FindResults
 find_results.down | Down | FindResults

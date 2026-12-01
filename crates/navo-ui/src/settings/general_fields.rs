@@ -14,7 +14,13 @@ const TERMINAL_PROVIDERS: [Choice; 5] = [
     choice("settings-terminal-provider-custom", "custom"),
 ];
 
-pub(super) const GENERAL: [FieldSpec; 35] = [
+const TERMINAL_BELLS: [Choice; 3] = [
+    choice("settings-terminal-bell-off", "off"),
+    choice("settings-terminal-bell-tab", "tab"),
+    choice("settings-terminal-bell-sound", "sound"),
+];
+
+pub(super) const GENERAL: [FieldSpec; 38] = [
     spec(
         (F::Theme, S::Appearance, "appearance.mode"),
         ("Theme", "settings-theme-help"),
@@ -183,6 +189,27 @@ pub(super) const GENERAL: [FieldSpec; 35] = [
         (F::TerminalShell, S::Tools, "terminal.shell"),
         ("settings-terminal-shell", "settings-terminal-shell-help"),
         Control::Text,
+    ),
+    spec(
+        (F::TerminalCopyOnSelect, S::Tools, "terminal.copy-on-select"),
+        (
+            "settings-terminal-copy-on-select",
+            "settings-terminal-copy-on-select-help",
+        ),
+        Control::Toggle,
+    ),
+    spec(
+        (F::TerminalCtrlCCopies, S::Tools, "terminal.ctrl-c-copies"),
+        (
+            "settings-terminal-ctrl-c-copies",
+            "settings-terminal-ctrl-c-copies-help",
+        ),
+        Control::Toggle,
+    ),
+    spec(
+        (F::TerminalBell, S::Tools, "terminal.bell"),
+        ("settings-terminal-bell", "settings-terminal-bell-help"),
+        Control::Choices(&TERMINAL_BELLS, Look::Segments),
     ),
     spec(
         (F::EditorPath, S::Tools, "editor.path"),

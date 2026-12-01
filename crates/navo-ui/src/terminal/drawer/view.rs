@@ -3,22 +3,29 @@
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{MouseButton, WeakEntity, canvas};
+use gpui_kit::{
+    ClipboardItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, WeakEntity, canvas,
+    point,
+};
+use navo_term::grid::SelectionMode;
 
+use super::super::context_menu::{ContextMenuActions, ContextMenuModel, render_context_menu};
 use super::super::grid::{GridStyle, TerminalGrid};
 use super::super::header::{
     HEADER_WRAP_WIDTH, HeaderActions, HeaderModel, HeaderTab, render_header,
 };
+use super::super::selection::{GridLayout, click_selection_mode, pixel_to_cell};
 use super::super::session::{MissingShellInfo, SessionState, default_shell_index};
 use super::super::states::{render_exit_bar, render_missing_shell};
 use super::super::sync_bar::{SYNC_COMPACT_WIDTH, SyncStatus, compute_sync_status};
 use super::super::{grid_dimensions, measure_cell};
 use super::{
-    CONTEXT, CloseSession, NewSession, NextSession, OpenShellPicker, PreviousSession, SessionEntry,
-    TerminalDrawer,
+    CONTEXT, Clear, CloseSession, Copy, NewSession, NextSession, OpenShellPicker, Paste,
+    PreviousSession, SelectAll, SessionEntry, TerminalDrawer,
 };
 use crate::prelude::*;
 use crate::primitives::IconName;
+use crate::primitives::popup_menu;
 use crate::tokens;
 
 fn defer_notify(weak: WeakEntity<TerminalDrawer>, cx: &mut App) {
@@ -172,6 +179,7 @@ impl TerminalDrawer {
             ..GridStyle::default()
         };
         let measured = Rc::clone(&self.measured_dims);
+        let grid_layout = Rc::clone(&self.grid_layout);
         let weak = cx.weak_entity();
         let font_family = style.font_family.clone().unwrap_or(mono_font);
         let font_size = style.font_size;
@@ -182,6 +190,10 @@ impl TerminalDrawer {
             .flex_1()
             .min_h_0()
             .w_full()
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_grid_left_down))
+            .on_mouse_move(cx.listener(Self::on_grid_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_grid_left_up))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_grid_right_down))
             .child(TerminalGrid::new(snapshot, entry.cache.clone()).style(style))
             .child(
                 canvas(
@@ -190,6 +202,13 @@ impl TerminalDrawer {
                         let inner_w = (bounds.size.width - pad * 2.0).max(px(0.0));
                         let inner_h = (bounds.size.height - pad * 2.0).max(px(0.0));
                         let dims = grid_dimensions(inner_w, inner_h, metrics.width, metrics.height);
+                        grid_layout.set(Some(GridLayout {
+                            origin: point(bounds.origin.x + pad, bounds.origin.y + pad),
+                            cell_width: metrics.width,
+                            cell_height: metrics.height,
+                            cols: dims.0,
+                            rows: dims.1,
+                        }));
                         if dims.0 == 0 || dims.1 == 0 || measured.get() == dims {
                             return;
                         }
@@ -204,6 +223,119 @@ impl TerminalDrawer {
                 .absolute()
                 .size_full(),
             )
+    }
+
+    fn on_grid_left_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = popup_menu::dismiss(&self.context_menu, cx);
+        window.focus(&self.focus, cx);
+        let Some(layout) = self.grid_layout.get() else {
+            return;
+        };
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        let cell = pixel_to_cell(event.position, layout);
+        let mode = click_selection_mode(event.click_count);
+        self.selecting = true;
+        self.selection_mode = mode;
+        self.dragged = false;
+        active.update(cx, |session, cx| session.start_selection(cell, mode, cx));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn on_grid_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let Some(layout) = self.grid_layout.get() else {
+            return;
+        };
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        self.dragged = true;
+        let cell = pixel_to_cell(event.position, layout);
+        active.update(cx, |session, cx| session.update_selection(cell, cx));
+        cx.notify();
+    }
+
+    fn on_grid_left_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting {
+            return;
+        }
+        self.selecting = false;
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        if !self.dragged && self.selection_mode == SelectionMode::Simple {
+            active.update(cx, |session, cx| {
+                session.clear_selection(cx);
+            });
+            return;
+        }
+        if self.prefs.copy_on_select
+            && let Some(text) = active.read(cx).selected_text()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn on_grid_right_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selecting = false;
+        window.focus(&self.focus, cx);
+        self.context_menu_pos = event.position;
+        popup_menu::open(&self.context_menu, window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn context_menu_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.context_menu.read(cx).is_open {
+            return None;
+        }
+        let has_selection = self
+            .active_session()
+            .is_some_and(|session| session.read(cx).has_selection());
+        let weak_copy = cx.weak_entity();
+        let weak_paste = cx.weak_entity();
+        let weak_all = cx.weak_entity();
+        let weak_clear = cx.weak_entity();
+        let model = ContextMenuModel {
+            menu: self.context_menu.clone(),
+            position: self.context_menu_pos,
+            has_selection,
+        };
+        let actions = ContextMenuActions {
+            on_copy: Rc::new(move |_, cx| {
+                let _ = weak_copy.update(cx, |this, cx| this.copy_selection(cx));
+            }),
+            on_paste: Rc::new(move |_, cx| {
+                let _ = weak_paste.update(cx, |this, cx| this.paste_into_active(cx));
+            }),
+            on_select_all: Rc::new(move |_, cx| {
+                let _ = weak_all.update(cx, |this, cx| this.select_all_active(cx));
+            }),
+            on_clear: Rc::new(move |_, cx| {
+                let _ = weak_clear.update(cx, |this, cx| this.clear_active(cx));
+            }),
+        };
+        Some(render_context_menu(model, actions, cx))
     }
 
     fn width_tracker(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -242,6 +374,7 @@ impl Render for TerminalDrawer {
         let header = self.header(window, cx);
         let body = self.body(t.typography.mono_font.clone(), cx);
         let tracker = self.width_tracker(cx);
+        let menu = self.context_menu_layer(cx);
 
         div()
             .id("terminal-drawer")
@@ -274,6 +407,18 @@ impl Render for TerminalDrawer {
             .on_action(cx.listener(|this, _: &PreviousSession, window, cx| {
                 this.previous_session(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &Copy, _, cx| {
+                this.copy_selection(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| {
+                this.paste_into_active(cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+                this.select_all_active(cx);
+            }))
+            .on_action(cx.listener(|this, _: &Clear, _, cx| {
+                this.clear_active(cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -285,5 +430,6 @@ impl Render for TerminalDrawer {
             .child(tracker)
             .child(header)
             .child(body)
+            .children(menu)
     }
 }

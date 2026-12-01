@@ -2582,3 +2582,11 @@ keys = ["ctrl-tab"]
 [[bind]]
 command = "terminal.previous_session"
 keys = ["ctrl-shift-tab"]
+
+[[bind]]
+command = "terminal.copy"
+keys = ["ctrl-shift-c"]
+
+[[bind]]
+command = "terminal.paste"
+keys = ["ctrl-shift-v"]

@@ -12,6 +12,9 @@ impl Field {
                 | Self::ModuleTerminal
                 | Self::TerminalDrawerHeight
                 | Self::TerminalShell
+                | Self::TerminalCopyOnSelect
+                | Self::TerminalCtrlCCopies
+                | Self::TerminalBell
                 | Self::AutomotiveMemoryStrip
                 | Self::AutomotiveCharts
                 | Self::AutomotiveRowBars

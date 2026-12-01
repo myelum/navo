@@ -39,6 +39,9 @@ pub enum Field {
     ModuleTerminal,
     TerminalDrawerHeight,
     TerminalShell,
+    TerminalCopyOnSelect,
+    TerminalCtrlCCopies,
+    TerminalBell,
     EditorPath,
     CopyMode,
     CopyVerify,
@@ -225,7 +228,7 @@ pub(super) const fn spec(
 pub(super) use Field as F;
 pub(super) use Section as S;
 
-pub const FIELDS: [FieldSpec; 93] = join([
+pub const FIELDS: [FieldSpec; 96] = join([
     &GENERAL,
     &SEARCH_ROWS,
     &GIT_FIELDS,

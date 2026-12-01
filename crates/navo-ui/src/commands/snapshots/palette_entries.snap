@@ -537,6 +537,10 @@ terminal.open_shell_picker | Terminal | true
 terminal.close_session | Terminal | true
 terminal.next_session | Terminal | true
 terminal.previous_session | Terminal | true
+terminal.copy | Terminal | true
+terminal.paste | Terminal | true
+terminal.select_all | Terminal | true
+terminal.clear | Terminal | true
 find_results.focus | global | true
 find_results.up | FindResults | false
 find_results.down | FindResults | false

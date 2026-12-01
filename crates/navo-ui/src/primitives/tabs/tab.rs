@@ -23,8 +23,10 @@ const STATUS_EXITED_SIZE: f32 = 10.0;
 /// Optional 14 px status indicator rendered inside a [`Tab`] and its overflow menu row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabStatus {
-    /// Accent dot for an active/busy session or unread bell.
+    /// Accent dot for an active/busy session.
     Dot,
+    /// Accent dot for an unread terminal bell (never flashes).
+    Bell,
     /// Failure indicator (`colors.mark`).
     Failed,
     /// Muted indicator for an exited session (`colors.muted`).
@@ -105,6 +107,14 @@ pub(super) fn status_slot(t: &Theme, index: usize, status: TabStatus) -> AnyElem
     let (label, glyph): (String, AnyElement) = match status {
         TabStatus::Dot => (
             navo_l10n::tr("terminal-status-busy"),
+            div()
+                .size(px(STATUS_DOT_SIZE))
+                .rounded_full()
+                .bg(t.colors.accent)
+                .into_any_element(),
+        ),
+        TabStatus::Bell => (
+            navo_l10n::tr("terminal-status-bell"),
             div()
                 .size(px(STATUS_DOT_SIZE))
                 .rounded_full()

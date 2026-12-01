@@ -16,7 +16,7 @@ use crate::primitives::{Splitter, SplitterState};
 use crate::settings::{Change, Field, Value, Values};
 use crate::terminal::{
     DEFAULT_DRAWER_HEIGHT_PCT, MIN_DRAWER_HEIGHT, SessionSpawner, SpawnOptions, TerminalDrawer,
-    TerminalDrawerConfig, TerminalOffNotice, TerminalSession, spawn_default_session,
+    TerminalDrawerConfig, TerminalOffNotice, TerminalPrefs, TerminalSession, spawn_default_session,
     title_bar_terminal_button,
 };
 use crate::tokens;
@@ -237,8 +237,21 @@ impl NavoWindow {
                 let _ = owner_empty.update(cx, |view, cx| view.close_empty_terminal(window, cx));
             }),
         };
-        let drawer = cx.new(|cx| TerminalDrawer::with_config(config, cx));
+        let prefs = self.terminal_prefs();
+        let drawer = cx.new(|cx| {
+            let mut drawer = TerminalDrawer::with_config(config, cx);
+            drawer.set_prefs(prefs, cx);
+            drawer
+        });
         self.terminal_host.drawer = Some(drawer);
+    }
+
+    fn terminal_prefs(&self) -> TerminalPrefs {
+        TerminalPrefs {
+            copy_on_select: self.values.terminal_copy_on_select(),
+            ctrl_c_copies: self.values.terminal_ctrl_c_copies(),
+            bell: self.values.terminal_bell(),
+        }
     }
 
     #[cfg(test)]
@@ -491,14 +504,23 @@ impl NavoWindow {
             self.terminal_host.shutdown(cx);
         } else {
             self.terminal_host.off_notice = false;
-            if let Some(drawer) = &self.terminal_host.drawer {
-                let shell: SharedString = self.values.terminal_shell().to_owned().into();
-                drawer.update(cx, |drawer, cx| drawer.set_configured_shell(shell, cx));
-            }
+            self.apply_drawer_settings(cx);
         }
         self.terminal_host
             .sync_height(self.values.terminal_drawer_height(), cx);
         self.cached.refresh_title(cx);
+    }
+
+    fn apply_drawer_settings(&self, cx: &mut App) {
+        let Some(drawer) = &self.terminal_host.drawer else {
+            return;
+        };
+        let shell: SharedString = self.values.terminal_shell().to_owned().into();
+        let prefs = self.terminal_prefs();
+        drawer.update(cx, |drawer, cx| {
+            drawer.set_configured_shell(shell, cx);
+            drawer.set_prefs(prefs, cx);
+        });
     }
 
     #[cfg(test)]

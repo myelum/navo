@@ -8,12 +8,16 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui_kit::{FocusHandle, KeyDownEvent, Keystroke, Subscription, Task};
-use navo_term::grid::DEFAULT_SCROLLBACK;
+use gpui_kit::{
+    ClipboardItem, FocusHandle, KeyDownEvent, Keystroke, Pixels, Point, Subscription, Task,
+};
+use navo_store::TerminalBell;
+use navo_term::grid::{DEFAULT_SCROLLBACK, SelectionMode};
 use navo_term::{ShellSpec, Size};
 
 use super::RowCache;
 use super::input::{encode_key, encode_paste, is_toggle_shortcut};
+use super::selection::{GridLayout, TerminalPrefs, play_bell_sound};
 use super::session::{
     SessionSpawner, SessionState, SpawnOptions, TerminalSession, real_spawner,
     spawn_default_session, spawn_specific_session,
@@ -39,7 +43,11 @@ gpui_kit::actions!(
         OpenShellPicker,
         CloseSession,
         NextSession,
-        PreviousSession
+        PreviousSession,
+        Copy,
+        Paste,
+        SelectAll,
+        Clear
     ]
 );
 
@@ -82,9 +90,18 @@ pub struct TerminalDrawer {
     sync_target: Option<PathBuf>,
     shell_picker: Entity<PopupMenu>,
     tabs_menu: Entity<PopupMenu>,
+    context_menu: Entity<PopupMenu>,
+    context_menu_pos: Point<Pixels>,
     _picker_sub: Subscription,
     _tabs_menu_sub: Subscription,
+    _context_menu_sub: Subscription,
     focus: FocusHandle,
+    prefs: TerminalPrefs,
+    on_bell_sound: Rc<dyn Fn()>,
+    grid_layout: Rc<Cell<Option<GridLayout>>>,
+    selecting: bool,
+    selection_mode: SelectionMode,
+    dragged: bool,
     measured_width: Rc<Cell<Option<Pixels>>>,
     measured_dims: Rc<Cell<(u16, u16)>>,
     pending_dims: (u16, u16),
@@ -123,8 +140,10 @@ impl TerminalDrawer {
         let focus = cx.focus_handle();
         let shell_picker = cx.new(|cx| PopupMenu::new(cx));
         let tabs_menu = cx.new(|cx| PopupMenu::new(cx));
+        let context_menu = cx.new(|cx| PopupMenu::new(cx));
         let picker_sub = cx.observe(&shell_picker, |_, _, cx| cx.notify());
         let tabs_menu_sub = cx.observe(&tabs_menu, |_, _, cx| cx.notify());
+        let context_menu_sub = cx.observe(&context_menu, |_, _, cx| cx.notify());
         let first = make_entry(config.initial_session, cx);
         let sync_target = config
             .sync_target
@@ -140,9 +159,18 @@ impl TerminalDrawer {
             sync_target,
             shell_picker,
             tabs_menu,
+            context_menu,
+            context_menu_pos: Point::default(),
             _picker_sub: picker_sub,
             _tabs_menu_sub: tabs_menu_sub,
+            _context_menu_sub: context_menu_sub,
             focus,
+            prefs: TerminalPrefs::default(),
+            on_bell_sound: Rc::new(play_bell_sound),
+            grid_layout: Rc::new(Cell::new(None)),
+            selecting: false,
+            selection_mode: SelectionMode::Simple,
+            dragged: false,
             measured_width: Rc::new(Cell::new(None)),
             measured_dims: Rc::new(Cell::new((initial.cols, initial.rows))),
             pending_dims: (initial.cols, initial.rows),
@@ -183,6 +211,20 @@ impl TerminalDrawer {
             self.configured_shell = shell;
             cx.notify();
         }
+    }
+
+    /// Updates copy-on-select, Ctrl+C copy, and bell preferences.
+    pub fn set_prefs(&mut self, prefs: TerminalPrefs, cx: &mut Context<Self>) {
+        if self.prefs != prefs {
+            self.prefs = prefs;
+            cx.notify();
+        }
+    }
+
+    /// Overrides the bell sound callback (used in headless tests to assert sound-mode triggers).
+    #[cfg(test)]
+    pub(crate) fn set_bell_sound_hook(&mut self, hook: Rc<dyn Fn()>) {
+        self.on_bell_sound = hook;
     }
 
     /// Currently tracked active pane folder targeted by the Sync button, if local.
@@ -283,6 +325,11 @@ impl TerminalDrawer {
             return;
         }
         self.active = index;
+        if let Some(entry) = self.sessions.get(index) {
+            entry
+                .entity
+                .update(cx, |s, cx| s.set_bell_marked(false, cx));
+        }
         self.apply_current_dims_to_active(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -417,14 +464,85 @@ impl TerminalDrawer {
         }
     }
 
+    /// Copies the active session's selected text to the clipboard without sending bytes to PTY.
+    pub fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        if let Some(text) = active.read(cx).selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Pastes clipboard text into the active session using bracketed paste when enabled.
+    pub fn paste_into_active(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        if matches!(active.read(cx).state(), SessionState::Running) {
+            self.paste_clipboard(&active, cx);
+        }
+    }
+
+    /// Selects all non-empty scrollback and screen content in the active session.
+    pub fn select_all_active(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        active.update(cx, |session, cx| session.select_all(cx));
+        cx.notify();
+    }
+
+    /// Clears the active session's visible screen, scrollback history, and selection.
+    pub fn clear_active(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        active.update(cx, |session, cx| session.clear_screen(cx));
+        cx.notify();
+    }
+
+    fn on_session_update(&mut self, session_id: u64, cx: &mut Context<Self>) {
+        let Some(idx) = self
+            .sessions
+            .iter()
+            .position(|entry| entry.entity.read(cx).id() == session_id)
+        else {
+            cx.notify();
+            return;
+        };
+        let rang = self.sessions[idx]
+            .entity
+            .update(cx, |session, _| session.take_bell_rang());
+        if rang {
+            match self.prefs.bell {
+                TerminalBell::Off => {}
+                TerminalBell::Tab if idx != self.active => {
+                    self.sessions[idx]
+                        .entity
+                        .update(cx, |session, cx| session.set_bell_marked(true, cx));
+                }
+                TerminalBell::Tab => {}
+                TerminalBell::Sound => (self.on_bell_sound)(),
+            }
+        }
+        cx.notify();
+    }
+
     fn handle_running_key(
         &self,
         active: &Entity<TerminalSession>,
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
-        if is_paste_shortcut(&event.keystroke) {
-            self.paste_clipboard(active, cx);
+        if is_ctrl_c(&event.keystroke)
+            && self.prefs.ctrl_c_copies
+            && let Some(text) = active.read(cx).selected_text()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            active.update(cx, |session, cx| {
+                session.clear_selection(cx);
+            });
             cx.stop_propagation();
             return;
         }
@@ -433,6 +551,7 @@ impl TerminalDrawer {
             return;
         };
         active.update(cx, |session, cx| {
+            session.clear_selection(cx);
             if session.send_bytes(&bytes).is_ok() {
                 cx.notify();
             }
@@ -447,6 +566,7 @@ impl TerminalDrawer {
         let modes = active.read(cx).modes();
         let bytes = encode_paste(&text, modes);
         active.update(cx, |session, cx| {
+            session.clear_selection(cx);
             if session.send_bytes(&bytes).is_ok() {
                 cx.notify();
             }
@@ -471,7 +591,10 @@ impl TerminalDrawer {
 
 fn make_entry(entity: Entity<TerminalSession>, cx: &mut Context<TerminalDrawer>) -> SessionEntry {
     let cache = cx.new(|_| RowCache::new());
-    let sub = cx.observe(&entity, |_, _, cx| cx.notify());
+    let id = entity.read(cx).id();
+    let sub = cx.observe(&entity, move |drawer, _, cx| {
+        drawer.on_session_update(id, cx);
+    });
     SessionEntry {
         entity,
         cache,
@@ -497,9 +620,9 @@ fn apply_resize(
     }
 }
 
-fn is_paste_shortcut(keystroke: &Keystroke) -> bool {
+fn is_ctrl_c(keystroke: &Keystroke) -> bool {
     let m = keystroke.modifiers;
-    keystroke.key.eq_ignore_ascii_case("v") && m.control && m.shift && !m.alt && !m.platform
+    keystroke.key.eq_ignore_ascii_case("c") && m.control && !m.shift && !m.alt && !m.platform
 }
 
 fn is_plain_enter(keystroke: &Keystroke) -> bool {
@@ -519,6 +642,8 @@ fn is_session_shortcut(keystroke: &Keystroke) -> bool {
         && (keystroke.key.eq_ignore_ascii_case("t")
             || keystroke.key.eq_ignore_ascii_case("w")
             || keystroke.key.eq_ignore_ascii_case("h")
+            || keystroke.key.eq_ignore_ascii_case("c")
+            || keystroke.key.eq_ignore_ascii_case("v")
             || keystroke.key == "space"
             || keystroke.key == "enter")
 }

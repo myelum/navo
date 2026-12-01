@@ -3,15 +3,16 @@
 //! Output from the PTY thread sets the grid's dirty flag and sends on a 1-slot bounded wake
 //! channel; a foreground task snapshots once per wake and notifies GPUI views (D161.3, R3).
 
+mod shells;
+
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Task};
-use navo_term::grid::{Grid, Modes, Snapshot, Viewport};
+use navo_term::grid::{Grid, Modes, SelectionMode, Side, Snapshot, Viewport};
 use navo_term::{
     Backend, PromptState, Session, ShellKind, ShellSpec, Sink, Size, SyncWait, TermError,
     quote_insert_paths,
@@ -21,100 +22,13 @@ use super::palette::theme_rgb;
 use crate::primitives::TabStatus;
 use crate::tokens;
 
+pub use shells::{
+    MissingShellInfo, SessionSpawner, ShellChoice, SpawnOptions, default_shell_index, real_spawner,
+    resolve_configured_shell, spawn_default_session, spawn_specific_session,
+};
+
 /// Monotonic session id counter for stable tab/session identity within a process.
 static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Spawner hook creating a [`Session`] for `(shell, cwd, size, sink)`.
-pub type SessionSpawner =
-    Rc<dyn Fn(&ShellSpec, &Path, Size, Arc<dyn Sink>) -> Result<Session, TermError>>;
-
-/// Returns the production spawner backed by [`Session::spawn`].
-pub fn real_spawner() -> SessionSpawner {
-    Rc::new(Session::spawn)
-}
-
-/// Parameters shared when spawning or falling back a [`TerminalSession`].
-#[derive(Clone)]
-pub struct SpawnOptions {
-    pub cwd: PathBuf,
-    pub size: Size,
-    pub scrollback: usize,
-    pub spawner: SessionSpawner,
-}
-
-/// Spawns a session for `configured` against `detected`, returning a missing-shell session if
-/// the configured shell is absent or fails to spawn.
-pub fn spawn_default_session(
-    configured: &str,
-    detected: &[ShellSpec],
-    options: &SpawnOptions,
-    cx: &mut App,
-) -> Entity<TerminalSession> {
-    match resolve_configured_shell(configured, detected) {
-        ShellChoice::Ready(shell) => {
-            let fallback = detected
-                .iter()
-                .find(|candidate| candidate.program != shell.program)
-                .cloned();
-            spawn_specific_session(shell, fallback, options, cx)
-        }
-        ShellChoice::Missing { missing, fallback } => cx.new(|cx| {
-            TerminalSession::missing_shell(
-                missing,
-                fallback,
-                options.cwd.clone(),
-                options.size,
-                options.scrollback,
-                cx,
-            )
-        }),
-    }
-}
-
-/// Spawns an explicitly chosen `shell`, falling back to a missing-shell empty state on failure.
-pub fn spawn_specific_session(
-    shell: ShellSpec,
-    fallback: Option<ShellSpec>,
-    options: &SpawnOptions,
-    cx: &mut App,
-) -> Entity<TerminalSession> {
-    let cwd = options.cwd.clone();
-    let size = options.size;
-    let scrollback = options.scrollback;
-    let spawner = Rc::clone(&options.spawner);
-    cx.new(
-        |cx| match TerminalSession::spawn_with(&shell, &cwd, size, scrollback, &spawner, cx) {
-            Ok(session) => session,
-            Err(TermError::ShellMissing(missing)) => {
-                TerminalSession::missing_shell(missing, fallback, cwd, size, scrollback, cx)
-            }
-            Err(_) => {
-                TerminalSession::missing_shell(shell.label, fallback, cwd, size, scrollback, cx)
-            }
-        },
-    )
-}
-
-/// Information displayed when a session's configured shell could not be found.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MissingShellInfo {
-    /// Configured shell name or path that was not found.
-    pub missing: SharedString,
-    /// Next detected shell offered on `Enter` without changing the saved setting.
-    pub fallback: Option<ShellSpec>,
-}
-
-/// Result of resolving a configured `terminal.shell` string against detected shells.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ShellChoice {
-    /// A matching (or default first detected) shell is ready to spawn.
-    Ready(ShellSpec),
-    /// The configured shell is missing; offers the next detected shell as fallback.
-    Missing {
-        missing: String,
-        fallback: Option<ShellSpec>,
-    },
-}
 
 /// Lifecycle state of one [`TerminalSession`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,83 +36,6 @@ pub enum SessionState {
     Running,
     Exited(Option<u32>),
     MissingShell(MissingShellInfo),
-}
-
-/// Resolves the configured shell name (`""` = first detected shell) against `detected`.
-#[must_use]
-pub fn resolve_configured_shell(configured: &str, detected: &[ShellSpec]) -> ShellChoice {
-    let trimmed = configured.trim();
-    if trimmed.is_empty() {
-        return match detected.first().cloned() {
-            Some(spec) => ShellChoice::Ready(spec),
-            None => ShellChoice::Missing {
-                missing: String::new(),
-                fallback: None,
-            },
-        };
-    }
-    if let Some(found) = detected
-        .iter()
-        .find(|spec| matches_configured(spec, trimmed))
-    {
-        return ShellChoice::Ready(found.clone());
-    }
-    ShellChoice::Missing {
-        missing: trimmed.to_owned(),
-        fallback: detected.first().cloned(),
-    }
-}
-
-/// Returns the index in `detected` matching `configured` (or `0` when blank).
-#[must_use]
-pub fn default_shell_index(configured: &str, detected: &[ShellSpec]) -> Option<usize> {
-    let trimmed = configured.trim();
-    if trimmed.is_empty() {
-        return (!detected.is_empty()).then_some(0);
-    }
-    detected
-        .iter()
-        .position(|spec| matches_configured(spec, trimmed))
-}
-
-fn matches_configured(spec: &ShellSpec, configured: &str) -> bool {
-    if spec.label.eq_ignore_ascii_case(configured) {
-        return true;
-    }
-    if spec
-        .program
-        .to_string_lossy()
-        .eq_ignore_ascii_case(configured)
-    {
-        return true;
-    }
-    let file_name_match = spec
-        .program
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case(configured));
-    let stem_match = spec
-        .program
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.eq_ignore_ascii_case(configured));
-    file_name_match || stem_match || matches_kind_alias(spec.kind, configured)
-}
-
-fn matches_kind_alias(kind: ShellKind, configured: &str) -> bool {
-    match kind {
-        ShellKind::Pwsh => configured.eq_ignore_ascii_case("pwsh"),
-        ShellKind::WindowsPowerShell => configured.eq_ignore_ascii_case("powershell"),
-        ShellKind::Cmd => configured.eq_ignore_ascii_case("cmd"),
-        ShellKind::GitBash => {
-            configured.eq_ignore_ascii_case("git-bash")
-                || configured.eq_ignore_ascii_case("gitbash")
-        }
-        ShellKind::Bash => configured.eq_ignore_ascii_case("bash"),
-        ShellKind::Zsh => configured.eq_ignore_ascii_case("zsh"),
-        ShellKind::Fish => configured.eq_ignore_ascii_case("fish"),
-        ShellKind::Wsl | ShellKind::Other => false,
-    }
 }
 
 /// One terminal session owned by the main window (D161.3).
@@ -214,6 +51,8 @@ pub struct TerminalSession {
     session: Option<Session>,
     snapshot: Arc<Snapshot>,
     snapshot_rendered: AtomicBool,
+    seen_bell_count: u64,
+    bell_marked: bool,
     _wake_task: Task<()>,
 }
 
@@ -363,6 +202,7 @@ impl TerminalSession {
             .set_theme_rgb(theme_rgb(&tokens::current(cx).terminal));
         let viewport = Viewport::default();
         let snapshot = Arc::new(init.grid.snapshot(viewport));
+        let seen_bell_count = init.grid.bell_count();
         let wake_task =
             cx.spawn(
                 async move |this, cx| {
@@ -381,6 +221,8 @@ impl TerminalSession {
             session: init.session,
             snapshot,
             snapshot_rendered: AtomicBool::new(false),
+            seen_bell_count,
+            bell_marked: false,
             _wake_task: wake_task,
         }
     }
@@ -447,6 +289,9 @@ impl TerminalSession {
             SessionState::MissingShell(_) => Some(TabStatus::Warning),
             SessionState::Exited(_) => Some(TabStatus::Exited),
             SessionState::Running => {
+                if self.bell_marked {
+                    return Some(TabStatus::Bell);
+                }
                 let session = self.session.as_ref()?;
                 if matches!(session.prompt(), PromptState::Running { .. }) {
                     Some(TabStatus::Dot)
@@ -456,6 +301,25 @@ impl TerminalSession {
                     None
                 }
             }
+        }
+    }
+
+    /// Consumes any new BEL events received since the previous check.
+    pub fn take_bell_rang(&mut self) -> bool {
+        let count = self.grid.bell_count();
+        if count > self.seen_bell_count {
+            self.seen_bell_count = count;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Marks or clears the unread bell dot on this session's tab (never flashes).
+    pub fn set_bell_marked(&mut self, marked: bool, cx: &mut Context<Self>) {
+        if self.bell_marked != marked {
+            self.bell_marked = marked;
+            cx.notify();
         }
     }
 
@@ -488,6 +352,63 @@ impl TerminalSession {
         }
     }
 
+    /// Starts a pointer selection on visible cell `(row, col)` and `side`.
+    pub fn start_selection(
+        &mut self,
+        (row, col, side): (usize, usize, Side),
+        mode: SelectionMode,
+        cx: &mut Context<Self>,
+    ) {
+        self.grid.start_selection(row, col, side, mode);
+        self.refresh_snapshot();
+        cx.notify();
+    }
+
+    /// Extends the active pointer selection to visible cell `(row, col)` and `side`.
+    pub fn update_selection(
+        &mut self,
+        (row, col, side): (usize, usize, Side),
+        cx: &mut Context<Self>,
+    ) {
+        self.grid.update_selection(row, col, side);
+        self.refresh_snapshot();
+        cx.notify();
+    }
+
+    /// Clears any active selection and repaints affected rows.
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        let had = self.grid.clear_selection();
+        if had {
+            self.refresh_snapshot();
+            cx.notify();
+        }
+        had
+    }
+
+    /// Selects all non-empty scrollback and screen content.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.grid.select_all();
+        self.refresh_snapshot();
+        cx.notify();
+    }
+
+    /// Returns the currently selected text, or `None` if nothing is selected.
+    pub fn selected_text(&self) -> Option<String> {
+        self.grid.selected_text()
+    }
+
+    /// Returns whether a non-empty text selection is active.
+    pub fn has_selection(&self) -> bool {
+        self.grid.selected_text().is_some()
+    }
+
+    /// Clears the visible screen, scrollback history, and any selection.
+    pub fn clear_screen(&mut self, cx: &mut Context<Self>) {
+        self.grid.clear();
+        self.refresh_snapshot();
+        cx.notify();
+    }
+
     /// Restarts an exited session in its original folder, keeping scrollback and inserting a muted
     /// separator row.
     pub fn restart(
@@ -506,6 +427,7 @@ impl TerminalSession {
         let next = spawner(&shell, &self.cwd, self.size, self.grid.clone())?;
         self.session = Some(next);
         self.missing = None;
+        self.bell_marked = false;
         self.refresh_snapshot();
         cx.notify();
         Ok(())

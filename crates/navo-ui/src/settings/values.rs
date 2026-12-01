@@ -121,7 +121,9 @@ fn default_of(spec: &FieldSpec) -> Value {
         Field::ModifierHints => Value::Pick(2),
         Field::ModifierHintsDelay => Value::Number(400),
         Field::TerminalDrawerHeight => Value::Number(40),
+        Field::TerminalBell => Value::Pick(1),
         Field::FoldersFirst
+        | Field::TerminalCtrlCCopies
         | Field::SpaceMeasuresFolders
         | Field::TextLineNumbers
         | Field::MarkdownPreviewSplit
@@ -412,6 +414,25 @@ impl Values {
         match self.get(Field::TerminalShell) {
             Value::Text(text) => text.as_ref(),
             _ => "",
+        }
+    }
+
+    /// Returns whether dragging a selection in the built-in terminal copies automatically.
+    pub fn terminal_copy_on_select(&self) -> bool {
+        self.flag(Field::TerminalCopyOnSelect)
+    }
+
+    /// Returns whether `Ctrl+C` copies an active terminal selection instead of sending `0x03`.
+    pub fn terminal_ctrl_c_copies(&self) -> bool {
+        self.flag(Field::TerminalCtrlCCopies)
+    }
+
+    /// Returns the configured built-in terminal bell behaviour (never flashes).
+    pub fn terminal_bell(&self) -> navo_store::TerminalBell {
+        match self.pick(Field::TerminalBell) {
+            0 => navo_store::TerminalBell::Off,
+            2 => navo_store::TerminalBell::Sound,
+            _ => navo_store::TerminalBell::Tab,
         }
     }
 
