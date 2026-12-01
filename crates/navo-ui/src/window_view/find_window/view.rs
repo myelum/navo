@@ -9,6 +9,7 @@ use super::super::NavoWindow;
 use super::keys;
 use super::list::ListState;
 use super::query_row::QueryEdit;
+use super::reveal::PaneSides;
 use crate::find_results::book::FindBook;
 use crate::prelude::*;
 use crate::tokens;
@@ -29,6 +30,8 @@ pub(in crate::window_view) struct FindWindow {
     pub(super) edit: Option<QueryEdit>,
     pub(super) keep_open: bool,
     pub(super) show_skipped: BTreeSet<u64>,
+    pub(super) pane_tab_notice: Option<SharedString>,
+    pub(super) pane_sides: PaneSides,
     pub(super) list: ListState,
     _book_watch: Subscription,
 }
@@ -40,6 +43,7 @@ impl FindWindow {
         navo_window: AnyWindowHandle,
         book: Entity<FindBook>,
         pinned: bool,
+        pane_sides: PaneSides,
         cx: &mut Context<Self>,
     ) -> Self {
         let _book_watch = cx.observe(&book, |view, book, cx| {
@@ -54,6 +58,7 @@ impl FindWindow {
             if active_id.is_none() {
                 view.keep_open = false;
             }
+            view.pane_tab_notice = None;
             view.ensure_poll(cx);
             cx.notify();
         });
@@ -66,11 +71,21 @@ impl FindWindow {
             edit: None,
             keep_open: false,
             show_skipped: BTreeSet::new(),
+            pane_tab_notice: None,
+            pane_sides,
             list: ListState::default(),
             _book_watch,
         };
         this.ensure_poll(cx);
         this
+    }
+
+    /// Updates the mirrored active/target pane labels and schedules a repaint.
+    pub(super) fn set_pane_sides(&mut self, pane_sides: PaneSides, cx: &mut Context<Self>) {
+        if self.pane_sides != pane_sides {
+            self.pane_sides = pane_sides;
+            cx.notify();
+        }
     }
 
     /// Moves keyboard focus inside the results window to its main focus handle.
@@ -171,6 +186,32 @@ impl FindWindow {
         self.move_cursor_end(true, cx);
     }
 
+    fn on_reveal(&mut self, _: &keys::Reveal, _: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_cursor(false, cx);
+    }
+
+    fn on_reveal_and_leave(
+        &mut self,
+        _: &keys::RevealAndLeave,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal_cursor(true, cx);
+    }
+
+    fn on_swap_target(&mut self, _: &keys::SwapTarget, _: &mut Window, cx: &mut Context<Self>) {
+        self.swap_target(cx);
+    }
+
+    fn on_open_as_pane_tab(
+        &mut self,
+        _: &keys::OpenAsPaneTab,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_as_pane_tab(cx);
+    }
+
     fn stop(&mut self, _: &keys::Stop, window: &mut Window, cx: &mut Context<Self>) {
         if self.cancel_edit(window, cx) {
             return;
@@ -205,6 +246,10 @@ impl Render for FindWindow {
             .on_action(cx.listener(Self::on_page_down))
             .on_action(cx.listener(Self::on_first))
             .on_action(cx.listener(Self::on_last))
+            .on_action(cx.listener(Self::on_reveal))
+            .on_action(cx.listener(Self::on_reveal_and_leave))
+            .on_action(cx.listener(Self::on_swap_target))
+            .on_action(cx.listener(Self::on_open_as_pane_tab))
             .on_action(cx.listener(Self::stop))
             .test_support()
             .size_full()
@@ -220,5 +265,6 @@ impl Render for FindWindow {
             .child(self.summary_row(&theme, cx))
             .child(self.state_notices(cx))
             .child(self.results_body(window, cx))
+            .child(self.footer(&theme, cx))
     }
 }

@@ -56,6 +56,15 @@ find-state-skipped-summary = Binary, oversized, or unreadable files were skipped
 find-state-trimmed = Earlier hit lines were trimmed to stay within the memory budget.
 find-state-lines-stopped = Hit line storage paused at the memory limit; file and hit counts continue.
 find-state-offsets-full = Result buffer limit reached; narrow your query to see more matches.
+find-footer-label = Find results footer
+find-footer-reveal-in = Reveal in { $pane }
+find-footer-swap = swap
+find-footer-ops-to = F5 F6 → { $pane }
+find-footer-open-pane-tab = Open as pane tab
+find-pane-left = Left
+find-pane-right = Right
+find-pane-numbered = Pane { $number }
+find-pane-tab-one-folder = Pane tabs search one folder
 
 cmd-find-results-focus = Go to find results
 cmd-find-results-up = Up

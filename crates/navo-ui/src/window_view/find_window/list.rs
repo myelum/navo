@@ -22,8 +22,8 @@ use crate::tokens::{self, Theme};
 
 /// Viewport width below which Size and Modified columns hide.
 const NARROW_WIDTH: f32 = 560.;
-/// Estimated combined chrome height (title 36 + query 36 + progress 2 + summary 28).
-const CHROME_HEIGHT: f32 = 102.;
+/// Estimated combined chrome height (title 36 + query 36 + progress 2 + summary 28 + footer 30).
+const CHROME_HEIGHT: f32 = 132.;
 /// Live drain poll interval while any search tab is running.
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
 

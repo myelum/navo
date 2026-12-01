@@ -48,6 +48,15 @@ impl FindWindow {
         if let Some(banner) = memory_notice_banner(tab.notice, &t) {
             stack = stack.child(banner);
         }
+        if let Some(notice) = &self.pane_tab_notice {
+            stack = stack.child(notice_frame(
+                "find-state-pane-tab-notice",
+                Role::Status,
+                notice.as_ref(),
+                t.colors.warn,
+                &t,
+            ));
+        }
         stack
     }
 

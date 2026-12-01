@@ -5,6 +5,7 @@ use gpui_kit::{DisplayId, WeakEntity, WindowKind};
 use super::super::placement::{self, Shown};
 use super::super::{NavoWindow, raw_handle};
 use super::FindWindow;
+use super::reveal::pane_sides;
 use crate::find_results::book::TRIM_LINES;
 use crate::prelude::*;
 use crate::window_view::hand_off::RawWindowHandle;
@@ -59,13 +60,14 @@ impl NavoWindow {
         };
         let book = self.find.book().clone();
         let pinned = self.browser.state().find_memory().pinned;
+        let sides = pane_sides(self);
         let navo = cx.weak_entity();
         let navo_handle = window.window_handle();
         let mut find_raw = None;
         let opened = crate::open_window(options, cx, |find_window, cx| {
             find_raw = native_raw(find_window);
             wire_find_close(find_window, navo.clone(), navo_handle, cx);
-            let view = cx.new(|cx| FindWindow::new(navo, navo_handle, book, pinned, cx));
+            let view = cx.new(|cx| FindWindow::new(navo, navo_handle, book, pinned, sides, cx));
             find_window.activate_window();
             view.update(cx, |view, cx| view.focus(find_window, cx));
             view
@@ -162,6 +164,7 @@ impl NavoWindow {
             return false;
         };
         let view = self.find.view().cloned();
+        let sides = pane_sides(self);
         if self.find.is_hidden()
             && let Some(hook) = &self.window_shown
         {
@@ -169,10 +172,7 @@ impl NavoWindow {
         }
         let active = cx
             .update_window(handle, |_, window, cx| {
-                window.activate_window();
-                if let Some(view) = &view {
-                    view.update(cx, |view, cx| view.focus(window, cx));
-                }
+                focus_find_view(view.as_ref(), sides, window, cx);
             })
             .is_ok();
         if active {
@@ -250,6 +250,23 @@ impl NavoWindow {
             .find(|(pane, _)| *pane == focused)
             .is_none_or(|(_, rect)| rect.x + rect.width * 0.5 <= 0.5)
     }
+}
+
+/// Activates the results window, syncs mirrored pane labels, and focuses the view.
+fn focus_find_view(
+    view: Option<&Entity<FindWindow>>,
+    sides: super::reveal::PaneSides,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.activate_window();
+    let Some(view) = view else {
+        return;
+    };
+    view.update(cx, |view, cx| {
+        view.set_pane_sides(sides, cx);
+        view.focus(window, cx);
+    });
 }
 
 /// Wires the native close (X) of the results window to the owner's user-close path.
