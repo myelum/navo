@@ -28,7 +28,7 @@ on:
         description: "Cargo profile for build_bin"
         required: false
         type: choice
-        options: [release, dev]
+        options: [release, vm-fast, dev]
         default: release
 
 permissions:
@@ -274,17 +274,24 @@ jobs:
           foreach ($p in $pkgs) {
             $cargoArgs = [Collections.Generic.List[string]]::new()
             $cargoArgs.AddRange([string[]]@('build', '--locked', '-p', $p, '--message-format=json-render-diagnostics'))
-            if ($env:INPUT_BUILD_PROFILE -eq 'release') { $cargoArgs.Add('--release') }
+            if ($env:INPUT_BUILD_PROFILE -eq 'release') {
+              $cargoArgs.Add('--release')
+            } elseif ($env:INPUT_BUILD_PROFILE -eq 'vm-fast') {
+              $cargoArgs.AddRange([string[]]@('--profile', 'vm-fast'))
+            } elseif ($env:INPUT_BUILD_PROFILE -ne 'dev') {
+              throw "invalid build_profile: $env:INPUT_BUILD_PROFILE"
+            }
             if ($p -eq 'navo-app') { $cargoArgs.AddRange([string[]]@('--features', 'tester')) }
             # stdout carries one JSON message per line; diagnostics still reach the log on stderr.
             $messages = & cargo @cargoArgs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $profileDir = if ($env:INPUT_BUILD_PROFILE -eq 'dev') { 'debug' } else { $env:INPUT_BUILD_PROFILE }
             $exes = @($messages |
               Where-Object { $_.StartsWith('{') } |
               ForEach-Object { $_ | ConvertFrom-Json } |
               Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.target.kind -contains 'bin' } |
               ForEach-Object { $_.executable })
-            if ($exes.Count -eq 0) { throw "package $p produced no binary" }
+            if ($exes.Count -eq 0) { throw "package $p produced no binary in target/$profileDir" }
             foreach ($exe in $exes) {
               Copy-Item -LiteralPath $exe -Destination vm-dist
               if ($p -eq 'navo-app') {

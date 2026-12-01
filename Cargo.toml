@@ -47,5 +47,12 @@ debug = "line-tables-only"
 strip = "none"
 panic = "unwind"
 
+[profile.vm-fast]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 16
+debug-assertions = false
+
 [patch.crates-io]
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
