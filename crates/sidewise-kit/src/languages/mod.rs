@@ -1,5 +1,6 @@
 mod ambiguous;
 mod captures;
+mod comments;
 mod grammars;
 pub mod line_highlighter;
 mod names;
@@ -7,6 +8,7 @@ mod sniff;
 
 #[cfg(test)]
 pub(crate) use captures::HIGHLIGHT_NAMES;
+pub use comments::{CommentToken, line_comment};
 pub use grammars::register_languages;
 pub use names::{canonical, known_languages};
 pub use navo_core::lines;

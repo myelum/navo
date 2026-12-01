@@ -3,6 +3,7 @@ mod find;
 mod lines;
 pub(super) mod lint;
 mod marking;
+mod ops;
 mod overlay;
 mod preview;
 #[cfg(test)]
@@ -122,6 +123,7 @@ pub(super) struct EditorView {
     split: Option<Split>,
     lint: Lint,
     cursor_cache: CursorCache,
+    occurrences: Option<ops::OccurrenceSession>,
     _changes: Subscription,
 }
 
@@ -261,6 +263,7 @@ impl EditorView {
             split,
             lint,
             cursor_cache: CursorCache::default(),
+            occurrences: None,
             _changes: changes,
         };
         attach_memory(&mut view, link, cx);
@@ -358,6 +361,7 @@ impl EditorView {
         self.dirty = true;
         self.edited = true;
         self.revision += 1;
+        self.occurrences = None;
         self.marking.freeze_bookmarks();
         self.clear_note();
         self.text_edited(cx);

@@ -259,6 +259,12 @@ bookmark.next | f2 | Viewer
 bookmark.previous | shift-f2 | Viewer
 editor.toggle_preview | ctrl-shift-v | Viewer
 editor.focus_preview | f6 | Viewer
+editor.select_next_occurrence | ctrl-d | Editor
+editor.select_all_occurrences | ctrl-alt-d | Editor
+editor.move_line_up | alt-up | Editor
+editor.move_line_down | alt-down | Editor
+editor.duplicate_line | ctrl-shift-d | Editor
+editor.toggle_line_comment | ctrl-/ | Editor
 editor.next_problem | f8 | Editor
 editor.previous_problem | shift-f8 | Editor
 editor.toggle_soft_wrap | alt-z | Editor

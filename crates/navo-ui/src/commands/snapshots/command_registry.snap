@@ -302,6 +302,12 @@ editor.next_problem | Next problem | Viewer
 editor.previous_problem | Previous problem | Viewer
 editor.add_cursor_above | Add cursor above | Editor
 editor.add_cursor_below | Add cursor below | Editor
+editor.select_next_occurrence | Select next occurrence | Editor
+editor.select_all_occurrences | Select all occurrences | Editor
+editor.move_line_up | Move line up | Editor
+editor.move_line_down | Move line down | Editor
+editor.duplicate_line | Duplicate line | Editor
+editor.toggle_line_comment | Toggle line comment | Editor
 editor.toggle_soft_wrap | Turn soft wrap on or off | Editor
 editor.outline | Go to symbol in file | Editor
 editor.keep_matching_lines | Keep matching lines | Editor

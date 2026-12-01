@@ -1489,6 +1489,30 @@ command = "editor.add_cursor_below"
 keys = ["ctrl-alt-down"]
 
 [[bind]]
+command = "editor.select_next_occurrence"
+keys = ["ctrl-d"]
+
+[[bind]]
+command = "editor.select_all_occurrences"
+keys = ["ctrl-alt-d"]
+
+[[bind]]
+command = "editor.move_line_up"
+keys = ["alt-up"]
+
+[[bind]]
+command = "editor.move_line_down"
+keys = ["alt-down"]
+
+[[bind]]
+command = "editor.duplicate_line"
+keys = ["ctrl-shift-d"]
+
+[[bind]]
+command = "editor.toggle_line_comment"
+keys = ["ctrl-/"]
+
+[[bind]]
 command = "editor.next_problem"
 keys = ["f8"]
 context = "Editor"

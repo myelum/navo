@@ -84,6 +84,12 @@ gpui_kit::actions!(
         RemoveMatchingLines,
         CopyMatchingLines,
         BookmarkMatchingLines,
+        SelectNextOccurrence,
+        SelectAllOccurrences,
+        MoveLineUp,
+        MoveLineDown,
+        DuplicateLine,
+        ToggleLineComment,
     ]
 );
 

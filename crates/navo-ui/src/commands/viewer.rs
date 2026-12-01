@@ -265,6 +265,36 @@ pub(super) const GROUPS: [Group; 6] = [
                 "cmd-editor-add-cursor-below",
             ),
             (
+                "viewer::SelectNextOccurrence",
+                "editor.select_next_occurrence",
+                "cmd-editor-select-next-occurrence",
+            ),
+            (
+                "viewer::SelectAllOccurrences",
+                "editor.select_all_occurrences",
+                "cmd-editor-select-all-occurrences",
+            ),
+            (
+                "viewer::MoveLineUp",
+                "editor.move_line_up",
+                "cmd-editor-move-line-up",
+            ),
+            (
+                "viewer::MoveLineDown",
+                "editor.move_line_down",
+                "cmd-editor-move-line-down",
+            ),
+            (
+                "viewer::DuplicateLine",
+                "editor.duplicate_line",
+                "cmd-editor-duplicate-line",
+            ),
+            (
+                "viewer::ToggleLineComment",
+                "editor.toggle_line_comment",
+                "cmd-editor-toggle-line-comment",
+            ),
+            (
                 "viewer::ToggleSoftWrap",
                 "editor.toggle_soft_wrap",
                 "cmd-editor-toggle-soft-wrap",

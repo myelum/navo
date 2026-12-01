@@ -11,7 +11,8 @@ use crate::tokens::{self, Theme};
 use crate::window_view::viewer::EDITOR_CONTEXT;
 use crate::window_view::viewer::encoding::encoding_button;
 use crate::window_view::viewer::keys::{
-    BookmarkMatchingLines, CopyMatchingLines, KeepMatchingLines, RemoveMatchingLines,
+    BookmarkMatchingLines, CopyMatchingLines, DuplicateLine, KeepMatchingLines, MoveLineDown,
+    MoveLineUp, RemoveMatchingLines, SelectAllOccurrences, SelectNextOccurrence, ToggleLineComment,
 };
 use crate::window_view::viewer::language::language_control;
 use crate::window_view::viewer::search::GO_TO_CONTEXT;
@@ -209,6 +210,28 @@ impl EditorView {
         }))
     }
 
+    /// Wires multi-cursor occurrence selection and line editing operations to the editor.
+    fn edit_keys(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        root.on_action(cx.listener(|view, _: &SelectNextOccurrence, _, cx| {
+            view.select_next_occurrence(cx);
+        }))
+        .on_action(cx.listener(|view, _: &SelectAllOccurrences, _, cx| {
+            view.select_all_occurrences(cx);
+        }))
+        .on_action(cx.listener(|view, _: &MoveLineUp, window, cx| {
+            view.move_lines(true, window, cx);
+        }))
+        .on_action(cx.listener(|view, _: &MoveLineDown, window, cx| {
+            view.move_lines(false, window, cx);
+        }))
+        .on_action(cx.listener(|view, _: &DuplicateLine, window, cx| {
+            view.duplicate_lines(window, cx);
+        }))
+        .on_action(cx.listener(|view, _: &ToggleLineComment, window, cx| {
+            view.toggle_line_comment(window, cx);
+        }))
+    }
+
     fn list_keys(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(|view, _: &ListUp, _, cx| move_in_find_all(view, false, cx)))
             .on_action(cx.listener(|view, _: &ListDown, _, cx| move_in_find_all(view, true, cx)))
@@ -284,7 +307,7 @@ impl Render for EditorView {
         let panel = find_all_panel(&t, &self.marking, rows);
         let root = div().id("editor-view").key_context(EDITOR_CONTEXT);
         let root = Self::lint_keys(Self::find_keys(root, cx), cx);
-        let root = Self::filter_keys(root, cx);
+        let root = Self::edit_keys(Self::filter_keys(root, cx), cx);
         Self::preview_keys(Self::list_keys(root, cx), cx)
             .flex()
             .flex_col()

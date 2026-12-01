@@ -302,6 +302,12 @@ editor.next_problem | Viewer | true
 editor.previous_problem | Viewer | true
 editor.add_cursor_above | Editor | true
 editor.add_cursor_below | Editor | true
+editor.select_next_occurrence | Editor | true
+editor.select_all_occurrences | Editor | true
+editor.move_line_up | Editor | true
+editor.move_line_down | Editor | true
+editor.duplicate_line | Editor | true
+editor.toggle_line_comment | Editor | true
 editor.toggle_soft_wrap | Editor | true
 editor.outline | Editor | true
 editor.keep_matching_lines | Editor | true
