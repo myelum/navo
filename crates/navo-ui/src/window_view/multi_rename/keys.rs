@@ -29,6 +29,7 @@ impl NavoWindow {
             .or_else(|| self.recent_ask_view(cx))
             .or_else(|| self.git_ask_view(cx))
             .or_else(|| self.multi_rename_view(window, cx))
+            .or_else(|| self.classic_find_view(window, cx))
     }
 
     pub(in crate::window_view) fn multi_rename_on(root: Div, cx: &mut Context<Self>) -> Div {

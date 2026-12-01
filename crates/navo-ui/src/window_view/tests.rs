@@ -64,6 +64,7 @@ mod drives;
 mod drop;
 mod empty_folder;
 mod find;
+mod find_classic;
 mod find_window;
 mod find_window_fixes;
 mod find_window_focus;

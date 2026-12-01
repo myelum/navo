@@ -1,6 +1,7 @@
 //! Owned floating find-results window host: lifecycle, placement and book ownership.
 
 mod chip;
+mod classic;
 mod keep;
 pub(crate) mod keys;
 mod list;
@@ -38,6 +39,8 @@ pub(super) struct FindHost {
     hidden: bool,
     op: Option<u64>,
     hooks: FindHooks,
+    classic: Option<classic::ClassicOverlay>,
+    classic_seq: u64,
     _book_watch: Subscription,
 }
 
@@ -61,8 +64,16 @@ impl FindHost {
             hidden: false,
             op: None,
             hooks: hooks.clone(),
+            classic: None,
+            classic_seq: 0,
             _book_watch,
         }
+    }
+
+    /// Returns a fresh generation id for each Classic Find open animation.
+    pub(super) fn next_classic_id(&mut self) -> u64 {
+        self.classic_seq = self.classic_seq.wrapping_add(1);
+        self.classic_seq
     }
 
     /// Returns the shared find-results book entity owned by this window.
