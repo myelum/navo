@@ -27,6 +27,8 @@ struct SummarySnapshot {
     hits: u64,
     files: u64,
     scanned: u64,
+    roots: usize,
+    unreachable: usize,
     grouped: bool,
     lines_visible: bool,
 }
@@ -342,6 +344,8 @@ fn snapshot(book: &FindBook) -> SummarySnapshot {
             hits: 0,
             files: 0,
             scanned: 0,
+            roots: 0,
+            unreachable: 0,
             grouped: true,
             lines_visible: true,
         };
@@ -353,6 +357,8 @@ fn snapshot(book: &FindBook) -> SummarySnapshot {
         hits: u64::from(tab.store.hit_total()).max(tab.progress.hits),
         files: store_files.max(tab.progress.matched),
         scanned: tab.progress.scanned,
+        roots: tab.total_roots(),
+        unreachable: tab.unreachable.len(),
         grouped: tab.mode.grouped,
         lines_visible: lines_visible(tab),
     }
@@ -372,18 +378,34 @@ fn format_summary(snap: &SummarySnapshot) -> String {
     }
     let hits = t!("find-summary-hits", count = snap.hits);
     let files = t!("find-summary-files", count = snap.files);
-    let counts = t!(
+    let mut summary = t!(
         "find-summary-counts",
         hits = hits.as_str(),
         files = files.as_str()
     );
     if snap.running || snap.scanned > 0 {
         let searched = t!("find-summary-searched", count = snap.scanned);
-        return t!(
+        summary = t!(
             "find-summary-with-searched",
-            counts = counts.as_str(),
+            counts = summary.as_str(),
             searched = searched.as_str()
         );
     }
-    counts
+    if snap.roots > 1 {
+        let roots = t!("find-summary-roots", count = snap.roots);
+        summary = t!(
+            "find-summary-part",
+            base = summary.as_str(),
+            extra = roots.as_str()
+        );
+    }
+    if snap.unreachable > 0 {
+        let failed = t!("find-summary-unreachable", count = snap.unreachable);
+        summary = t!(
+            "find-summary-part",
+            base = summary.as_str(),
+            extra = failed.as_str()
+        );
+    }
+    summary
 }

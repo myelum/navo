@@ -164,3 +164,93 @@ fn dropping_the_run_cancels_the_walk() {
     drop(run);
     assert_eq!(exit.recv_timeout(WAIT), Ok(true));
 }
+
+#[test]
+fn two_roots_on_disk_keeps_healthy_hits_marks_missing_unreachable_and_sums_progress() {
+    use std::fs;
+    use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+    use crate::find_results::book::{FindBook, UnreachableRoot};
+
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("navo-fr53-run-{unique}"));
+    let good = root.join("good");
+    let sub = good.join("sub");
+    let missing = root.join("missing");
+    fs::create_dir_all(&sub).expect("create test tree");
+    fs::write(good.join("top.rs"), "let needle = 1;\n").expect("write top");
+    fs::write(sub.join("nested.rs"), "needle one\nneedle two\n").expect("write nested");
+    fs::write(good.join("other.rs"), "nothing here\n").expect("write other");
+
+    let mut book = FindBook::new();
+    let query_text = format!(
+        "needle in:\"{}\" in:\"{}\"",
+        good.display(),
+        missing.display()
+    );
+    let id = book.add(query_text, location(&root.to_string_lossy()));
+    let walk: ContentWalk =
+        Arc::new(|root, query, cancel, sink| navo_fs::find::walk_files(root, query, cancel, sink));
+    book.tab_mut(id).expect("tab").start(walk);
+
+    let deadline = Instant::now() + WAIT;
+    while book.tab(id).expect("tab").is_running() {
+        assert!(Instant::now() < deadline, "multi-root walk timed out");
+        let _ = book.drain(Instant::now());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let tab = book.tab(id).expect("tab");
+    assert!(
+        tab.error.is_none(),
+        "unexpected fatal error: {:?}",
+        tab.error
+    );
+    assert_eq!(tab.roots.len(), 2);
+    assert_eq!(tab.unreachable.len(), 1);
+    assert!(matches!(
+        &tab.unreachable[0],
+        UnreachableRoot::WalkFailed { location, .. }
+            if location.as_str() == missing.to_string_lossy()
+    ));
+    assert_eq!(tab.store.file_count(), 2);
+    assert_eq!(tab.store.hit_total(), 3);
+    assert_eq!(tab.progress.scanned, 3);
+    assert_eq!(tab.progress.matched, 2);
+    assert_eq!(tab.progress.hits, 3);
+    assert_eq!(tab.total_roots(), 2);
+    assert!(tab.is_multi_root());
+
+    let mut displayed_folders: Vec<String> = (0..tab.store.folder_count())
+        .filter_map(|i| u32::try_from(i).ok().and_then(|id| tab.folder_display(id)))
+        .collect();
+    displayed_folders.sort();
+    assert_eq!(
+        displayed_folders,
+        vec![
+            good.to_string_lossy().into_owned(),
+            sub.to_string_lossy().into_owned(),
+        ]
+    );
+    let mut resolved_files: Vec<String> = (0..tab.store.file_count())
+        .filter_map(|i| {
+            u32::try_from(i)
+                .ok()
+                .and_then(|id| tab.file_location(id))
+                .map(|loc| loc.as_str().to_owned())
+        })
+        .collect();
+    resolved_files.sort();
+    assert_eq!(
+        resolved_files,
+        vec![
+            sub.join("nested.rs").to_string_lossy().into_owned(),
+            good.join("top.rs").to_string_lossy().into_owned(),
+        ]
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

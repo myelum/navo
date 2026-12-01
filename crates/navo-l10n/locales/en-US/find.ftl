@@ -28,6 +28,15 @@ find-summary-searched = { $count ->
    *[other] { $count } files searched
 }
 find-summary-with-searched = { $counts } · { $searched }
+find-summary-roots = { $count ->
+    [one] { $count } folder
+   *[other] { $count } folders
+}
+find-summary-unreachable = { $count ->
+    [one] { $count } unreachable
+   *[other] { $count } unreachable
+}
+find-summary-part = { $base } · { $extra }
 find-summary-view-mode = View mode
 find-summary-folders = Folders
 find-summary-flat = Flat

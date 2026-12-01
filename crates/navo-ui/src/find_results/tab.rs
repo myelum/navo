@@ -5,8 +5,8 @@ use std::fmt;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
-use navo_core::Location;
 use navo_core::find::FindQuery;
+use navo_core::{Location, ProviderPath};
 use navo_fs::find::{FindError, FindProgress, FoundBatch, search_root};
 
 use crate::command_center::content_source::ContentWalk;
@@ -152,6 +152,67 @@ impl FindTab {
     #[must_use]
     pub fn is_running(&self) -> bool {
         self.run.is_some()
+    }
+
+    /// Total roots requested for this tab (resolved roots plus any that never resolved).
+    #[must_use]
+    pub fn total_roots(&self) -> usize {
+        let unresolved = self
+            .unreachable
+            .iter()
+            .filter(|item| matches!(item, UnreachableRoot::Unresolved { .. }))
+            .count();
+        self.roots
+            .len()
+            .saturating_add(unresolved)
+            .max(self.query.within.len())
+    }
+
+    /// Whether this tab searches more than one root folder.
+    #[must_use]
+    pub fn is_multi_root(&self) -> bool {
+        self.total_roots() > 1
+    }
+
+    /// Returns the resolved root location for `root_index`, falling back to `base`.
+    #[must_use]
+    pub fn root_location(&self, root_index: u32) -> &Location {
+        self.roots.get(root_index as usize).unwrap_or(&self.base)
+    }
+
+    /// Resolves the full [`Location`] of `folder_id` under its root.
+    #[must_use]
+    pub fn folder_location(&self, folder_id: u32) -> Option<Location> {
+        let folder = self.store.folder(folder_id)?;
+        join_relative(self.root_location(folder.root), folder.path)
+    }
+
+    /// Resolves the full [`Location`] of `file_id` under its root.
+    #[must_use]
+    pub fn file_location(&self, file_id: u32) -> Option<Location> {
+        let file = self.store.file(file_id)?;
+        let folder = self.folder_location(file.folder_id)?;
+        folder.join(&ProviderPath::from_text(file.name)).ok()
+    }
+
+    /// Display path for a folder row: relative for single-root tabs, or prefixed once with its
+    /// root for multi-root tabs.
+    #[must_use]
+    pub fn folder_display(&self, folder_id: u32) -> Option<String> {
+        let folder = self.store.folder(folder_id)?;
+        if !self.is_multi_root() {
+            return Some(folder.path.to_owned());
+        }
+        let root = self.root_location(folder.root);
+        if folder.path.is_empty() {
+            return Some(root.as_str().to_owned());
+        }
+        if let Some(joined) = join_relative(root, folder.path) {
+            return Some(joined.as_str().to_owned());
+        }
+        let prefix = root.as_str().trim_end_matches(['/', '\\']);
+        let relative = folder.path.trim_start_matches(['/', '\\']);
+        Some(format!("{prefix}/{relative}"))
     }
 
     /// Resets results and starts a background walk for the tab's current query and base.
@@ -354,4 +415,21 @@ fn unresolved_within(base: &Location, query: &FindQuery, offset: usize) -> Optio
         .filter(|within| search_root(base, Some(within)).is_err())
         .nth(offset)
         .cloned()
+}
+
+/// Joins a relative path (with `/` or Windows `\` separators) onto `base`.
+pub(crate) fn join_relative(base: &Location, relative: &str) -> Option<Location> {
+    let split_backslash = base.is_local() && is_windows_path(base.as_str());
+    relative
+        .split(|ch| ch == '/' || (split_backslash && ch == '\\'))
+        .filter(|part| !part.is_empty())
+        .try_fold(base.clone(), |folder, part| {
+            folder.join(&ProviderPath::from_text(part)).ok()
+        })
+}
+
+fn is_windows_path(text: &str) -> bool {
+    let mut chars = text.chars();
+    text.starts_with(r"\\")
+        || matches!((chars.next(), chars.next()), (Some(letter), Some(':')) if letter.is_ascii_alphabetic())
 }

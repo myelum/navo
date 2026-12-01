@@ -55,7 +55,7 @@ pub(super) fn render_folder(
     let Some(folder) = tab.store.folder(folder_id) else {
         return (SharedString::default(), div().into_any_element(), None);
     };
-    let name = folder_label(folder.path);
+    let name = folder_label(tab, folder_id);
     let el = folder_contents(folder_id, &name, folder.hits, ctx.max_folder_hits, ctx.t);
     (name.into(), el.into_any_element(), None)
 }
@@ -67,9 +67,10 @@ pub(super) fn build_sticky_band(tab: &FindTab, t: &Theme) -> Option<impl IntoEle
         .grouped
         .then(|| tab.scroll.band(&tab.rows, &tab.store))??;
     let folder = tab.store.folder(folder_id)?;
+    let name = folder_label(tab, folder_id);
     Some(sticky_band(
         folder_id,
-        folder.path,
+        name,
         folder.hits,
         tab.store.max_folder_hits(),
         t,
@@ -117,12 +118,11 @@ pub(super) fn render_not_stored(
 
 fn sticky_band(
     folder_id: u32,
-    path: &str,
+    name: String,
     hits: u32,
     max_hits: u32,
     t: &Theme,
 ) -> impl IntoElement + use<> {
-    let name = folder_label(path);
     div()
         .id("find-sticky-band")
         .role(Role::Heading)
@@ -210,7 +210,13 @@ pub(super) fn render_file(
     let fade = (id >= ctx.fade_from).then_some(file_id);
     let label: SharedString = file.name.to_owned().into();
     let marked = tab.marks.contains(&file_id);
-    let folder_hint = (!ctx.grouped && !file.folder.is_empty()).then(|| file.folder.to_owned());
+    let folder_hint = if ctx.grouped {
+        None
+    } else if tab.is_multi_root() {
+        tab.folder_display(file.folder_id)
+    } else {
+        (!file.folder.is_empty()).then(|| file.folder.to_owned())
+    };
     let modified = file.modified_ms.map(format::date).unwrap_or_default();
 
     let el = div()
@@ -460,10 +466,9 @@ fn leading_clip_offset(text: &str, first_start: usize) -> usize {
         .map_or(0, |(offset, _)| offset)
 }
 
-fn folder_label(path: &str) -> String {
-    if path.is_empty() {
-        t!("find-root-folder")
-    } else {
-        path.to_owned()
+fn folder_label(tab: &FindTab, folder_id: u32) -> String {
+    match tab.folder_display(folder_id) {
+        Some(path) if !path.is_empty() => path,
+        _ => t!("find-root-folder"),
     }
 }

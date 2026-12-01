@@ -5,6 +5,7 @@ use std::time::Instant;
 use navo_core::{Location, SavedFind};
 
 use super::tab::DrainStep;
+pub(crate) use super::tab::join_relative;
 pub use super::tab::{FindTab, Notice, ROW_REBUILD_INTERVAL, UnreachableRoot};
 
 /// Maximum number of open search tabs in the results window.

@@ -372,3 +372,162 @@ fn trimmed_and_lines_stopped_notices_show_above_visible_results(cx: &mut TestApp
     })
     .expect("find window");
 }
+
+fn found_file(relative: &str, hits: u32) -> FoundFile {
+    let name = relative.rsplit('/').next().unwrap_or(relative);
+    let lines = (1..=hits)
+        .map(|line| LineHit {
+            line: u64::from(line),
+            column: 1,
+            text: format!("needle {name} {line}"),
+        })
+        .collect();
+    FoundFile {
+        relative: ProviderPath::from_text(relative),
+        entry: FsEntry {
+            name: ProviderPath::from_text(name),
+            kind: EntryKind::File,
+            size: 40,
+            modified_ms: Some(1_700_000_000_000),
+            attributes: Attributes::default(),
+        },
+        hits: FileHits {
+            hits: lines,
+            total: hits,
+            skipped: None,
+        },
+        origin: Default::default(),
+    }
+}
+
+fn run_tab_until_done(rig: &Rig, cx: &mut TestAppContext, id: u64) {
+    let (walk, book) = rig.view.read_with(cx, |view, _| {
+        (
+            view.command_center.content_source.walk(),
+            view.find.book().clone(),
+        )
+    });
+    book.update(cx, |book, cx| {
+        book.tab_mut(id).expect("tab").start(walk);
+        cx.notify();
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let running = book.update(cx, |book, cx| {
+            if book.drain(Instant::now()) {
+                cx.notify();
+            }
+            book.tab(id).expect("tab").is_running()
+        });
+        cx.run_until_parked();
+        if !running {
+            break;
+        }
+        assert!(Instant::now() < deadline, "multi-root run timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[gpui_kit::test]
+fn multi_root_search_shows_root_folder_paths_unreachable_banner_and_partial_summary(
+    cx: &mut TestAppContext,
+) {
+    use navo_fs::find::FindError;
+
+    let rig = rig(cx);
+    rig.view.update(cx, |view, _| {
+        view.command_center.content_source =
+            ContentSource::with_walk(Arc::new(|root, _, _, sink| {
+                if root.as_str() == "/missing" {
+                    return Err(FindError::Invalid("Folder not found".into()));
+                }
+                let progress = FindProgress {
+                    scanned: 5,
+                    hits: 3,
+                    matched: 2,
+                    skipped: 0,
+                    current: None,
+                };
+                let _ = sink(FoundBatch {
+                    files: vec![found_file("top.rs", 1), found_file("sub/nested.rs", 2)],
+                    progress: progress.clone(),
+                });
+                Ok(progress)
+            }));
+    });
+
+    let id = rig.add_tab(cx, "needle in:/good in:/missing");
+    run_tab_until_done(&rig, cx, id);
+
+    let find = rig.open_find(cx);
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        let banner = window.find("find-state-unreachable");
+        assert!(banner.visible());
+        assert!(
+            banner
+                .label()
+                .is_some_and(|label| label.contains("/missing")),
+            "expected /missing in unreachable banner: {:?}",
+            banner.label()
+        );
+        assert_eq!(window.find(("find-row", 0usize)).label(), Some("/good"));
+        assert_eq!(window.find(("find-row", 3usize)).label(), Some("/good/sub"));
+        assert_eq!(
+            window.find("find-summary-text").label(),
+            Some("3 hits in 2 files · 5 files searched · 2 folders · 1 unreachable")
+        );
+    })
+    .expect("find window");
+}
+
+#[gpui_kit::test]
+fn two_healthy_roots_prefix_matching_subfolders_once_and_sum_summary(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.view.update(cx, |view, _| {
+        view.command_center.content_source =
+            ContentSource::with_walk(Arc::new(|root, _, _, sink| {
+                let (file_name, hits, scanned) = if root.as_str() == "/root_a" {
+                    ("sub/a.rs", 2u32, 4u64)
+                } else {
+                    ("sub/b.rs", 3u32, 6u64)
+                };
+                let progress = FindProgress {
+                    scanned,
+                    hits: u64::from(hits),
+                    matched: 1,
+                    skipped: 0,
+                    current: None,
+                };
+                let _ = sink(FoundBatch {
+                    files: vec![found_file(file_name, hits)],
+                    progress: progress.clone(),
+                });
+                Ok(progress)
+            }));
+    });
+
+    let id = rig.add_tab(cx, "needle in:/root_a in:/root_b");
+    run_tab_until_done(&rig, cx, id);
+
+    let find = rig.open_find(cx);
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("find-state-unreachable").is_none());
+        assert_eq!(
+            window.find(("find-row", 0usize)).label(),
+            Some("/root_a/sub")
+        );
+        assert_eq!(window.find(("find-row", 1usize)).label(), Some("a.rs"));
+        assert_eq!(
+            window.find(("find-row", 4usize)).label(),
+            Some("/root_b/sub")
+        );
+        assert_eq!(window.find(("find-row", 5usize)).label(), Some("b.rs"));
+        assert_eq!(
+            window.find("find-summary-text").label(),
+            Some("5 hits in 2 files · 10 files searched · 2 folders")
+        );
+    })
+    .expect("find window");
+}

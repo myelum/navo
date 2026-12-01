@@ -335,13 +335,18 @@ fn skipped_details(tab: &FindTab, t: &Theme) -> impl IntoElement + use<> {
         .store
         .skipped_sample()
         .iter()
-        .filter_map(|&id| tab.store.file(id))
-        .map(|file| {
-            if file.folder.is_empty() {
+        .filter_map(|&id| {
+            if tab.is_multi_root()
+                && let Some(location) = tab.file_location(id)
+            {
+                return Some(location.as_str().to_owned());
+            }
+            let file = tab.store.file(id)?;
+            Some(if file.folder.is_empty() {
                 file.name.to_owned()
             } else {
                 format!("{}/{}", file.folder, file.name)
-            }
+            })
         })
         .collect();
     let sep = t!("find-list-separator");

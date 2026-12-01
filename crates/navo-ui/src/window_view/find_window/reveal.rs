@@ -10,6 +10,7 @@ use navo_l10n::t;
 use super::super::NavoWindow;
 use super::FindWindow;
 use crate::find_results::book::FindTab;
+pub(super) use crate::find_results::book::join_relative;
 use crate::find_results::rows::Row;
 use crate::prelude::*;
 use crate::primitives::Tooltip;
@@ -333,11 +334,7 @@ pub(super) fn row_file_id(row: Row) -> Option<u32> {
 
 /// Resolves the full [`Location`] of `file_id` inside `tab`.
 pub(super) fn file_location(tab: &FindTab, file_id: u32) -> Option<Location> {
-    let file = tab.store.file(file_id)?;
-    let folder_rec = tab.store.folder(file.folder_id)?;
-    let root = root_location(tab, folder_rec.root);
-    let folder = join_relative(root, file.folder)?;
-    folder.join(&ProviderPath::from_text(file.name)).ok()
+    tab.file_location(file_id)
 }
 
 /// The [`Location`] of the archive that holds the member hit `file_id`: its stored path without
@@ -352,15 +349,13 @@ pub(super) fn archive_location(tab: &FindTab, file_id: u32) -> Option<Location> 
         format!("{}{MAIN_SEPARATOR}{}", file.folder, file.name)
     };
     let end = relative.len().checked_sub(member.len() + 1)?;
-    join_relative(root_location(tab, root), relative.get(..end)?)
+    join_relative(tab.root_location(root), relative.get(..end)?)
 }
 
 fn cursor_reveal_target(tab: &FindTab) -> Option<RevealTarget> {
     match tab.cursor? {
         Row::Folder(folder_id) => {
-            let folder = tab.store.folder(folder_id)?;
-            let root = root_location(tab, folder.root);
-            let location = join_relative(root, folder.path)?;
+            let location = tab.folder_location(folder_id)?;
             if let (Some(parent), Some(name)) = (location.parent(), location.name()) {
                 Some(RevealTarget::File {
                     folder: parent,
@@ -372,9 +367,7 @@ fn cursor_reveal_target(tab: &FindTab) -> Option<RevealTarget> {
         }
         Row::File(file_id) | Row::Line { file: file_id, .. } | Row::More { file: file_id, .. } => {
             let file = tab.store.file(file_id)?;
-            let folder_rec = tab.store.folder(file.folder_id)?;
-            let root = root_location(tab, folder_rec.root);
-            let folder = join_relative(root, file.folder)?;
+            let folder = tab.folder_location(file.folder_id)?;
             Some(RevealTarget::File {
                 folder,
                 name: file.name.to_owned(),
@@ -392,24 +385,4 @@ fn cursor_path_text(tab: &FindTab) -> Option<String> {
             .or_else(|| Some(folder.as_str().to_owned())),
         RevealTarget::Folder(location) => Some(location.as_str().to_owned()),
     }
-}
-
-pub(super) fn root_location(tab: &FindTab, root_index: u32) -> &Location {
-    tab.roots.get(root_index as usize).unwrap_or(&tab.base)
-}
-
-pub(super) fn join_relative(base: &Location, relative: &str) -> Option<Location> {
-    let split_backslash = base.is_local() && is_windows_path(base.as_str());
-    relative
-        .split(|ch| ch == '/' || (split_backslash && ch == '\\'))
-        .filter(|part| !part.is_empty())
-        .try_fold(base.clone(), |folder, part| {
-            folder.join(&ProviderPath::from_text(part)).ok()
-        })
-}
-
-fn is_windows_path(text: &str) -> bool {
-    let mut chars = text.chars();
-    text.starts_with(r"\\")
-        || matches!((chars.next(), chars.next()), (Some(letter), Some(':')) if letter.is_ascii_alphabetic())
 }
