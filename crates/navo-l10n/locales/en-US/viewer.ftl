@@ -172,6 +172,20 @@ viewer-lint-warnings = { $count ->
     [one] { $count } warning
    *[other] { $count } warnings
 }
+viewer-status-read-only = Read-only
+viewer-status-editing = Editing
+viewer-status-unsaved = Unsaved
+viewer-status-saved = Saved
+viewer-status-saved-at = Saved { $time }
+viewer-status-position = Ln { $line }, Col { $column }
+viewer-status-lf = LF
+viewer-status-crlf = CRLF
+viewer-status-mixed = Mixed
+viewer-status-edit-tooltip = Edit this file (Ctrl+E)
+viewer-status-save-tooltip = Save (Ctrl+S)
+viewer-status-position-tooltip = Go to line (Ctrl+G)
+viewer-status-line-ends-tooltip = Line endings
+viewer-status-problems-label = Next problem (F8)
 viewer-image-eyedropper = Eyedropper
 viewer-image-colour-hint = Point at a pixel to read its colour; a click copies its Hex.
 viewer-image-colour-hex = Hex

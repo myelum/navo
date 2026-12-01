@@ -1,5 +1,5 @@
 //! Lint problems in the F3 editor (E5): JSON, TOML, YAML, XML and CSV text is linted off the UI
-//! thread after a 200 ms pause, shown as widget diagnostics, reached with F8 and counted in the header.
+//! thread after a 200 ms pause, shown as widget diagnostics, reached with F8 and counted.
 
 use std::time::Duration;
 
@@ -29,6 +29,11 @@ pub(super) struct Lint {
 }
 
 impl Lint {
+    /// The (errors, warnings) of the last lint run.
+    pub(super) fn counts(&self) -> (usize, usize) {
+        (self.errors, self.warnings)
+    }
+
     /// The lint state for the file at `location`; no kind (and no linting) for other extensions.
     pub(super) fn for_location(location: &Location) -> Self {
         let name = location
@@ -208,20 +213,17 @@ impl EditorView {
         }))
     }
 
-    /// The header's "1 error · 2 warnings" count; `None` when the last lint found nothing.
-    pub(super) fn lint_status(&self, t: &Theme) -> Option<AnyElement> {
+    /// The "1 error · 2 warnings" row of the status line or preview header; `None` for (0, 0).
+    pub(in crate::window_view::viewer) fn problem_count(
+        t: &Theme,
+        (errors, warnings): (usize, usize),
+    ) -> Option<AnyElement> {
         let mut parts = Vec::new();
-        if self.lint.errors > 0 {
-            parts.push((
-                t!("viewer-lint-errors", count = self.lint.errors),
-                t.colors.mark,
-            ));
+        if errors > 0 {
+            parts.push((t!("viewer-lint-errors", count = errors), t.colors.mark));
         }
-        if self.lint.warnings > 0 {
-            parts.push((
-                t!("viewer-lint-warnings", count = self.lint.warnings),
-                t.colors.warn,
-            ));
+        if warnings > 0 {
+            parts.push((t!("viewer-lint-warnings", count = warnings), t.colors.warn));
         }
         if parts.is_empty() {
             return None;

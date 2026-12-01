@@ -13,12 +13,14 @@ use crate::window_view::viewer::body::{
     BodyAct, BodyKeys, Carried, Host, Key, MenuEntry, ViewerBody,
 };
 use crate::window_view::viewer::keys::ShowOutline;
+use crate::window_view::viewer::language::shown_name;
 use crate::window_view::viewer::menu::marking_entries;
 use crate::window_view::viewer::parts::{MARKDOWN_TEXT, PartSet, TEXT};
 use crate::window_view::viewer::search::bar::{FIND_KEYS, GO_TO_KEYS, LIST_KEYS, MARK_KEYS};
+use crate::window_view::viewer::status_line::{DocState, Status};
 use crate::window_view::viewer::syntax::Highlight;
 use crate::window_view::viewer::{CopyPathLine, FindSelection, OpenGoTo, ShowHex, ToggleFollow};
-use crate::window_view::viewer::{FileText, SaveAs};
+use crate::window_view::viewer::{FileStamp, FileText, SaveAs};
 
 pub(in crate::window_view::viewer) struct EditorFile {
     pub file: FileText,
@@ -26,7 +28,8 @@ pub(in crate::window_view::viewer) struct EditorFile {
     pub split: Option<SplitChoice>,
 }
 
-pub(in crate::window_view::viewer) struct EditorBody(pub Entity<EditorView>);
+/// The editor view, and the file's stamp when it was read: a later stamp means it was saved.
+pub(in crate::window_view::viewer) struct EditorBody(pub Entity<EditorView>, Option<FileStamp>);
 
 impl EditorBody {
     pub(in crate::window_view::viewer) fn new(
@@ -35,7 +38,8 @@ impl EditorBody {
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        Self(cx.new(|cx| EditorView::new(file, host, window, cx)))
+        let loaded = file.file.stamp;
+        Self(cx.new(|cx| EditorView::new(file, host, window, cx)), loaded)
     }
 
     /// The editor state the body draws.
@@ -87,6 +91,23 @@ impl EditorBody {
             Some("source")
         } else {
             None
+        }
+    }
+}
+
+impl EditorView {
+    /// Where the text stands against the file, `loaded` being the stamp it was read with.
+    fn doc_state(&self, loaded: Option<FileStamp>) -> DocState {
+        if !self.editing {
+            DocState::ReadOnly {
+                can_edit: self.can_edit,
+            }
+        } else if self.dirty {
+            DocState::Unsaved
+        } else if self.stamp != loaded {
+            DocState::Saved(self.stamp.map(|stamp| stamp.modified_ms))
+        } else {
+            DocState::Editing
         }
     }
 }
@@ -237,6 +258,26 @@ impl ViewerBody for EditorBody {
     fn language(&self, cx: &App) -> Option<SharedString> {
         let state = self.0.read(cx).editor.read(cx);
         Some(state.language_name().to_string().into())
+    }
+
+    fn status(&self, cx: &App) -> Option<Status> {
+        let view = self.0.read(cx);
+        let state = view.editor.read(cx);
+        let cursor = state.cursor_position();
+        let (crlf, mixed) = view.save_as.endings_for(view.crlf, view.ends.clone());
+        let line_ends = match mixed {
+            Some(_) => "viewer-status-mixed",
+            None if crlf => "viewer-status-crlf",
+            None => "viewer-status-lf",
+        };
+        Some(Status {
+            state: view.doc_state(self.1),
+            problems: view.lint.counts(),
+            position: (cursor.line + 1, cursor.character + 1),
+            line_ends: navo_l10n::tr(line_ends).into(),
+            encoding: view.encoding,
+            language: shown_name(&state.language_name()),
+        })
     }
 
     fn show_parts(&self, values: &Values, cx: &mut App) {

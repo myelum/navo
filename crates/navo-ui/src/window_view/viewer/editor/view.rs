@@ -86,11 +86,6 @@ impl EditorView {
     }
 
     fn header(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
-        let mode = if self.editing {
-            "Editing"
-        } else {
-            "Text · read-only"
-        };
         let count = self.count_text().filter(|_| self.find.bar.is_none());
         div()
             .flex()
@@ -102,19 +97,30 @@ impl EditorView {
             .border_b_1()
             .border_color(t.colors.line)
             .bg(t.colors.rail)
-            .child(self.header_facts(t, window, mode))
+            .child(self.header_facts(t, window))
             .when_some(self.message(window, cx), |d, note| {
                 d.child(status(t, "viewer-message", note))
             })
             .when_some(count, |d, count| d.child(status(t, "find-count", count)))
-            .children(self.lint_status(t))
+            .children(
+                self.host
+                    .is_preview
+                    .then(|| Self::problem_count(t, self.lint.counts()))
+                    .flatten(),
+            )
             .children(self.bar(t, cx))
             .child(view_button())
     }
 
-    /// The title, mode, size, encoding, Syntax button and unsaved mark, clipped when the header
-    /// is crowded; the View menu still reaches the encoding and language pickers.
-    fn header_facts(&self, t: &Theme, window: &Window, mode: &'static str) -> Div {
+    /// The title and size. The preview has no status line, so it also shows the mode, encoding,
+    /// Syntax button and unsaved mark. Clipped when the header is crowded.
+    fn header_facts(&self, t: &Theme, window: &Window) -> Div {
+        let is_preview = self.host.is_preview;
+        let mode = if self.editing {
+            "Editing"
+        } else {
+            "Text · read-only"
+        };
         div()
             .flex()
             .flex_1()
@@ -137,17 +143,16 @@ impl EditorView {
                     .gap(t.spacing.md)
                     .text_color(t.colors.muted)
                     .text_size(t.typography.small)
-                    .child(mode)
+                    .children(is_preview.then_some(mode))
                     .children(self.stamp.map(|stamp| format::size(stamp.len))),
             )
-            .child(encoding_button(self.encoding))
-            .children(language_control(
-                true,
-                self.find.bar.is_some() || self.go_to.is_some(),
-                window,
-            ))
-            .when(self.dirty, |d| {
-                d.child(div().text_color(t.colors.mark).child("●"))
+            .when(is_preview, |d| {
+                let is_bar_open = self.find.bar.is_some() || self.go_to.is_some();
+                d.child(encoding_button(self.encoding))
+                    .children(language_control(true, is_bar_open, window))
+                    .when(self.dirty, |d| {
+                        d.child(div().text_color(t.colors.mark).child("●"))
+                    })
             })
     }
 

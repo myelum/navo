@@ -24,7 +24,12 @@ const NAMED: &str = "language:";
 
 /// The header button that opens the language picker; clicking it dispatches `ChooseLanguage`.
 pub fn language_button() -> impl IntoElement {
-    Button::new("viewer-language", navo_l10n::tr("viewer-language-button"))
+    labelled_language_button(navo_l10n::tr("viewer-language-button"))
+}
+
+/// The same picker button showing `label`; the status line passes the language's name.
+pub(super) fn labelled_language_button(label: impl Into<SharedString>) -> Button {
+    Button::new("viewer-language", label)
         .variant(ButtonVariant::Ghost)
         .tooltip(navo_l10n::tr("viewer-language-tooltip"))
         .on_click(|_, window, cx| window.dispatch_action(Box::new(ChooseLanguage), cx))
@@ -48,6 +53,15 @@ pub fn language_control(
 /// Whether the header has room for the Syntax button beside a search bar in a window `width` wide.
 fn bar_fits(is_bar_open: bool, width: Pixels) -> bool {
     !is_bar_open || width >= px(BAR_NEEDS)
+}
+
+/// What the picker calls the editor language `name`, for the status line.
+pub(super) fn shown_name(name: &str) -> SharedString {
+    match name {
+        LOG => navo_l10n::tr("viewer-language-log").into(),
+        "text" => navo_l10n::tr("viewer-language-plain").into(),
+        other => other.to_owned().into(),
+    }
 }
 
 /// Builds one picker row; `is_on` puts the check mark on it.

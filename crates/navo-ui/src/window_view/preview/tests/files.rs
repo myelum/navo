@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use gpui_kit::AppContext as _;
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use image::{ImageFormat, Rgba, RgbaImage};
 use navo_core::Location;
 use navo_core::marks::{Bookmarks, MarkSet};
@@ -334,6 +335,28 @@ fn backspace_in_a_file_opened_in_the_preview_goes_back_to_its_folder(cx: &mut Te
             .folder()
             .is_some_and(|f| f.target.name() == "docs")
     }));
+}
+
+/// The preview has no status line, so the shared editor keeps its facts in the preview header.
+#[gpui_kit::test]
+fn a_text_file_in_the_preview_keeps_its_header_facts(cx: &mut TestAppContext) {
+    let rig = samples_in_docs(cx);
+    rig.open(cx);
+    assert!(rig.wait_until(cx, |view| {
+        view.preview.folder().is_some_and(|f| f.contents.is_read())
+    }));
+    rig.key(cx, "ctrl-shift-q");
+    for _ in 0..5 {
+        rig.key(cx, "down");
+    }
+    rig.key(cx, "enter");
+    assert!(rig.wait_until(cx, |view| shows_body_of(view, "notes.txt")));
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("viewer-encoding").is_some());
+        assert!(window.try_find("status-line").is_none());
+    })
+    .expect("window");
 }
 
 fn docs_with(cx: &mut TestAppContext, name: &str, bytes: Vec<u8>) -> Rig {

@@ -32,6 +32,7 @@ mod rich_header;
 mod save_as;
 mod search;
 mod space;
+mod status_line;
 mod swap;
 mod syntax;
 mod table;
@@ -136,6 +137,8 @@ pub(super) struct Viewer {
     /// The focus held when the View menu opened, so a picker it opens can hand focus back there.
     focus_before_view_menu: Option<FocusHandle>,
     parts: parts::ViewParts,
+    /// The status line's last model; it stays while the file is read again.
+    status: Option<status_line::Status>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     start_line: Option<u64>,
     start_entry: Option<String>,
@@ -187,6 +190,7 @@ impl Viewer {
             is_view_menu: false,
             focus_before_view_menu: None,
             parts: parts::ViewParts::default(),
+            status: None,
             bounds: Rc::default(),
             start_line: None,
             start_entry: None,

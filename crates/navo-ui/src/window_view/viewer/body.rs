@@ -9,6 +9,7 @@ use navo_core::marks::{Bookmarks, MarkSet};
 use super::FileHooks;
 use super::parts::PartSet;
 use super::save_as::SaveAs;
+use super::status_line::Status;
 use crate::prelude::*;
 use crate::settings::Values;
 
@@ -144,6 +145,11 @@ pub trait ViewerBody: Any {
 
     /// The language name the body highlights with, or None when it has no language.
     fn language(&self, _: &App) -> Option<SharedString> {
+        None
+    }
+
+    /// What the viewer's status line shows for this body, or None when the body has no line.
+    fn status(&self, _: &App) -> Option<Status> {
         None
     }
 }

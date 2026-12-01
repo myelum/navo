@@ -53,6 +53,7 @@ mod rebound;
 mod release;
 mod save;
 mod search;
+mod status_line;
 pub(in crate::window_view::viewer) mod structured;
 mod swap;
 mod tree_query;

@@ -11,15 +11,15 @@ use crate::window_view::tests::{fake, press, settle, type_in, viewer_open};
 use crate::window_view::viewer::{FileHooks, FileStamp, FileText, Head, Kinds, SaveError};
 
 #[derive(Default)]
-struct Disk {
-    text: String,
-    stamp: i64,
-    held: bool,
-    pending: Option<(String, i64)>,
-    writes: usize,
+pub(super) struct Disk {
+    pub(super) text: String,
+    pub(super) stamp: i64,
+    pub(super) held: bool,
+    pub(super) pending: Option<(String, i64)>,
+    pub(super) writes: usize,
 }
 
-type Shared = Arc<Mutex<Disk>>;
+pub(super) type Shared = Arc<Mutex<Disk>>;
 
 fn stamp_of(text: &str, stamp: i64) -> FileStamp {
     FileStamp {
@@ -28,7 +28,7 @@ fn stamp_of(text: &str, stamp: i64) -> FileStamp {
     }
 }
 
-fn disk_hooks(disk: &Shared) -> FileHooks {
+pub(super) fn disk_hooks(disk: &Shared) -> FileHooks {
     let (head, read, write) = (disk.clone(), disk.clone(), disk.clone());
     FileHooks {
         head: Arc::new(move |_| {

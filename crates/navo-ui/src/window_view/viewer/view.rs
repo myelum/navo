@@ -1,6 +1,7 @@
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{AnyView, Role, canvas};
 
+use super::status_line::status_line;
 use super::{CONTEXT, CloseViewer, SaveFile, Viewer};
 use crate::prelude::*;
 use crate::tokens::{self, Theme};
@@ -71,11 +72,15 @@ fn waiting(t: &Theme, viewer: &Viewer) -> impl IntoElement {
         .child(status(viewer))
 }
 
-/// A hidden layer the size of the viewer: its child gets a layout but no paint.
-fn staged_layer(staged: AnyView) -> impl IntoElement {
+/// A hidden layer of the size the editor will have: its child gets a layout but no paint.
+/// `line` is left free for the status line, so the editor's top row holds when it is shown.
+fn staged_layer(staged: AnyView, line: Pixels) -> impl IntoElement {
     div()
         .absolute()
-        .size_full()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom(line)
         .flex()
         .flex_col()
         .invisible()
@@ -84,10 +89,11 @@ fn staged_layer(staged: AnyView) -> impl IntoElement {
 
 impl NavoWindow {
     pub(in crate::window_view) fn viewer_view(
-        &self,
+        &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.viewer.as_mut()?.refresh_status(cx);
         let viewer = self.viewer.as_ref()?;
         let t = tokens::current(cx).clone();
         let save = cx.listener(|view, _: &SaveFile, _, cx| view.save_viewer(cx));
@@ -116,7 +122,7 @@ impl NavoWindow {
             .bg(t.colors.surface);
         // The staged editor is laid out but not painted, under the paged view it replaces.
         let root = match viewer.staged_view() {
-            Some(staged) => root.child(staged_layer(staged)),
+            Some(staged) => root.child(staged_layer(staged, t.spacing.status_height)),
             None => root,
         };
         let root = match &viewer.body {
@@ -125,7 +131,12 @@ impl NavoWindow {
                 .child(header(&t, viewer, window))
                 .child(waiting(&t, viewer)),
         };
-        Some(root.into_any_element())
+        let focus = viewer.body.as_ref().map(|body| body.focus_handle(cx));
+        let line = viewer
+            .status
+            .as_ref()
+            .map(|status| status_line(&t, status, focus.as_ref()));
+        Some(root.children(line).into_any_element())
     }
 
     fn save_viewer(&mut self, cx: &mut Context<Self>) {
