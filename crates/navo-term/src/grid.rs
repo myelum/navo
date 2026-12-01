@@ -417,6 +417,12 @@ impl Grid {
         while bottom > top && line_is_blank(&grid[bottom], cols) {
             bottom -= 1;
         }
+        if bottom == top && line_is_blank(&grid[top], cols) {
+            state.term.selection = None;
+            drop(state);
+            self.mark_dirty();
+            return;
+        }
         let mut sel = TermSelection::new(
             SelectionType::Simple,
             index::Point::new(top, Column(0)),
@@ -428,6 +434,15 @@ impl Grid {
         self.mark_dirty();
     }
 
+    /// Returns whether a non-empty selection range is active without allocating text.
+    pub fn has_selection(&self) -> bool {
+        self.lock()
+            .term
+            .selection
+            .as_ref()
+            .is_some_and(|sel| !sel.is_empty())
+    }
+
     /// Returns the currently selected text, or `None` when no non-empty selection exists.
     pub fn selected_text(&self) -> Option<String> {
         self.lock()
@@ -436,13 +451,14 @@ impl Grid {
             .filter(|text| !text.is_empty())
     }
 
-    /// Clears the visible screen, scrollback history, and any selection.
+    /// Clears the visible screen, scrollback history, and any selection, resetting the cursor
+    /// via `Handler::goto(0, 0)` so wrap flags clear properly.
     pub fn clear(&self) {
         let mut state = self.lock();
         state.term.selection = None;
-        state.term.grid_mut().clear_history();
         state.term.clear_screen(ClearMode::All);
-        state.term.grid_mut().cursor.point = index::Point::new(Line(0), Column(0));
+        state.term.clear_screen(ClearMode::Saved);
+        state.term.goto(0, 0);
         drop(state);
         self.mark_dirty();
     }

@@ -433,7 +433,6 @@ fn bell_in_tab_mode_marks_inactive_tab_and_clears_when_activated(cx: &mut TestAp
     })
     .unwrap();
 
-    // Off mode ignores BEL; Sound mode invokes the non-blocking sound hook without marking tabs.
     drawer.update(cx, |drawer, cx| {
         drawer.set_prefs(
             TerminalPrefs {
@@ -457,8 +456,19 @@ fn bell_in_tab_mode_marks_inactive_tab_and_clears_when_activated(cx: &mut TestAp
         );
     })
     .unwrap();
+}
 
+#[gpui_kit::test]
+fn bell_sound_mode_triggers_hook_and_coalesces_rapid_bursts(cx: &mut TestAppContext) {
+    let DrawerRig {
+        drawer, handles, ..
+    } = open_drawer(cx);
+    let sound_calls = Arc::new(AtomicUsize::new(0));
+    let sound_counter = Arc::clone(&sound_calls);
     drawer.update(cx, |drawer, cx| {
+        drawer.set_bell_sound_hook(Rc::new(move || {
+            sound_counter.fetch_add(1, Ordering::AcqRel);
+        }));
         drawer.set_prefs(
             TerminalPrefs {
                 bell: TerminalBell::Sound,
@@ -467,7 +477,121 @@ fn bell_in_tab_mode_marks_inactive_tab_and_clears_when_activated(cx: &mut TestAp
             cx,
         );
     });
+
+    let first = handles.lock().unwrap()[0].clone();
     first.emit(b"\x07");
     cx.run_until_parked();
     assert_eq!(sound_calls.load(Ordering::Acquire), 1);
+
+    // Rapid second bell within cooldown must be coalesced (rate-limited).
+    first.emit(b"\x07");
+    cx.run_until_parked();
+    assert_eq!(
+        sound_calls.load(Ordering::Acquire),
+        1,
+        "rapid sound bells within cooldown must coalesce to one beep"
+    );
+}
+
+#[gpui_kit::test]
+fn ctrl_c_with_ctrl_c_copies_disabled_sends_etx_even_with_selection(cx: &mut TestAppContext) {
+    let DrawerRig {
+        window,
+        drawer,
+        handles,
+    } = open_drawer(cx);
+    drawer.update(cx, |drawer, cx| {
+        drawer.set_prefs(
+            TerminalPrefs {
+                ctrl_c_copies: false,
+                ..TerminalPrefs::default()
+            },
+            cx,
+        );
+    });
+    let handle = handles.lock().unwrap()[0].clone();
+    handle.emit(b"hello world\r\n");
+    cx.run_until_parked();
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".to_owned())));
+
+    drag_cells(cx, window, (0, 0), (0, 4));
+    cx.simulate_keystrokes(window, "ctrl-c");
+    cx.run_until_parked();
+
+    assert_eq!(
+        handle.written(),
+        b"\x03",
+        "Ctrl+C must send 0x03 when ctrl_c_copies is false, even with a selection"
+    );
+    assert_eq!(clipboard_text(cx).as_deref(), Some("sentinel"));
+}
+
+#[gpui_kit::test]
+fn bell_on_active_tab_in_tab_mode_does_not_mark_tab(cx: &mut TestAppContext) {
+    let DrawerRig {
+        window,
+        drawer,
+        handles,
+    } = open_drawer(cx);
+    let sound_calls = Arc::new(AtomicUsize::new(0));
+    let sound_counter = Arc::clone(&sound_calls);
+    drawer.update(cx, |drawer, _| {
+        drawer.set_bell_sound_hook(Rc::new(move || {
+            sound_counter.fetch_add(1, Ordering::AcqRel);
+        }));
+    });
+
+    let active = handles.lock().unwrap()[0].clone();
+    active.emit(b"\x07");
+    cx.run_until_parked();
+
+    assert_eq!(sound_calls.load(Ordering::Acquire), 0);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .within("terminal-tabs")
+                .try_find(("tab-status", 0usize))
+                .is_none(),
+            "BEL on the active tab in Tab mode must not mark a bell dot"
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn drag_released_outside_grid_ends_selection_and_copies_when_enabled(cx: &mut TestAppContext) {
+    let DrawerRig {
+        window,
+        drawer,
+        handles,
+    } = open_drawer(cx);
+    drawer.update(cx, |drawer, cx| {
+        drawer.set_prefs(
+            TerminalPrefs {
+                copy_on_select: true,
+                ..TerminalPrefs::default()
+            },
+            cx,
+        );
+    });
+    let handle = handles.lock().unwrap()[0].clone();
+    handle.emit(b"hello world\r\n");
+    cx.run_until_parked();
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string("before".to_owned())));
+
+    let start = cell_point(cx, window, 0, 0, 0.15);
+    let end = cell_point(cx, window, 0, 4, 0.85);
+    let outside = point(px(2.0), px(2.0));
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+
+    assert_eq!(
+        clipboard_text(cx).as_deref(),
+        Some("hello"),
+        "releasing a drag outside the grid must finish the drag and honour copy_on_select"
+    );
 }

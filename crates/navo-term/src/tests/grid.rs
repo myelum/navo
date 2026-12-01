@@ -272,6 +272,33 @@ fn grid_selection_word_line_select_all_clear_and_bell_count() {
     assert_eq!(grid.bell_count(), 2);
 }
 
+#[test]
+fn clear_empties_scrollback_and_leaves_select_all_empty() {
+    let grid = Grid::new(Size { cols: 40, rows: 4 }, 100, || {});
+    for i in 0..12 {
+        grid.output(format!("scrollback-line-{i}\r\n").as_bytes());
+    }
+    assert!(
+        grid.history_len() > 0,
+        "test setup must push lines into scrollback history"
+    );
+
+    grid.clear();
+    assert_eq!(
+        grid.history_len(),
+        0,
+        "clear() must empty scrollback history after clearing the screen"
+    );
+    grid.select_all();
+    assert_eq!(
+        grid.selected_text(),
+        None,
+        "select_all() after clear() must find no cleared text in scrollback"
+    );
+    let snap = grid.snapshot(Viewport::default());
+    assert_eq!(snap.cursor.map(|c| (c.row, c.col)), Some((0, 0)));
+}
+
 /// The lock handover test reads `/proc` to see the reader block, so it runs on Linux only.
 #[cfg(target_os = "linux")]
 mod handover {

@@ -82,17 +82,15 @@ pub(crate) fn click_selection_mode(click_count: usize) -> SelectionMode {
 pub fn play_bell_sound() {
     #[cfg(all(windows, not(test)))]
     {
-        let _ = std::thread::Builder::new()
-            .name(String::from("navo-term-bell"))
-            .spawn(|| {
-                // SAFETY: `MessageBeep(0)` is a safe Win32 call for the default system sound.
-                unsafe extern "system" {
-                    fn MessageBeep(u_type: u32) -> i32;
-                }
-                unsafe {
-                    let _ = MessageBeep(0);
-                }
-            });
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn MessageBeep(u_type: u32) -> i32;
+        }
+        // SAFETY: `MessageBeep(0)` is an asynchronous Win32 call that plays the default system
+        // sound without taking pointers or blocking the caller.
+        unsafe {
+            let _ = MessageBeep(0);
+        }
     }
     #[cfg(any(not(windows), test))]
     {

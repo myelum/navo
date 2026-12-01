@@ -397,9 +397,9 @@ impl TerminalSession {
         self.grid.selected_text()
     }
 
-    /// Returns whether a non-empty text selection is active.
+    /// Returns whether a non-empty text selection is active without allocating text.
     pub fn has_selection(&self) -> bool {
-        self.grid.selected_text().is_some()
+        self.grid.has_selection()
     }
 
     /// Clears the visible screen, scrollback history, and any selection.
