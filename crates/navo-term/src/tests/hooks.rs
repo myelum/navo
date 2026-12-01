@@ -7,10 +7,12 @@ use std::sync::Arc;
 
 use super::Recorder;
 #[cfg(unix)]
-use crate::Size;
+use crate::grid::Grid;
 use crate::prompt::{Nonce, PromptSink, PromptState, PtyWriter, ShellHook};
 use crate::shells::ShellSpec;
 use crate::{FakeBackend, FakeHandle, Session, ShellKind, Sink};
+#[cfg(unix)]
+use crate::{ReplyFn, Size};
 
 const TEST_NONCE: &str = "0123456789abcdef0123456789abcdef";
 const WRONG_NONCE: &str = "fedcba9876543210fedcba9876543210";
@@ -347,6 +349,31 @@ fn bash_session_sync_writes_posix_quoted_cd() {
     assert_eq!(handle.written(), b"cd -- '/home/it'\\''s here'\r");
 }
 
+/// Forwards output and reply hooks to a `Grid` so real shells (e.g. fish 4.x DA1/DSR probes)
+/// get immediate terminal replies while `Recorder` captures the raw byte stream.
+#[cfg(unix)]
+struct ReplyingRecorder {
+    recorder: Arc<Recorder>,
+    grid: Grid,
+}
+
+#[cfg(unix)]
+impl Sink for ReplyingRecorder {
+    fn output(&self, bytes: &[u8]) {
+        self.grid.output(bytes);
+        self.recorder.output(bytes);
+    }
+
+    fn exited(&self, code: Option<u32>) {
+        self.grid.exited(code);
+        self.recorder.exited(code);
+    }
+
+    fn attach_reply(&self, reply: ReplyFn) {
+        self.grid.attach_reply(reply);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn real_posix_shells_restore_user_config_and_reach_a_trusted_prompt() {
@@ -355,9 +382,12 @@ fn real_posix_shells_restore_user_config_and_reach_a_trusted_prompt() {
     let home = std::env::temp_dir().join(format!("navo-home-{}", std::process::id()));
     let fish_config = home.join(".config").join("fish");
     std::fs::create_dir_all(&fish_config).unwrap();
-    for file in [".bashrc", ".zshrc", ".zshenv"] {
+    for file in [".bashrc", ".zshrc"] {
         std::fs::write(home.join(file), "echo NAVO_USER_CONFIG_RAN\n").unwrap();
     }
+    // Ubuntu's /etc/zsh/zshrc calls compinit unless .zshenv sets skip_global_compinit=1,
+    // which hangs on an interactive [y/n] prompt when site-functions is group-writable (CI).
+    std::fs::write(home.join(".zshenv"), "skip_global_compinit=1\n").unwrap();
     std::fs::write(
         fish_config.join("config.fish"),
         "echo NAVO_USER_CONFIG_RAN\n",
@@ -369,16 +399,22 @@ fn real_posix_shells_restore_user_config_and_reach_a_trusted_prompt() {
         (ShellKind::Zsh, "zsh"),
         (ShellKind::Fish, "fish"),
     ] {
-        let sink = Arc::new(Recorder::default());
+        let recorder = Arc::new(Recorder::default());
+        let sink = Arc::new(ReplyingRecorder {
+            recorder: Arc::clone(&recorder),
+            grid: Grid::new(SIZE, 0, || {}),
+        });
         let mut shell = spec(kind, "env", &[]);
-        // No `-u ZDOTDIR` here: the hook itself injects the temporary ZDOTDIR.
+        // No `-u ZDOTDIR` here: the hook injects the temp ZDOTDIR, while clearing
+        // `__NAVO_ZDOTDIR` ensures restored lookup targets this fixture's isolated HOME.
         shell.args = vec![
             format!("HOME={}", home.display()),
             format!("XDG_CONFIG_HOME={}/.config", home.display()),
+            String::from("__NAVO_ZDOTDIR="),
             String::from(program),
         ];
-        let session = Session::spawn(&shell, Path::new("/"), SIZE, sink.clone()).expect("spawn");
-        let seen = sink
+        let session = Session::spawn(&shell, Path::new("/"), SIZE, sink).expect("spawn");
+        let seen = recorder
             .wait_for(|seen| seen.printed("133;A;navo=") && seen.printed("NAVO_USER_CONFIG_RAN"));
         // The sink gets the mark before the prompt state changes, so poll the state itself.
         let at_prompt = || matches!(session.prompt(), PromptState::AtPrompt { .. });
