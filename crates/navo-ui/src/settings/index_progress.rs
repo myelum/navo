@@ -598,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn status_v2_detail_formats_all_six_states_lag_and_last_full_build() {
+    fn status_v2_detail_formats_ready_building_and_updating() {
         let ready = VolumeProgress::from_status(
             &VolumeStatus {
                 root: "C:".into(),
@@ -649,7 +649,10 @@ mod tests {
         );
         assert_eq!(updating.state, IndexState::Updating);
         assert_eq!(updating.chip_text().as_ref(), "Updating");
+    }
 
+    #[test]
+    fn status_v2_detail_formats_behind_waiting_and_stale() {
         let behind = VolumeProgress::from_status(
             &VolumeStatus {
                 root: "C:".into(),

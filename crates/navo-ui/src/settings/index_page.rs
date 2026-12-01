@@ -315,15 +315,22 @@ mod tests {
         .expect("render host")
     }
 
-    #[gpui_kit::test]
-    fn settings_index_page_renders_all_six_states_and_last_full_build(cx: &mut TestAppContext) {
-        let cases = [
+    fn six_state_cases() -> [(
+        VolumeStatus,
+        VolumeDetail,
+        &'static str,
+        Option<&'static str>,
+    ); 6] {
+        let vol = |progress, total_files, errors| VolumeStatus {
+            root: "C:".into(),
+            entries: 100,
+            progress,
+            total_files,
+            errors,
+        };
+        [
             (
-                VolumeStatus {
-                    root: "C:".into(),
-                    entries: 100,
-                    ..VolumeStatus::default()
-                },
+                vol(None, None, Vec::new()),
                 VolumeDetail {
                     state: VolumeState::Ready,
                     full_builds: 1,
@@ -334,12 +341,7 @@ mod tests {
                 Some("Last full build 3 h ago · 1 build since start"),
             ),
             (
-                VolumeStatus {
-                    root: "C:".into(),
-                    progress: Some(34),
-                    total_files: Some(2_600_000),
-                    ..VolumeStatus::default()
-                },
+                vol(Some(34), Some(2_600_000), Vec::new()),
                 VolumeDetail {
                     state: VolumeState::Building,
                     total_files: Some(2_600_000),
@@ -349,11 +351,7 @@ mod tests {
                 None,
             ),
             (
-                VolumeStatus {
-                    root: "C:".into(),
-                    progress: Some(100),
-                    ..VolumeStatus::default()
-                },
+                vol(Some(100), None, Vec::new()),
                 VolumeDetail {
                     state: VolumeState::Updating,
                     ..VolumeDetail::default()
@@ -362,10 +360,7 @@ mod tests {
                 None,
             ),
             (
-                VolumeStatus {
-                    root: "C:".into(),
-                    ..VolumeStatus::default()
-                },
+                vol(None, None, Vec::new()),
                 VolumeDetail {
                     state: VolumeState::Behind,
                     lag_bytes: 0,
@@ -375,10 +370,7 @@ mod tests {
                 None,
             ),
             (
-                VolumeStatus {
-                    root: "C:".into(),
-                    ..VolumeStatus::default()
-                },
+                vol(None, None, Vec::new()),
                 VolumeDetail {
                     state: VolumeState::RebuildWaiting,
                     rebuild_in_s: Some(360),
@@ -388,11 +380,11 @@ mod tests {
                 None,
             ),
             (
-                VolumeStatus {
-                    root: "C:".into(),
-                    errors: vec!["updating volume index: access denied".into()],
-                    ..VolumeStatus::default()
-                },
+                vol(
+                    None,
+                    None,
+                    vec!["updating volume index: access denied".into()],
+                ),
                 VolumeDetail {
                     state: VolumeState::Stale,
                     ..VolumeDetail::default()
@@ -400,9 +392,12 @@ mod tests {
                 "Not updating: access denied. Search still works on the last index.",
                 None,
             ),
-        ];
+        ]
+    }
 
-        for (vol_status, detail, expected_chip, expected_last) in cases {
+    #[gpui_kit::test]
+    fn settings_index_page_renders_all_six_states_and_last_full_build(cx: &mut TestAppContext) {
+        for (vol_status, detail, expected_chip, expected_last) in six_state_cases() {
             let status = Status {
                 volumes: vec![vol_status],
             };

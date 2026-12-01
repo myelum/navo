@@ -261,13 +261,7 @@ impl NavoWindow {
                 })
                 .await;
             let _ = this.update_in(cx, |view, window, cx| {
-                let Some(open) = view.command_center.open.as_mut() else {
-                    return;
-                };
-                if open.index_health != found {
-                    open.index_health = found;
-                    view.push_command_center(window, cx);
-                }
+                view.apply_index_health(found, window, cx);
             });
         });
         self.command_center.open = Some(Open {
@@ -296,6 +290,21 @@ impl NavoWindow {
         });
         self.load_recent(window, cx);
         cx.notify();
+    }
+
+    fn apply_index_health(
+        &mut self,
+        found: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.command_center.open.as_mut() else {
+            return;
+        };
+        if open.index_health != found {
+            open.index_health = found;
+            self.push_command_center(window, cx);
+        }
     }
 
     fn command_center_anchor(&self, window: &Window, cx: &App) -> Bounds<Pixels> {
