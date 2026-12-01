@@ -15,42 +15,59 @@ use super::super::find::{
 use super::super::sync_bar::SYNC_COMPACT_WIDTH;
 use super::TerminalDrawer;
 use crate::prelude::*;
-use crate::primitives::text_field_state;
+use crate::primitives::{TextFieldState, text_field_state};
 use crate::tokens;
 
 /// Output-driven rescans start at most this often, so streaming output never stalls the UI.
 const RESCAN_DELAY: Duration = Duration::from_millis(150);
 
 impl TerminalDrawer {
+    /// Ensures the find text input and its subscription are bound to `window`, recreating and
+    /// seeding it with the current query after the drawer moves to a different window.
+    pub(super) fn ensure_find_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextFieldState> {
+        let window_id = window.window_handle().window_id();
+        if self.find.input_window() == Some(window_id)
+            && let Some(input) = self.find.input().cloned()
+        {
+            return input;
+        }
+        let input = text_field_state(navo_l10n::tr("terminal-find-placeholder"), window, cx);
+        let seed = self.find.query().to_owned();
+        if !seed.is_empty() {
+            input.update(cx, |state, cx| state.set_value(seed, window, cx));
+        }
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |drawer, entity, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let query = entity.read(cx).value().to_string();
+                    drawer.on_find_query_changed(query, cx);
+                }
+                InputEvent::PressEnter { shift, .. } => {
+                    drawer.step_find(!*shift, window, cx);
+                }
+                _ => {}
+            },
+        );
+        self.find.set_input(window_id, input.clone(), sub);
+        input
+    }
+
     /// Opens (or re-focuses) the scrollback find bar (`Ctrl+Shift+F` or header search button).
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find.input().is_none() {
-            let input = text_field_state(navo_l10n::tr("terminal-find-placeholder"), window, cx);
-            let sub = cx.subscribe_in(
-                &input,
-                window,
-                |drawer, entity, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => {
-                        let query = entity.read(cx).value().to_string();
-                        drawer.on_find_query_changed(query, cx);
-                    }
-                    InputEvent::PressEnter { shift, .. } => {
-                        drawer.step_find(!*shift, window, cx);
-                    }
-                    _ => {}
-                },
-            );
-            self.find.set_input(input, sub);
-        }
+        let input = self.ensure_find_input(window, cx);
         let was_open = self.find.is_open();
         self.find.open();
         if !was_open {
             self.restart_find(true, cx);
         }
-        if let Some(input) = self.find.input().cloned() {
-            let focus = input.read(cx).focus_handle(cx);
-            window.focus(&focus, cx);
-        }
+        let focus = input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
         cx.notify();
     }
 

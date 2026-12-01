@@ -259,6 +259,9 @@ impl SettingsBody {
 
     fn edit_event(&self) -> Option<SheetEvent> {
         let spec = self.shown_spec()?;
+        if self.confirming_terminal_off && spec.field == Field::ModuleTerminal {
+            return Some(SheetEvent::ConfirmDisableTerminal);
+        }
         let is_editable =
             matches!(spec.control, Control::Text | Control::Number) && self.is_enabled(spec.field);
         is_editable.then_some(SheetEvent::Edit(spec.field))

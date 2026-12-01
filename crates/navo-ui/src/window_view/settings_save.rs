@@ -179,7 +179,7 @@ impl NavoWindow {
         }
         self.show_parts(cx);
         self.apply_preview_parts();
-        self.sync_terminal_settings(cx);
+        self.sync_terminal_settings(window, cx);
         self.refresh_window_menu(cx);
     }
 

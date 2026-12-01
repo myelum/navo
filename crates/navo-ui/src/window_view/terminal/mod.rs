@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use gpui_kit::WindowHandle;
 use navo_core::{Location, PaneId};
-use navo_term::grid::DEFAULT_SCROLLBACK;
 #[cfg(not(test))]
 use navo_term::shells::{Probe, detect};
 use navo_term::{ShellSpec, Size};
@@ -23,7 +22,7 @@ use crate::terminal::{
     TerminalAppearance, TerminalDrawer, TerminalDrawerConfig, TerminalPlacement, TerminalPrefs,
     TerminalSession, spawn_default_session,
 };
-use layout::{drawer_pct_to_ratio, side_px_to_ratio};
+use layout::{drawer_pct_to_ratio, side_px_to_ratio, user_home_dir};
 use popout::PopoutHandle;
 
 type Open = Arc<dyn Fn(&Location) -> Result<(), String> + Send + Sync>;
@@ -73,6 +72,7 @@ pub(super) struct TerminalHost {
     pub(super) drawer: Option<Entity<TerminalDrawer>>,
     pub(super) drawer_splitter: Entity<SplitterState>,
     pub(super) side_splitter: Entity<SplitterState>,
+    pub(super) last_side_viewport_w: Option<f32>,
     pub(super) placement: TerminalPlacement,
     popout: Option<PopoutHandle>,
     pub(super) is_open: bool,
@@ -98,6 +98,7 @@ impl TerminalHost {
             drawer: None,
             drawer_splitter,
             side_splitter,
+            last_side_viewport_w: None,
             placement: TerminalPlacement::Drawer,
             popout: None,
             is_open: false,
@@ -258,6 +259,7 @@ impl NavoWindow {
                 self.focus_terminal_drawer(window, cx);
             }
             TerminalPlacement::Window => {
+                self.focus_core_pane(window, cx);
                 self.open_terminal_popout(window, cx);
             }
         }
@@ -342,12 +344,12 @@ impl NavoWindow {
             initial_session,
             detected_shells,
             configured_shell,
-            scrollback: DEFAULT_SCROLLBACK,
+            scrollback: self.values.terminal_scrollback(),
             spawner,
             cwd_provider: Rc::new(move |cx| {
                 owner_cwd
                     .upgrade()
-                    .map(|view| view.read(cx).active_local_folder())
+                    .map(|view| view.read(cx).terminal_start_folder())
                     .unwrap_or_default()
             }),
             sync_target: self.active_sync_folder(),
@@ -444,12 +446,21 @@ impl NavoWindow {
             return cx.new(|cx| make(INITIAL_SIZE, cx));
         }
         let options = SpawnOptions {
-            cwd: self.active_local_folder(),
+            cwd: self.terminal_start_folder(),
             size: INITIAL_SIZE,
-            scrollback: DEFAULT_SCROLLBACK,
+            scrollback: self.values.terminal_scrollback(),
             spawner: Rc::clone(spawner),
         };
         spawn_default_session(configured, detected, &options, cx)
+    }
+
+    fn terminal_start_folder(&self) -> PathBuf {
+        match self.values.terminal_start_in() {
+            navo_store::TerminalStart::Home => {
+                user_home_dir().unwrap_or_else(|| self.active_local_folder())
+            }
+            navo_store::TerminalStart::Pane => self.active_local_folder(),
+        }
     }
 
     fn active_local_folder(&self) -> PathBuf {
@@ -514,6 +525,11 @@ impl NavoWindow {
         let Some(folder) = self.active_sync_folder() else {
             return;
         };
+        if self.terminal_host.placement == TerminalPlacement::Window
+            && self.sync_terminal_in_popout(&drawer, &folder, cx)
+        {
+            return;
+        }
         drawer.update(cx, |drawer, cx| drawer.sync_active_to(&folder, window, cx));
     }
 
@@ -533,8 +549,8 @@ impl NavoWindow {
         drawer.update(cx, |drawer, cx| drawer.insert_paths(&paths, cx));
     }
 
-    /// Applies updated terminal module, shell, opacity, and drawer height settings from `self.values`.
-    pub(super) fn sync_terminal_settings(&mut self, cx: &mut App) {
+    /// Applies updated terminal module, shell, opacity, scrollback, and layout settings.
+    pub(super) fn sync_terminal_settings(&mut self, window: &Window, cx: &mut App) {
         if !self.values.terminal_module_on() {
             self.terminal_host.shutdown(cx);
         } else {
@@ -543,6 +559,7 @@ impl NavoWindow {
         }
         self.terminal_host
             .sync_height(self.values.terminal_drawer_height(), cx);
+        self.sync_side_splitter_for_viewport(window, cx);
         self.cached.refresh_title(cx);
     }
 
@@ -554,8 +571,10 @@ impl NavoWindow {
         let prefs = self.terminal_prefs();
         let appearance = self.terminal_appearance();
         let opacity = self.values.terminal_opacity();
+        let scrollback = self.values.terminal_scrollback();
         drawer.update(cx, |drawer, cx| {
             drawer.set_configured_shell(shell, cx);
+            drawer.set_scrollback(scrollback);
             drawer.set_prefs(prefs, cx);
             drawer.set_appearance(appearance, cx);
             drawer.set_popout_opacity(opacity, cx);
@@ -634,5 +653,37 @@ impl NavoWindow {
     #[cfg(test)]
     pub(crate) fn is_terminal_focused(&self, window: &Window, cx: &App) -> bool {
         self.is_terminal_focused_inner(window, cx)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn terminal_side_splitter_ratio(&self, cx: &App) -> f32 {
+        self.terminal_host.side_splitter.read(cx).ratio()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn terminal_active_history_len(&self, cx: &App) -> Option<usize> {
+        let drawer = self.terminal_host.drawer.as_ref()?;
+        let session = drawer.read(cx).active_session()?;
+        Some(session.read(cx).grid_metrics().history)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn terminal_drawer_entity(&self) -> Option<Entity<TerminalDrawer>> {
+        self.terminal_host.drawer.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_test_setting(
+        &mut self,
+        change: crate::settings::Change,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_setting(change, window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_test_values(&mut self, values: Values, window: &Window, cx: &mut App) {
+        self.set_values(values, window, cx);
     }
 }

@@ -141,7 +141,13 @@ impl TerminalDrawer {
         render_header(model, actions, cx)
     }
 
-    fn body(&self, window: &Window, mono_font: SharedString, cx: &mut Context<Self>) -> AnyElement {
+    fn body(
+        &self,
+        window: &Window,
+        mono_font: SharedString,
+        colors: tokens::TerminalColors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Some(entry) = self.sessions.get(self.active) else {
             return div().flex_1().min_h_0().into_any_element();
         };
@@ -152,9 +158,11 @@ impl TerminalDrawer {
         };
         match entry.entity.read(cx).state() {
             SessionState::MissingShell(info) => self.missing_shell_body(&info, cx),
-            SessionState::Exited(code) => self.exited_body(entry, window, code, mono_font, cx),
+            SessionState::Exited(code) => {
+                self.exited_body(entry, window, code, (mono_font, colors, bottom_radius), cx)
+            }
             SessionState::Running => self
-                .grid_body(entry, window, mono_font, bottom_radius, cx)
+                .grid_body(entry, window, (mono_font, colors, bottom_radius), cx)
                 .into_any_element(),
         }
     }
@@ -182,7 +190,7 @@ impl TerminalDrawer {
         entry: &SessionEntry,
         window: &Window,
         code: Option<u32>,
-        mono_font: SharedString,
+        (mono_font, colors, bottom_radius): (SharedString, tokens::TerminalColors, Pixels),
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let weak_restart = cx.weak_entity();
@@ -200,8 +208,14 @@ impl TerminalDrawer {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.grid_body(entry, window, mono_font, px(0.0), cx))
-            .child(render_exit_bar(code, on_restart, on_close, cx))
+            .child(self.grid_body(entry, window, (mono_font, colors, px(0.0)), cx))
+            .child(render_exit_bar(
+                code,
+                bottom_radius,
+                on_restart,
+                on_close,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -209,12 +223,12 @@ impl TerminalDrawer {
         &self,
         entry: &SessionEntry,
         window: &Window,
-        mono_font: SharedString,
-        bottom_radius: Pixels,
+        (mono_font, colors, bottom_radius): (SharedString, tokens::TerminalColors, Pixels),
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut frame = self.prepare_grid_frame(entry, window, mono_font, cx);
+        let mut frame = self.prepare_grid_frame(entry, window, mono_font, colors, cx);
         frame.style.bottom_radius = bottom_radius;
+        let paint_bg = self.placement != TerminalPlacement::Window;
         let gutter = self.build_gutter(
             GutterModel {
                 enabled: frame.prompt_marks_active,
@@ -222,6 +236,8 @@ impl TerminalDrawer {
                 cell_height: frame.cell_height,
                 padding: frame.style.padding,
                 bottom_radius,
+                colors,
+                paint_bg,
             },
             cx,
         );
@@ -232,6 +248,7 @@ impl TerminalDrawer {
                 blocks: &frame.visible_blocks,
                 cell_height: frame.cell_height,
                 padding: frame.style.padding,
+                colors,
             },
             cx,
         );
@@ -242,6 +259,8 @@ impl TerminalDrawer {
                 screen_lines: frame.screen_lines,
                 top_abs: frame.top_abs,
                 bottom_radius,
+                colors,
+                paint_bg,
                 bounds_slot: Rc::clone(&self.ruler_bounds),
             },
             cx,
@@ -272,18 +291,11 @@ impl TerminalDrawer {
             .children(find_bar)
     }
 
-    fn build_grid_style(&self, mono_font: SharedString, cx: &App) -> (GridStyle, SharedString) {
-        let t = tokens::current(cx);
-        let mut colors = tokens::TerminalColors::from_scheme(
-            self.appearance.scheme,
-            t.mode,
-            self.appearance.keep_readable,
-            &t.colors,
-        );
-        if self.placement == TerminalPlacement::Window {
-            colors.background =
-                popout_background(colors.background, self.popout_opacity, t.is_contrast);
-        }
+    pub(crate) fn build_grid_style(
+        &self,
+        mono_font: SharedString,
+        colors: tokens::TerminalColors,
+    ) -> (GridStyle, SharedString) {
         let font_family = if self.appearance.font.is_empty() {
             mono_font
         } else {
@@ -297,6 +309,7 @@ impl TerminalDrawer {
             colors: Some(colors),
             cursor_shape: Some(self.appearance.cursor_shape()),
             blink_enabled: self.appearance.blink,
+            paint_background: self.placement != TerminalPlacement::Window,
             ..GridStyle::default()
         };
         (style, font_family)
@@ -307,6 +320,7 @@ impl TerminalDrawer {
         entry: &SessionEntry,
         window: &Window,
         mono_font: SharedString,
+        colors: tokens::TerminalColors,
         cx: &App,
     ) -> GridFrameData {
         let session = entry.entity.read(cx);
@@ -318,7 +332,7 @@ impl TerminalDrawer {
         let total_lines = metrics.total_lines();
         let screen_lines = metrics.screen_lines.max(snapshot.rows.len());
         let top_abs = metrics.history.saturating_sub(display_offset);
-        let (style, font_family) = self.build_grid_style(mono_font, cx);
+        let (style, font_family) = self.build_grid_style(mono_font, colors);
         let cell_height = self
             .grid_layout
             .get()
@@ -504,30 +518,28 @@ impl TerminalDrawer {
 
 impl Render for TerminalDrawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.find.is_open() {
+            self.ensure_find_input(window, cx);
+        }
         let t = tokens::current(cx).clone();
+        let colors = self.resolve_colors(&t);
+        self.sync_sessions_theme_rgb(&colors, cx);
         let border = if self.focus.is_focused(window) {
             t.colors.accent
         } else {
             t.colors.line
         };
         let header = self.header(window, cx);
-        let body = self.body(window, t.typography.mono_font.clone(), cx);
+        let body = self.body(window, t.typography.mono_font.clone(), colors, cx);
         let tracker = self.width_tracker(cx);
         let menu = self.context_menu_layer(cx);
         let toast = self.toast_layer(cx);
 
         let is_popout = self.placement == TerminalPlacement::Window;
-        let scheme_bg = tokens::TerminalColors::from_scheme(
-            self.appearance.scheme,
-            t.mode,
-            self.appearance.keep_readable,
-            &t.colors,
-        )
-        .background;
         let surface_bg = if is_popout {
-            popout_background(scheme_bg, self.popout_opacity, t.is_contrast)
+            popout_background(colors.background, self.popout_opacity, t.is_contrast)
         } else {
-            scheme_bg
+            colors.background
         };
 
         let root = div()

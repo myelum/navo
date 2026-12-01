@@ -60,7 +60,9 @@ pub struct GridStyle {
     pub cursor_shape: Option<CursorShape>,
     pub blink_enabled: bool,
     pub blink_elapsed: Duration,
+    pub top_radius: Pixels,
     pub bottom_radius: Pixels,
+    pub paint_background: bool,
 }
 
 impl Default for GridStyle {
@@ -74,7 +76,9 @@ impl Default for GridStyle {
             cursor_shape: None,
             blink_enabled: true,
             blink_elapsed: Duration::ZERO,
+            top_radius: px(0.0),
             bottom_radius: px(0.0),
+            paint_background: true,
         }
     }
 }
@@ -239,17 +243,20 @@ impl Element for TerminalGrid {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let bg = if self.style.bottom_radius > px(0.0) {
-            fill(bounds, state.colors.background).corner_radii(Corners {
-                top_left: px(0.0),
-                top_right: px(0.0),
-                bottom_right: self.style.bottom_radius,
-                bottom_left: self.style.bottom_radius,
-            })
-        } else {
-            fill(bounds, state.colors.background)
-        };
-        window.paint_quad(bg);
+        if self.style.paint_background {
+            let has_radius = self.style.top_radius > px(0.0) || self.style.bottom_radius > px(0.0);
+            let bg = if has_radius {
+                fill(bounds, state.colors.background).corner_radii(Corners {
+                    top_left: self.style.top_radius,
+                    top_right: self.style.top_radius,
+                    bottom_right: self.style.bottom_radius,
+                    bottom_left: self.style.bottom_radius,
+                })
+            } else {
+                fill(bounds, state.colors.background)
+            };
+            window.paint_quad(bg);
+        }
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             paint_blocks(&self.blocks, bounds, state, window);
             paint_backgrounds(&self.cache, state, window, cx);

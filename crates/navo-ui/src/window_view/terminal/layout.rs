@@ -1,6 +1,8 @@
 //! Docked drawer/side-panel splitter layout, module-off notice, and title-bar button for the
 //! built-in terminal host.
 
+use std::path::PathBuf;
+
 use super::NavoWindow;
 use crate::prelude::*;
 use crate::primitives::Splitter;
@@ -35,10 +37,22 @@ fn ratio_to_side_px(ratio: f32, viewport_w: f32) -> u16 {
     u16::try_from(px_val.clamp(240, 1200)).unwrap_or(DEFAULT_SIDE_WIDTH)
 }
 
+pub(super) fn user_home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    const VARS: [&str; 2] = ["USERPROFILE", "HOME"];
+    #[cfg(not(windows))]
+    const VARS: [&str; 2] = ["HOME", "USERPROFILE"];
+    VARS.into_iter()
+        .filter_map(std::env::var_os)
+        .find(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
 impl NavoWindow {
     /// Syncs the horizontal side-panel splitter ratio to the saved pixel `side-width` for `window`.
-    pub(super) fn sync_side_splitter_for_viewport(&self, window: &Window, cx: &mut App) {
+    pub(super) fn sync_side_splitter_for_viewport(&mut self, window: &Window, cx: &mut App) {
         let viewport_w = f32::from(window.viewport_size().width);
+        self.terminal_host.last_side_viewport_w = Some(viewport_w);
         let ratio = side_px_to_ratio(self.values.terminal_side_width(), viewport_w);
         self.terminal_host.side_splitter.update(cx, |state, cx| {
             if (state.ratio() - ratio).abs() > 0.005 {
@@ -46,6 +60,30 @@ impl NavoWindow {
                 cx.notify();
             }
         });
+    }
+
+    /// Re-syncs the side-panel splitter ratio when the main window width changes so the docked
+    /// side panel preserves its configured pixel width instead of scaling proportionally.
+    pub(in crate::window_view) fn sync_terminal_side_viewport(
+        &mut self,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        if !self.terminal_host.is_open || self.terminal_host.placement != TerminalPlacement::Side {
+            return;
+        }
+        let viewport_w = f32::from(window.viewport_size().width);
+        if viewport_w < f32::from(SIDE_STACK_BELOW) {
+            return;
+        }
+        if self
+            .terminal_host
+            .last_side_viewport_w
+            .is_some_and(|prev| (prev - viewport_w).abs() <= 0.5)
+        {
+            return;
+        }
+        self.sync_side_splitter_for_viewport(window, cx);
     }
 
     /// Wraps the main panes body in a vertical drawer [`Splitter`], a horizontal side-panel

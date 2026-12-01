@@ -2,6 +2,7 @@
 //! Sessions run on background threads; the UI only writes, resizes and drops them.
 
 mod backend;
+mod bell;
 pub mod grid;
 pub mod prompt;
 mod pty;
@@ -14,6 +15,7 @@ use std::sync::Arc;
 pub use backend::{Anchor, Backend, ReplyFn, Sink};
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::{FakeBackend, FakeHandle};
+pub use bell::play_safe_bell;
 pub use prompt::{
     BlockSet, CommandBlock, CommandBlockState, MarkKind, Nonce, PromptMark, PromptSink,
     PromptState, PtyWriter, SyncWait, quote_insert_path, quote_insert_paths,

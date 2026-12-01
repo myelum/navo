@@ -197,6 +197,7 @@ impl RenderOnce for TerminalPreview {
             colors: Some(colors),
             cursor_shape: Some(to_grid_cursor(self.cursor)),
             blink_enabled: false,
+            top_radius: t.radii.md,
             bottom_radius: t.radii.md,
             ..GridStyle::default()
         };
@@ -225,11 +226,7 @@ impl RenderOnce for TerminalPreview {
                     .border_color(t.colors.line)
                     .bg(colors.background)
                     .overflow_hidden()
-                    .child(
-                        TerminalGrid::new(sample_snapshot(), cache)
-                            .style(style)
-                            .height(px(PREVIEW_HEIGHT)),
-                    ),
+                    .child(TerminalGrid::new(sample_snapshot(), cache).style(style)),
             )
     }
 }

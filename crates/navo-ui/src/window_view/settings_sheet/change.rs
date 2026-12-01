@@ -24,10 +24,12 @@ impl NavoWindow {
         {
             self.select_setting(Field::ModuleTerminal.row(), window, cx);
             self.settings.confirming_terminal_off = true;
+            self.settings.confirming_terminal_off_from_undo = false;
             cx.notify();
             return;
         }
         self.settings.confirming_terminal_off = false;
+        self.settings.confirming_terminal_off_from_undo = false;
         let field = change.field;
         if self.apply_from_sheet(change, window, cx) {
             self.settings.upgrade.forget(field);
@@ -36,12 +38,20 @@ impl NavoWindow {
 
     pub(super) fn confirm_disable_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings.confirming_terminal_off = false;
-        let change = Change {
-            field: Field::ModuleTerminal,
-            value: Value::Flag(false),
-        };
-        if self.apply_from_sheet(change, window, cx) {
-            self.settings.upgrade.forget(Field::ModuleTerminal);
+        let from_undo = std::mem::take(&mut self.settings.confirming_terminal_off_from_undo);
+        if from_undo && let Some(old) = self.settings.undo.pop() {
+            let field = old.field;
+            self.select_setting(field.row(), window, cx);
+            self.change_setting(old, window, cx);
+            self.settings.status = Some(Status::Undid(field));
+        } else {
+            let change = Change {
+                field: Field::ModuleTerminal,
+                value: Value::Flag(false),
+            };
+            if self.apply_from_sheet(change, window, cx) {
+                self.settings.upgrade.forget(Field::ModuleTerminal);
+            }
         }
         if section_of(self.settings.row) == Section::Terminal {
             self.settings.row = Field::ModuleTerminal.row();
@@ -50,6 +60,7 @@ impl NavoWindow {
 
     pub(super) fn cancel_disable_terminal(&mut self) {
         self.settings.confirming_terminal_off = false;
+        self.settings.confirming_terminal_off_from_undo = false;
     }
 
     pub(super) fn apply_from_sheet(
@@ -81,6 +92,7 @@ impl NavoWindow {
             self.settings.undo.push(old);
             self.select_setting(Field::ModuleTerminal.row(), window, cx);
             self.settings.confirming_terminal_off = true;
+            self.settings.confirming_terminal_off_from_undo = true;
             return;
         }
         let field = old.field;

@@ -560,6 +560,11 @@ impl TerminalSession {
         Ok(())
     }
 
+    /// Updates the RGB colours reported to shells querying OSC 10/11/12.
+    pub fn set_theme_rgb(&self, colors: &tokens::TerminalColors) {
+        self.grid.set_theme_rgb(theme_rgb(colors));
+    }
+
     /// Ends the session cleanly without blocking the UI thread.
     pub fn shutdown(&mut self) {
         self.session.take();

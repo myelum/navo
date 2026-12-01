@@ -14,10 +14,11 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::{Bounds, FocusHandle, Pixels, Point, Subscription, Task};
 use navo_term::ShellSpec;
-use navo_term::grid::{DEFAULT_SCROLLBACK, SelectionMode};
+use navo_term::grid::{DEFAULT_SCROLLBACK, SelectionMode, ThemeRgb};
 
 use super::RowCache;
 use super::find::FindState;
+use super::palette::theme_rgb;
 use super::placement::{PlacementHandler, TerminalAppearance, TerminalPlacement};
 use super::selection::{GridLayout, TerminalPrefs, play_bell_sound};
 use super::session::{
@@ -106,6 +107,7 @@ pub struct TerminalDrawer {
     focus: FocusHandle,
     prefs: TerminalPrefs,
     appearance: TerminalAppearance,
+    last_theme_rgb: Option<ThemeRgb>,
     on_bell_sound: Rc<dyn Fn() -> bool>,
     last_bell_sound: Option<Instant>,
     grid_layout: Rc<Cell<Option<GridLayout>>>,
@@ -188,6 +190,7 @@ impl TerminalDrawer {
             focus,
             prefs: TerminalPrefs::default(),
             appearance: TerminalAppearance::default(),
+            last_theme_rgb: None,
             on_bell_sound: Rc::new(play_bell_sound),
             last_bell_sound: None,
             grid_layout: Rc::new(Cell::new(None)),
@@ -246,6 +249,11 @@ impl TerminalDrawer {
         }
     }
 
+    /// Updates the scrollback history line limit applied to newly spawned sessions.
+    pub fn set_scrollback(&mut self, scrollback: usize) {
+        self.scrollback = scrollback;
+    }
+
     /// Updates copy-on-select, Ctrl+C copy, and bell preferences.
     pub fn set_prefs(&mut self, prefs: TerminalPrefs, cx: &mut Context<Self>) {
         if self.prefs != prefs {
@@ -258,6 +266,8 @@ impl TerminalDrawer {
     pub fn set_appearance(&mut self, appearance: TerminalAppearance, cx: &mut Context<Self>) {
         if self.appearance != appearance {
             self.appearance = appearance;
+            let colors = self.resolve_colors(crate::tokens::current(cx));
+            self.sync_sessions_theme_rgb(&colors, cx);
             cx.notify();
         }
     }
@@ -265,8 +275,40 @@ impl TerminalDrawer {
     /// Updates which host placement (`Drawer`, `Side`, or `Window`) currently embeds this view.
     pub fn set_placement(&mut self, placement: TerminalPlacement, cx: &mut Context<Self>) {
         if self.placement != placement {
+            let crossing_window = self.placement == TerminalPlacement::Window
+                || placement == TerminalPlacement::Window;
             self.placement = placement;
+            let _ = popup_menu::dismiss(&self.shell_picker, cx);
+            let _ = popup_menu::dismiss(&self.tabs_menu, cx);
+            let _ = popup_menu::dismiss(&self.context_menu, cx);
+            if crossing_window {
+                self.find.clear_input();
+            }
             cx.notify();
+        }
+    }
+
+    pub(super) fn resolve_colors(&self, t: &crate::tokens::Theme) -> crate::tokens::TerminalColors {
+        crate::tokens::TerminalColors::from_scheme(
+            self.appearance.scheme,
+            t.mode,
+            self.appearance.keep_readable,
+            &t.colors,
+        )
+    }
+
+    pub(super) fn sync_sessions_theme_rgb(
+        &mut self,
+        colors: &crate::tokens::TerminalColors,
+        cx: &App,
+    ) {
+        let rgb = theme_rgb(colors);
+        if self.last_theme_rgb == Some(rgb) {
+            return;
+        }
+        self.last_theme_rgb = Some(rgb);
+        for entry in &self.sessions {
+            entry.entity.read(cx).set_theme_rgb(colors);
         }
     }
 
@@ -511,6 +553,8 @@ impl TerminalDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let colors = self.resolve_colors(crate::tokens::current(cx));
+        entity.read(cx).set_theme_rgb(&colors);
         let entry = make_entry(entity, cx);
         self.sessions.push(entry);
         self.active = self.sessions.len() - 1;

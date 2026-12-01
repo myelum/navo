@@ -21,6 +21,7 @@ type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Renders the inline exit bar shown below an exited session while its scrollback stays visible.
 pub fn render_exit_bar(
     exit_code: Option<u32>,
+    bottom_radius: Pixels,
     on_restart: Callback,
     on_close: Callback,
     cx: &App,
@@ -51,7 +52,7 @@ pub fn render_exit_bar(
         .gap(t.spacing.sm)
         .px(t.spacing.md)
         .py(t.spacing.xs)
-        .rounded_b(t.radii.card)
+        .rounded_b(bottom_radius)
         .bg(t.colors.background)
         .border_t_1()
         .border_color(t.colors.line)

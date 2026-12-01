@@ -130,6 +130,7 @@ pub(super) struct SettingsPanel {
     pub(super) updates: updates::Updates,
     pub(super) initial_automotive: bool,
     pub(super) confirming_terminal_off: bool,
+    pub(super) confirming_terminal_off_from_undo: bool,
 }
 
 impl SettingsPanel {
@@ -197,6 +198,7 @@ impl SettingsPanel {
             updates: updates::Updates::new(super::UpdateHooks::none()),
             initial_automotive: true,
             confirming_terminal_off: false,
+            confirming_terminal_off_from_undo: false,
             disk_use: Arc::new(Vec::new),
             #[cfg(feature = "tester")]
             save_diagnostic_report: SettingsHooks::none().save_diagnostic_report,
@@ -299,6 +301,9 @@ impl NavoWindow {
     fn init_settings_open(&mut self, cx: &mut Context<Self>) {
         self.browser.dialog_opened();
         self.settings.is_open = true;
+        if !self.values.terminal_module_on() && section_of(self.settings.row) == Section::Terminal {
+            self.settings.row = Field::ModuleTerminal.row();
+        }
         self.refresh_git_tools();
         if section_of(self.settings.row) == Section::Search {
             self.refresh_index_service(cx);
@@ -389,6 +394,7 @@ impl NavoWindow {
         self.settings.diagnostics_open = false;
         self.settings.selected_diagnostic = None;
         self.settings.confirming_terminal_off = false;
+        self.settings.confirming_terminal_off_from_undo = false;
         self.settings.updates.reset_rollback_ui();
         if drop_shortcuts {
             let failed = self

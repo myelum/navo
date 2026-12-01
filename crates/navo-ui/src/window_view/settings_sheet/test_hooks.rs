@@ -14,7 +14,7 @@ impl NavoWindow {
         self.settings.is_windows = is_windows;
     }
 
-    pub(in crate::window_view) fn settings_row(&self) -> usize {
+    pub(crate) fn settings_row(&self) -> usize {
         self.settings.row
     }
 }

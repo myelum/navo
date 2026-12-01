@@ -12,7 +12,7 @@ use navo_term::{CommandBlock, CommandBlockState};
 use super::grid::{BlockKind, RowBlock};
 use crate::prelude::*;
 use crate::primitives::{IconName, Tooltip, icon};
-use crate::tokens::{self, Theme};
+use crate::tokens::{self, TerminalColors, Theme};
 
 pub(crate) use ruler::{RulerModel, RulerTick, collect_ruler_ticks, render_ruler};
 
@@ -182,6 +182,8 @@ pub(crate) struct GutterModel<'a> {
     pub cell_height: Pixels,
     pub padding: Pixels,
     pub bottom_radius: Pixels,
+    pub colors: TerminalColors,
+    pub paint_bg: bool,
 }
 
 /// Renders the 22 px command-mark gutter beside the terminal grid. Stays cleanly empty when
@@ -196,14 +198,7 @@ pub(crate) fn render_gutter(
     if model.enabled {
         for &block in model.blocks {
             if let Some(row) = block.prompt_visible_row {
-                marks.push(gutter_mark(
-                    block,
-                    row,
-                    model.cell_height,
-                    model.padding,
-                    Rc::clone(&on_select),
-                    t,
-                ));
+                marks.push(gutter_mark(block, row, &model, Rc::clone(&on_select), t));
             }
         }
     }
@@ -215,7 +210,7 @@ pub(crate) fn render_gutter(
         .flex_none()
         .w(px(tokens::GUTTER))
         .h_full()
-        .bg(t.terminal.background)
+        .when(model.paint_bg, |el| el.bg(model.colors.background))
         .rounded_bl(model.bottom_radius)
         .overflow_hidden()
         .children(marks)
@@ -225,12 +220,12 @@ pub(crate) fn render_gutter(
 fn gutter_mark(
     block: VisibleBlock,
     row: u16,
-    cell_height: Pixels,
-    padding: Pixels,
+    model: &GutterModel<'_>,
     on_select: BlockHandler,
     t: &Theme,
 ) -> AnyElement {
-    let top = padding + cell_height * f32::from(row);
+    let colors = &model.colors;
+    let top = model.padding + model.cell_height * f32::from(row);
     let (label, glyph): (SharedString, AnyElement) = match block.state {
         CommandBlockState::Ok => (
             navo_l10n::tr("terminal-mark-ok").into(),
@@ -238,12 +233,12 @@ fn gutter_mark(
                 .w(px(OK_DOT_SIZE))
                 .h(px(OK_DOT_SIZE))
                 .rounded(t.radii.full)
-                .bg(t.terminal.mark_ok)
+                .bg(colors.mark_ok)
                 .into_any_element(),
         ),
         CommandBlockState::Failed(code) => (
             navo_l10n::t!("terminal-mark-fail", code = code).into(),
-            icon(IconName::X, px(MARK_ICON_SIZE), t.terminal.mark_fail).into_any_element(),
+            icon(IconName::X, px(MARK_ICON_SIZE), colors.mark_fail).into_any_element(),
         ),
         CommandBlockState::Running => (
             navo_l10n::tr("terminal-mark-running").into(),
@@ -252,7 +247,7 @@ fn gutter_mark(
                 .h(px(RUNNING_RING_SIZE))
                 .rounded(t.radii.full)
                 .border_2()
-                .border_color(t.terminal.mark_run)
+                .border_color(colors.mark_run)
                 .into_any_element(),
         ),
         CommandBlockState::Unknown => (
@@ -262,17 +257,12 @@ fn gutter_mark(
                 .h(px(OK_DOT_SIZE))
                 .rounded(t.radii.full)
                 .border_1()
-                .border_color(t.terminal.muted)
+                .border_color(colors.muted)
                 .into_any_element(),
         ),
         CommandBlockState::IdlePrompt => (
             navo_l10n::tr("terminal-mark-idle").into(),
-            icon(
-                IconName::ChevronRight,
-                px(MARK_ICON_SIZE),
-                t.terminal.mark_run,
-            )
-            .into_any_element(),
+            icon(IconName::ChevronRight, px(MARK_ICON_SIZE), colors.mark_run).into_any_element(),
         ),
     };
     let tip = label.clone();
@@ -287,7 +277,7 @@ fn gutter_mark(
         .left_0()
         .top(top)
         .w(px(tokens::GUTTER))
-        .h(cell_height)
+        .h(model.cell_height)
         .flex()
         .items_center()
         .justify_center()
@@ -308,6 +298,7 @@ pub(crate) struct OverlayModel<'a> {
     pub blocks: &'a [VisibleBlock],
     pub cell_height: Pixels,
     pub padding: Pixels,
+    pub colors: TerminalColors,
 }
 
 /// Callbacks wired to block action buttons.
@@ -360,7 +351,8 @@ fn block_overlay_row(
     t: &Theme,
 ) -> AnyElement {
     let top = model.padding + model.cell_height * f32::from(row);
-    let badge = block_status_badge(block, t);
+    let colors = &model.colors;
+    let badge = block_status_badge(block, colors, t);
     let mut row_div = div()
         .absolute()
         .top(top)
@@ -389,7 +381,7 @@ fn block_overlay_row(
                 navo_l10n::tr("terminal-block-copy-output-tip").into(),
                 block.id,
                 Rc::clone(&actions.on_copy_output),
-                t,
+                (t, colors),
             ))
             .child(block_action_button(
                 ("terminal-block-copy-command", block.id),
@@ -397,19 +389,23 @@ fn block_overlay_row(
                 navo_l10n::tr("terminal-block-copy-command-tip").into(),
                 block.id,
                 Rc::clone(&actions.on_copy_command),
-                t,
+                (t, colors),
             ));
     }
     row_div.into_any_element()
 }
 
-fn block_status_badge(block: VisibleBlock, t: &Theme) -> Option<AnyElement> {
+fn block_status_badge(
+    block: VisibleBlock,
+    colors: &TerminalColors,
+    t: &Theme,
+) -> Option<AnyElement> {
     let chip_bg = if block.current {
-        t.terminal.block_current
+        colors.block_current
     } else if block.hovered {
-        t.terminal.block_hover
+        colors.block_hover
     } else {
-        t.terminal.background
+        colors.background
     };
     match block.state {
         CommandBlockState::Failed(code) => {
@@ -427,9 +423,9 @@ fn block_status_badge(block: VisibleBlock, t: &Theme) -> Option<AnyElement> {
                     .rounded(t.radii.full)
                     .bg(chip_bg)
                     .border_1()
-                    .border_color(t.terminal.mark_fail)
+                    .border_color(colors.mark_fail)
                     .text_size(t.typography.small)
-                    .text_color(t.terminal.mark_fail)
+                    .text_color(colors.mark_fail)
                     .child(text)
                     .into_any_element(),
             )
@@ -442,7 +438,7 @@ fn block_status_badge(block: VisibleBlock, t: &Theme) -> Option<AnyElement> {
                 .px(t.spacing.xs)
                 .bg(chip_bg)
                 .text_size(t.typography.small)
-                .text_color(t.terminal.mark_run)
+                .text_color(colors.mark_run)
                 .child(navo_l10n::tr("terminal-block-running"))
                 .into_any_element(),
         ),
@@ -456,7 +452,7 @@ fn block_action_button(
     tip: SharedString,
     block_id: u64,
     on_click: BlockHandler,
-    t: &Theme,
+    (t, colors): (&Theme, &TerminalColors),
 ) -> AnyElement {
     let accent = t.colors.accent;
     div()
@@ -470,11 +466,11 @@ fn block_action_button(
         .h(px(ACTION_HEIGHT))
         .px(t.spacing.sm)
         .rounded(t.radii.sm)
-        .bg(t.terminal.chrome)
+        .bg(colors.chrome)
         .border_1()
-        .border_color(t.colors.line)
+        .border_color(colors.muted.opacity(0.35))
         .text_size(t.typography.small)
-        .text_color(t.terminal.text)
+        .text_color(colors.text)
         .cursor_pointer()
         .hover(move |style| style.border_color(accent))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
@@ -482,7 +478,7 @@ fn block_action_button(
         .on_click(move |_, window, cx| {
             on_click(block_id, window, cx);
         })
-        .child(icon(IconName::Copy, px(ACTION_ICON_SIZE), t.terminal.muted))
+        .child(icon(IconName::Copy, px(ACTION_ICON_SIZE), colors.muted))
         .child(label)
         .into_any_element()
 }

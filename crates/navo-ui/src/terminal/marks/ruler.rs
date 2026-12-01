@@ -9,7 +9,7 @@ use gpui_kit::{Bounds, MouseButton, Pixels, Role, canvas, relative};
 use navo_term::{CommandBlock, CommandBlockState};
 
 use crate::prelude::*;
-use crate::tokens::{self, Theme};
+use crate::tokens::{self, TerminalColors};
 
 /// Maximum rendered ruler ticks so huge scrollbacks stay well within the 8 ms frame budget.
 const MAX_RULER_TICKS: usize = 256;
@@ -106,12 +106,15 @@ pub(crate) struct RulerModel<'a> {
     pub screen_lines: usize,
     pub top_abs: usize,
     pub bottom_radius: Pixels,
+    pub colors: TerminalColors,
+    pub paint_bg: bool,
     pub bounds_slot: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 /// Renders the 10 px scrollbar ruler with viewport thumb, clickable ticks, and track jump.
 pub(crate) fn render_ruler(model: RulerModel<'_>, on_jump: LineHandler, cx: &App) -> AnyElement {
     let t = tokens::current(cx);
+    let colors = &model.colors;
     let span = model.total_lines.max(1);
     let top_frac = (model.top_abs as f32 / span as f32).clamp(0.0, 1.0);
     let height_frac = ((model.screen_lines.max(1) as f32) / span as f32).clamp(0.04, 1.0);
@@ -125,7 +128,7 @@ pub(crate) fn render_ruler(model: RulerModel<'_>, on_jump: LineHandler, cx: &App
         .ticks
         .iter()
         .enumerate()
-        .map(|(idx, &tick)| ruler_tick(idx, tick, span, Rc::clone(&on_jump), (&labels, t)))
+        .map(|(idx, &tick)| ruler_tick(idx, tick, span, Rc::clone(&on_jump), (&labels, colors)))
         .collect();
 
     div()
@@ -136,9 +139,9 @@ pub(crate) fn render_ruler(model: RulerModel<'_>, on_jump: LineHandler, cx: &App
         .flex_none()
         .w(px(tokens::RULER))
         .h_full()
-        .bg(t.terminal.background)
+        .when(model.paint_bg, |el| el.bg(colors.background))
         .border_l_1()
-        .border_color(t.terminal.muted.opacity(0.25))
+        .border_color(colors.muted.opacity(0.25))
         .rounded_br(model.bottom_radius)
         .overflow_hidden()
         .cursor_pointer()
@@ -165,7 +168,7 @@ pub(crate) fn render_ruler(model: RulerModel<'_>, on_jump: LineHandler, cx: &App
                 .top(relative(top_frac))
                 .h(relative(height_frac))
                 .rounded(t.radii.xs)
-                .bg(t.terminal.muted.opacity(0.22)),
+                .bg(colors.muted.opacity(0.22)),
         )
         .children(tick_elements)
         .into_any_element()
@@ -193,14 +196,14 @@ fn ruler_tick(
     tick: RulerTick,
     span: usize,
     on_jump: LineHandler,
-    (labels, t): (&TickLabels, &Theme),
+    (labels, colors): (&TickLabels, &TerminalColors),
 ) -> AnyElement {
     let frac = (tick.abs_line as f32 / span as f32).clamp(0.0, 0.98);
     let (color, height, left_inset, label) = match tick.kind {
-        RulerTickKind::Command => (t.terminal.mark_ok, TICK_NORMAL_H, 2.0, &labels.command),
-        RulerTickKind::Unknown => (t.terminal.mark_run, TICK_NORMAL_H, 2.0, &labels.command),
-        RulerTickKind::Failed => (t.terminal.mark_fail, TICK_FAIL_H, 2.0, &labels.failed),
-        RulerTickKind::FindHit => (t.terminal.find_current, TICK_NORMAL_H, 4.0, &labels.find),
+        RulerTickKind::Command => (colors.mark_ok, TICK_NORMAL_H, 2.0, &labels.command),
+        RulerTickKind::Unknown => (colors.mark_run, TICK_NORMAL_H, 2.0, &labels.command),
+        RulerTickKind::Failed => (colors.mark_fail, TICK_FAIL_H, 2.0, &labels.failed),
+        RulerTickKind::FindHit => (colors.find_current, TICK_NORMAL_H, 4.0, &labels.find),
     };
     let line = tick.abs_line;
     div()

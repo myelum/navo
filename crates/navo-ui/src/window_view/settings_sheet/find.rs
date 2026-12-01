@@ -116,6 +116,7 @@ impl NavoWindow {
     pub(super) fn escape_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.confirming_terminal_off {
             self.settings.confirming_terminal_off = false;
+            self.settings.confirming_terminal_off_from_undo = false;
             self.focus_settings(window, cx);
             cx.notify();
             return;

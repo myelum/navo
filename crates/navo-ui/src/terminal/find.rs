@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui_kit::{Focusable, Subscription, Task};
+use gpui_kit::{Focusable, Subscription, Task, WindowId};
 use navo_term::grid::{CellSpan, GridMetrics};
 use regex::{Regex, RegexBuilder};
 
@@ -44,6 +44,7 @@ pub(crate) struct ScanTicket {
 pub(crate) struct FindState {
     open: bool,
     input: Option<Entity<TextFieldState>>,
+    input_window: Option<WindowId>,
     _input_sub: Option<Subscription>,
     query: String,
     match_case: bool,
@@ -70,9 +71,30 @@ impl FindState {
         self.input.as_ref()
     }
 
-    pub(crate) fn set_input(&mut self, input: Entity<TextFieldState>, sub: Subscription) {
+    pub(crate) fn input_window(&self) -> Option<WindowId> {
+        self.input_window
+    }
+
+    pub(crate) fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub(crate) fn set_input(
+        &mut self,
+        window_id: WindowId,
+        input: Entity<TextFieldState>,
+        sub: Subscription,
+    ) {
         self.input = Some(input);
+        self.input_window = Some(window_id);
         self._input_sub = Some(sub);
+    }
+
+    /// Drops the window-bound text input and subscription while keeping open/query/results state.
+    pub(crate) fn clear_input(&mut self) {
+        self.input = None;
+        self.input_window = None;
+        self._input_sub = None;
     }
 
     pub(crate) fn is_input_focused(&self, window: &Window, cx: &App) -> bool {

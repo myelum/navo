@@ -497,3 +497,146 @@ fn disabling_terminal_module_with_running_session_confirms_before_closing(cx: &m
     assert!(fake_handle.is_dropped());
     assert!(section_index_by_label(cx, settings, "Terminal").is_none());
 }
+
+#[gpui_kit::test]
+fn confirming_disable_terminal_via_keyboard_enter_closes_session(cx: &mut TestAppContext) {
+    let (rig, fake_handle) = open_running_terminal_rig(cx);
+    let settings = open_settings(cx, &rig);
+    let modules_idx = modules_section_index(cx, settings).expect("Modules tab");
+    let terminal_row = Field::ModuleTerminal.index();
+    click_in(cx, settings, ("settings-section", modules_idx));
+    click_terminal_module_toggle(cx, settings);
+
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-module-terminal-confirm")
+                .is_some()
+        );
+    })
+    .expect("settings window");
+
+    press_in(cx, settings, "enter");
+
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-module-terminal-confirm")
+                .is_none(),
+            "Enter while confirming must confirm and dismiss the prompt"
+        );
+        assert_eq!(
+            window.find(("settings-row", terminal_row)).value(),
+            Some("Off"),
+            "Enter must disable the terminal module"
+        );
+    })
+    .expect("settings window");
+    assert!(
+        fake_handle.is_dropped(),
+        "Enter confirm must shut down the running terminal session"
+    );
+}
+
+#[gpui_kit::test]
+fn undoing_terminal_enable_with_running_session_and_confirming_leaves_no_duplicate_undo(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_modules_rig(cx, Values::default());
+    let handle_slot: Arc<Mutex<Option<navo_term::FakeHandle>>> = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&handle_slot);
+    rig.view.update(cx, |view, _| {
+        view.set_terminal_spawner(std::rc::Rc::new(move |size, cx| {
+            let (session, handle) = crate::terminal::TerminalSession::with_fake(size, cx);
+            *capture.lock().unwrap() = Some(handle);
+            session
+        }));
+    });
+
+    // Enable Terminal inside Settings so undo stack has [Flag(false)].
+    let settings = open_settings(cx, &rig);
+    let modules_idx = modules_section_index(cx, settings).expect("Modules tab");
+    let terminal_row = Field::ModuleTerminal.index();
+    click_in(cx, settings, ("settings-section", modules_idx));
+    click_terminal_module_toggle(cx, settings);
+
+    // Start a live session in the main window.
+    cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+        .expect("navo window");
+    cx.simulate_keystrokes(rig.window, "ctrl-`");
+    cx.update_window(rig.window, |_, window, cx| window.render_frame(cx))
+        .expect("navo window");
+    let fake_handle = handle_slot
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("fake terminal must start");
+
+    // Undo in Settings triggers confirmation; confirming must consume the undo entry cleanly.
+    press_in(cx, settings, "ctrl-z");
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("settings-module-terminal-confirm")
+                .is_some()
+        );
+    })
+    .expect("settings window");
+
+    click_in(cx, settings, "settings-module-terminal-confirm-yes");
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find(("settings-row", terminal_row)).value(), Some("Off"));
+        assert!(
+            window.try_find("settings-status-undo").is_none(),
+            "confirming an undo-triggered disable must consume the undo entry rather than pushing a duplicate"
+        );
+    })
+    .expect("settings window");
+    assert!(fake_handle.is_dropped());
+}
+
+#[gpui_kit::test]
+fn reopening_settings_after_external_terminal_disable_clamps_stale_terminal_row(
+    cx: &mut TestAppContext,
+) {
+    let initial = Values::default().with(&Change {
+        field: Field::ModuleTerminal,
+        value: Value::Flag(true),
+    });
+    let rig = open_modules_rig(cx, initial);
+    let settings = open_settings(cx, &rig);
+
+    let terminal_idx =
+        section_index_by_label(cx, settings, "Terminal").expect("Terminal tab must exist");
+    click_in(cx, settings, ("settings-section", terminal_idx));
+    let scheme_row = row_index_by_key("terminal.scheme").expect("terminal.scheme");
+    click_in(cx, settings, ("settings-row", scheme_row));
+    assert_eq!(
+        super::section_of(rig.view.read_with(cx, |v, _| v.settings_row())),
+        Section::Terminal
+    );
+
+    // Close Settings, then externally disable modules.terminal (simulating navo.toml edit).
+    press_in(cx, settings, "escape");
+    cx.run_until_parked();
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.view.update(cx, |v, cx| {
+            v.replace_test_values(Values::default(), window, cx);
+        });
+    })
+    .expect("navo window");
+
+    // Reopen Settings: stale Section::Terminal row must be clamped off the hidden section.
+    let reopened = open_settings(cx, &rig);
+    let row = rig.view.read_with(cx, |v, _| v.settings_row());
+    assert_ne!(
+        super::section_of(row),
+        Section::Terminal,
+        "reopening Settings after external terminal disable must clamp stale Section::Terminal row"
+    );
+    let _ = reopened;
+}

@@ -10,6 +10,7 @@ use super::super::placement;
 use super::super::settings_window::update_navo;
 use super::super::{NavoWindow, keys};
 use crate::prelude::*;
+use crate::settings::ToggleSettings;
 use crate::terminal::{TerminalDrawer, TerminalPlacement};
 use crate::title_bar::NavoTitleBar;
 use crate::tokens;
@@ -31,6 +32,7 @@ pub(super) struct TerminalPopout {
     main: WindowHandle<NavoWindow>,
     drawer: Entity<TerminalDrawer>,
     opacity: u16,
+    last_appearance: Option<WindowBackgroundAppearance>,
     _watches: Vec<Subscription>,
 }
 
@@ -39,6 +41,7 @@ impl TerminalPopout {
         main: WindowHandle<NavoWindow>,
         drawer: Entity<TerminalDrawer>,
         opacity: u16,
+        initial_appearance: WindowBackgroundAppearance,
         cx: &mut Context<Self>,
     ) -> Self {
         let watches = vec![
@@ -49,6 +52,7 @@ impl TerminalPopout {
             main,
             drawer,
             opacity: opacity.clamp(30, 100),
+            last_appearance: Some(initial_appearance),
             _watches: watches,
         }
     }
@@ -91,11 +95,15 @@ impl Render for TerminalPopout {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens::current(cx).clone();
         let appearance = popout_appearance(self.opacity, t.is_contrast);
-        window.set_background_appearance(appearance);
+        if self.last_appearance != Some(appearance) {
+            self.last_appearance = Some(appearance);
+            window.set_background_appearance(appearance);
+        }
 
         let main_cycle = self.main;
         let main_sync = self.main;
         let main_insert = self.main;
+        let main_settings = self.main;
         let main_close = self.main;
         let title = navo_l10n::tr("terminal-window-title");
 
@@ -123,6 +131,11 @@ impl Render for TerminalPopout {
             .on_action(cx.listener(move |_, _: &keys::InsertTerminalPath, _, cx| {
                 defer_navo(main_insert, cx, |navo, _, cx| {
                     navo.insert_terminal_path(cx);
+                });
+            }))
+            .on_action(cx.listener(move |_, _: &ToggleSettings, _, cx| {
+                defer_navo(main_settings, cx, |navo, window, cx| {
+                    navo.toggle_settings(window, cx);
                 });
             }))
             .child(
@@ -189,19 +202,22 @@ impl NavoWindow {
         let main = WindowHandle::<Self>::new(window.window_handle().window_id());
         let opacity = self.values.terminal_opacity();
         let is_contrast = tokens::current(cx).is_contrast;
+        let initial_appearance = popout_appearance(opacity, is_contrast);
         let (display_id, bounds) = popout_bounds(window, cx);
         let options = WindowOptions {
             window_bounds: Some(bounds),
             window_min_size: Some(size(px(POPOUT_MIN_W), px(POPOUT_MIN_H))),
             kind: WindowKind::Normal,
-            window_background: popout_appearance(opacity, is_contrast),
+            window_background: initial_appearance,
             display_id,
             app_id: Some(navo_core::brand::SLUG.into()),
             ..crate::title_bar::window_options(navo_l10n::tr("terminal-window-title"))
         };
         let opened = crate::open_window(options, cx, |popout_window, cx| {
             wire_popout_close(popout_window, main, cx);
-            let view = cx.new(|cx| TerminalPopout::new(main, drawer.clone(), opacity, cx));
+            let view = cx.new(|cx| {
+                TerminalPopout::new(main, drawer.clone(), opacity, initial_appearance, cx)
+            });
             popout_window.activate_window();
             view.update(cx, |view, cx| view.focus_drawer(popout_window, cx));
             view
@@ -235,6 +251,32 @@ impl NavoWindow {
             self.terminal_host.popout = None;
         }
         active
+    }
+
+    /// Syncs the popped-out terminal drawer to `folder`, activating and focusing the pop-out
+    /// window instead of the main window. Returns `false` if the pop-out window is gone.
+    pub(super) fn sync_terminal_in_popout(
+        &mut self,
+        drawer: &Entity<TerminalDrawer>,
+        folder: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(popout) = &self.terminal_host.popout else {
+            return false;
+        };
+        let handle = popout.handle;
+        let synced = cx
+            .update_window(handle, |_, popout_window, cx| {
+                popout_window.activate_window();
+                drawer.update(cx, |drawer, cx| {
+                    drawer.sync_active_to(folder, popout_window, cx);
+                });
+            })
+            .is_ok();
+        if !synced {
+            self.terminal_host.popout = None;
+        }
+        synced
     }
 
     /// Closes the pop-out window without triggering a dock-back callback or killing sessions.

@@ -20,6 +20,7 @@ impl Render for NavoWindow {
         self.sync_path_edit(window, cx);
         self.sync_git();
         self.sync_terminal_target(cx);
+        self.sync_terminal_side_viewport(window, cx);
         let frame = self.perf_frame(window);
         self.watch_start(window, cx);
         let below_title_bar = self.below_title_bar(window, cx);
