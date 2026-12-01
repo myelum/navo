@@ -344,9 +344,13 @@ fn a_runner_run_expands_the_arguments_and_the_start_folder() {
     std::fs::create_dir(&work).expect("a work folder");
     let file = work.join("a b.txt");
     std::fs::write(&file, b"").expect("a file");
+    // Not a system tool: some distributions link those, and a linked program refuses placeholders.
+    let program = work.join("tool");
+    std::fs::write(&program, b"").expect("a program file");
     let text = format!(
-        "[[command]]\nname = \"Build\"\nprogram = \"/bin/echo\"\nargs = \"--file {{file}}\"\n\
+        "[[command]]\nname = \"Build\"\nprogram = '{}'\nargs = \"--file {{file}}\"\n\
          start-in = '{}'\n",
+        program.display(),
         work.display()
     );
     std::fs::write(dirs.user_commands_file(), &text).expect("a command file");
@@ -364,7 +368,7 @@ fn a_runner_run_expands_the_arguments_and_the_start_folder() {
 
     let plan = wait_for_plan(&recorded);
     let file_text = file.to_string_lossy();
-    assert_eq!(plan.program, std::path::Path::new("/bin/echo"));
+    assert_eq!(plan.program, program);
     assert_eq!(plan.args, ["--file", file_text.as_ref()]);
     assert_eq!(plan.start_in, work);
 }

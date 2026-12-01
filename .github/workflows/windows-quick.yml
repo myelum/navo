@@ -2,6 +2,7 @@ name: windows-quick
 
 # Parallel Windows clippy + build-once nextest archive + 4 test shards (or inline targeted crates on non-main branches).
 # Mirrors ci-shared/.github/workflows/rust-windows-check.yml so Navo can switch to workflow_call once trykA123/ci is live.
+# A manual run with `build_bin` also uploads those binaries as the vm-bin-<sha> artifact.
 on:
   push:
     branches: [main]
@@ -18,12 +19,24 @@ on:
         required: false
         type: number
         default: 4
+      build_bin:
+        description: "Space-separated binary packages to build and upload for VM testing (e.g. navo-app or vane-proto; empty = skip)"
+        required: false
+        type: string
+        default: ""
+      build_profile:
+        description: "Cargo profile for build_bin"
+        required: false
+        type: choice
+        options: [release, dev]
+        default: release
 
 permissions:
   contents: read
 
 concurrency:
-  group: quick-${{ github.ref }}
+  # The event is part of the group, so a manual run never cancels a push check on the same ref.
+  group: quick-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -83,6 +96,7 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       shard_count: ${{ steps.plan.outputs.shard_count }}
       run_shards: ${{ steps.plan.outputs.run_shards }}
+      archive_name: ${{ steps.plan.outputs.archive_name }}
     env:
       INPUT_PACKAGES: ${{ inputs.packages || '' }}
       INPUT_SHARDS: ${{ inputs.shards || 4 }}
@@ -101,6 +115,8 @@ jobs:
           }
           $requested = [int]$env:INPUT_SHARDS
           if ($requested -lt 1 -or $requested -gt 8) { throw "shards must be 1..8, got $requested" }
+          # A job output keeps this attempt's name when only failed shards are re-run.
+          "archive_name=nextest-archive-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $useShards = ($pkgs.Count -eq 0 -and $requested -gt 1)
           if ($useShards) {
             $list = (1..$requested) -join ','
@@ -163,7 +179,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.plan.outputs.run_shards == 'true'
         with:
-          name: nextest-archive-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.plan.outputs.archive_name }}
           path: nextest-archive.tar.zst
           retention-days: 1
           compression-level: 0
@@ -174,6 +190,7 @@ jobs:
           path: target/nextest/ci/junit.xml
           retention-days: 7
           if-no-files-found: ignore
+          overwrite: true
 
   test:
     needs: build
@@ -191,7 +208,7 @@ jobs:
           tool: cargo-nextest@0.9.148
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: nextest-archive-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.build.outputs.archive_name }}
           path: .
       - name: Run shard ${{ matrix.shard }} of ${{ needs.build.outputs.shard_count }}
         shell: pwsh
@@ -206,3 +223,81 @@ jobs:
           path: target/nextest/ci/junit.xml
           retention-days: 7
           if-no-files-found: ignore
+          overwrite: true
+
+  # Binaries for Windows VM testing, so the desktop machine does not have to build them.
+  build-vm-bin:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_bin != '' }}
+    runs-on: windows-latest
+    # A fat-LTO release build of navo-app alone takes about 44 minutes on this runner.
+    timeout-minutes: 75
+    env:
+      INPUT_BUILD_BIN: ${{ inputs.build_bin }}
+      INPUT_BUILD_PROFILE: ${{ inputs.build_profile }}
+      INPUT_PACKAGES: ${{ inputs.packages || '' }}
+    steps:
+      - name: Validate package names and main invariant
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF -eq 'refs/heads/main' -and -not [string]::IsNullOrWhiteSpace($env:INPUT_PACKAGES)) {
+            throw 'Targeted package runs are forbidden on main; run the full workspace.'
+          }
+          $pkgs = @($env:INPUT_BUILD_BIN -split '\s+' | Where-Object { $_ })
+          if ($pkgs.Count -eq 0) { throw 'build_bin has no package names' }
+          foreach ($p in $pkgs) {
+            if ($p -notmatch '^[A-Za-z0-9_-]+$') { throw "invalid package name: $p" }
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@fb523f40495206854c36b250850817ae0f83e3d1 # 1.99.0
+      - name: Enable bundled rust-lld as lld-link
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sysroot = (rustc --print sysroot).Trim()
+          $rustLld = Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe'
+          $dir = Join-Path $env:RUNNER_TEMP 'rust-lld-bin'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item -LiteralPath $rustLld -Destination (Join-Path $dir 'lld-link.exe') -Force
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $dir
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link'
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: win-vm-bin-${{ inputs.build_profile }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build and stage the binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path vm-dist | Out-Null
+          $pkgs = @($env:INPUT_BUILD_BIN -split '\s+' | Where-Object { $_ })
+          foreach ($p in $pkgs) {
+            $cargoArgs = [Collections.Generic.List[string]]::new()
+            $cargoArgs.AddRange([string[]]@('build', '--locked', '-p', $p, '--message-format=json-render-diagnostics'))
+            if ($env:INPUT_BUILD_PROFILE -eq 'release') { $cargoArgs.Add('--release') }
+            if ($p -eq 'navo-app') { $cargoArgs.AddRange([string[]]@('--features', 'tester')) }
+            # stdout carries one JSON message per line; diagnostics still reach the log on stderr.
+            $messages = & cargo @cargoArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $exes = @($messages |
+              Where-Object { $_.StartsWith('{') } |
+              ForEach-Object { $_ | ConvertFrom-Json } |
+              Where-Object { $_.reason -eq 'compiler-artifact' -and $_.executable -and $_.target.kind -contains 'bin' } |
+              ForEach-Object { $_.executable })
+            if ($exes.Count -eq 0) { throw "package $p produced no binary" }
+            foreach ($exe in $exes) {
+              Copy-Item -LiteralPath $exe -Destination vm-dist
+              if ($p -eq 'navo-app') {
+                Copy-Item -LiteralPath ([IO.Path]::ChangeExtension($exe, 'pdb')) -Destination vm-dist
+              }
+            }
+          }
+          if ($pkgs -contains 'navo-app') { ./.github/scripts/fetch-pdfium.ps1 -Destination vm-dist }
+          Get-ChildItem -LiteralPath vm-dist | Format-Table Name, Length
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-bin-${{ github.sha }}
+          path: vm-dist/
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true

@@ -380,8 +380,14 @@ fn real_posix_shells_restore_user_config_and_reach_a_trusted_prompt() {
         let session = Session::spawn(&shell, Path::new("/"), SIZE, sink.clone()).expect("spawn");
         let seen = sink
             .wait_for(|seen| seen.printed("133;A;navo=") && seen.printed("NAVO_USER_CONFIG_RAN"));
+        // The sink gets the mark before the prompt state changes, so poll the state itself.
+        let at_prompt = || matches!(session.prompt(), PromptState::AtPrompt { .. });
+        let start = std::time::Instant::now();
+        while !at_prompt() && start.elapsed() < super::DEADLINE {
+            std::thread::yield_now();
+        }
         assert!(
-            matches!(session.prompt(), PromptState::AtPrompt { .. }),
+            at_prompt(),
             "{kind:?} never reached a trusted prompt; output {:?}",
             String::from_utf8_lossy(&seen.output)
         );
