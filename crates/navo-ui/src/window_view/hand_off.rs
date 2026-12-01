@@ -295,8 +295,12 @@ impl NavoWindow {
             self.focus_core_pane(window, cx);
         }
         if is_hand_off {
+            let reopen_settings = self.rehome_follow_hidden_settings_if_offscreen(cx);
             self.set_window_shown(window, true);
             window.activate_window();
+            if reopen_settings {
+                self.open_settings(window, cx);
+            }
         }
         if let Some(at) = request.summoned_at {
             window.on_next_frame(move |_, _| log_summon(at));

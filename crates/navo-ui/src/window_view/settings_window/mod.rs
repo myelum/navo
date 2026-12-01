@@ -1,13 +1,15 @@
 //! Owned floating Settings window host: lifecycle, event routing and book ownership.
 
+mod place;
 mod view;
 
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use gpui_kit::{Entity, WeakEntity, WindowHandle, WindowKind};
+use gpui_kit::{DisplayId, Entity, WeakEntity, WindowHandle, WindowKind};
 
 use super::hand_off::{RawWindowHandle, WindowShown};
+use super::placement::Shown;
 use super::{NavoWindow, raw_handle};
 use crate::prelude::*;
 use crate::settings::SheetEvent;
@@ -185,6 +187,16 @@ impl SettingsHost {
         self.window.is_some()
     }
 
+    /// Returns whether Settings is hidden either by the user or while following Navo to the tray.
+    pub(super) fn is_any_hidden(&self) -> bool {
+        self.user_hidden || self.follow_hidden
+    }
+
+    /// Returns whether Settings is hidden while following Navo to the tray.
+    pub(super) fn is_follow_hidden(&self) -> bool {
+        self.follow_hidden
+    }
+
     /// Returns whether the user hid the Settings window instead of closing it.
     #[cfg(test)]
     pub(in crate::window_view) fn is_hidden(&self) -> bool {
@@ -338,13 +350,17 @@ impl NavoWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings.host.show(self.window_shown.as_ref(), cx) {
+        if !self.rehome_hidden_settings_if_offscreen(cx)
+            && self.settings.host.show(self.window_shown.as_ref(), cx)
+        {
             self.focus_settings(window, cx);
             return;
         }
         let navo = cx.weak_entity();
         let main = WindowHandle::<NavoWindow>::new(window.window_handle().window_id());
         let navo_raw = native_raw(window);
+        let navo_bounds = window.bounds();
+        let navo_display = window.display(cx).map(|display| display.id());
         // gpui draws a new window once before open_window returns; that draw renders
         // SettingsWindow, which reads Navo's settings state. Defer the open so the draw
         // runs outside this NavoWindow update lease.
@@ -355,7 +371,14 @@ impl NavoWindow {
                 Ok(false) => {}
                 Ok(true) | Err(_) => return,
             }
-            let Some((handle, view, settings_raw)) = open_the_window(navo.clone(), main, cx) else {
+            let placement = navo.upgrade().and_then(|entity| {
+                entity
+                    .read(cx)
+                    .settings_open_placement(navo_bounds, navo_display, cx)
+            });
+            let Some((handle, view, settings_raw)) =
+                open_the_window(navo.clone(), main, placement, cx)
+            else {
                 let _ = navo.update(cx, |navo, cx| navo.reset_settings_on_close(true, cx));
                 return;
             };
@@ -399,6 +422,7 @@ impl NavoWindow {
         if !self.settings.host.is_open() {
             return;
         }
+        self.remember_settings_placement(cx);
         self.reset_settings_on_close(true, cx);
         self.settings.host.close(cx);
     }
@@ -419,12 +443,14 @@ impl NavoWindow {
     fn on_settings_window_closing(
         &mut self,
         was_active: bool,
+        shown: Shown,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.settings.host.is_open() {
             return;
         }
+        self.record_settings_shown(shown, cx);
         self.reset_settings_on_close(true, cx);
         if was_active {
             window.activate_window();
@@ -472,6 +498,7 @@ fn focus_in_settings(this: WeakEntity<NavoWindow>, handle: AnyWindowHandle, cx: 
 fn open_the_window(
     navo: WeakEntity<NavoWindow>,
     main: WindowHandle<NavoWindow>,
+    placement: Option<(DisplayId, WindowBounds)>,
     cx: &mut App,
 ) -> Option<(
     AnyWindowHandle,
@@ -485,17 +512,20 @@ fn open_the_window(
         kind: WindowKind::Floating,
         is_minimizable: false,
         window_min_size: Some(size(px(MIN_W), px(MIN_H))),
+        display_id: placement.map(|(display, _)| display),
+        window_bounds: placement.map(|(_, bounds)| bounds),
         app_id: Some(navo_core::brand::SLUG.into()),
         ..crate::title_bar::window_options(navo_l10n::t!("settings-title"))
     };
     let mut settings_raw = None;
     let opened = crate::open_window(options, cx, |settings_window, cx| {
         settings_raw = native_raw(settings_window);
-        let view = cx.new(|cx| SettingsWindow::new(navo, main, initial, cx));
+        let view = cx.new(|cx| SettingsWindow::new(navo, main, initial, settings_window, cx));
         settings_window.on_window_should_close(cx, move |settings_window, cx| {
             let was_active = settings_window.is_window_active();
+            let shown = place::settings_shown(settings_window, cx);
             if update_navo(&main, cx, |navo, window, cx| {
-                navo.on_settings_window_closing(was_active, window, cx);
+                navo.on_settings_window_closing(was_active, shown, window, cx);
             })
             .is_none()
             {

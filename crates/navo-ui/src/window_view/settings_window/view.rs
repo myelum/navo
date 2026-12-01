@@ -23,11 +23,13 @@ pub(in crate::window_view) struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    /// Builds the Settings view, mirroring `NavoWindow` snapshots on notifications and theme updates.
+    /// Builds the Settings view, mirroring `NavoWindow` snapshots on notifications and theme
+    /// updates and forwarding window moves/resizes back to Navo for session placement persistence.
     pub(super) fn new(
         navo: WeakEntity<NavoWindow>,
         main: WindowHandle<NavoWindow>,
         snapshot: Option<SettingsSnapshot>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut watches = Vec::new();
@@ -38,6 +40,10 @@ impl SettingsWindow {
             }));
         }
         watches.push(cx.observe_global::<tokens::Theme>(|_, cx| cx.notify()));
+        watches.push(cx.observe_window_bounds(window, |view, window, cx| {
+            let shown = super::place::settings_shown(window, cx);
+            defer_bounds(view.main, shown, cx);
+        }));
         Self {
             navo,
             main,
@@ -55,6 +61,19 @@ impl SettingsWindow {
         self.snapshot = snapshot;
         cx.notify();
     }
+}
+
+/// Defers forwarding Settings bounds updates to Navo until this window's update lease ends.
+fn defer_bounds(
+    main: WindowHandle<NavoWindow>,
+    shown: super::super::placement::Shown,
+    cx: &mut App,
+) {
+    cx.defer(move |cx| {
+        let _ = update_navo(&main, cx, |navo, _, cx| {
+            navo.on_settings_bounds_changed(shown, cx);
+        });
+    });
 }
 
 /// Defers hiding the Settings window until its update lease ends.

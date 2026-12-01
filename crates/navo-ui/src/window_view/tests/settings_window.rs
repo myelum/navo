@@ -1,10 +1,13 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext,
+    AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, TestAppContext, VisualTestContext,
+    WindowBounds, WindowOptions, point, px, size,
 };
+use navo_core::AppState;
 
 use super::super::find_window::test_raw_handle;
 use super::super::{
@@ -890,5 +893,193 @@ fn navo_close_closes_settings_window_first(cx: &mut TestAppContext) {
     assert!(
         !rig.view
             .read_with(cx, |view, _| view.settings.host.is_open())
+    );
+}
+
+type OnSave = Rc<dyn Fn(&AppState)>;
+
+fn open_navo_at(
+    cx: &mut TestAppContext,
+    state: AppState,
+    bounds: Bounds<gpui_kit::Pixels>,
+    on_save: Option<OnSave>,
+) -> (AnyWindowHandle, Entity<NavoWindow>) {
+    let fs = fake();
+    let mut options = options_for(fs, state);
+    if let Some(on_save) = on_save {
+        options.on_save = on_save;
+    }
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::tokens::apply(crate::tokens::Mode::Light, cx);
+        super::super::bind_app_keys(cx);
+        let window_options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..WindowOptions::default()
+        };
+        gpui_kit::open_window(window_options, cx, |window, cx| {
+            cx.new(|cx| NavoWindow::new(options, window, cx))
+        })
+        .expect("open navo window")
+    });
+    settle(cx, &view);
+    (window, view)
+}
+
+#[gpui_kit::test]
+fn settings_with_no_saved_placement_opens_centred_on_navo(cx: &mut TestAppContext) {
+    let fs = fake();
+    let navo_bounds = Bounds {
+        origin: point(px(400.), px(140.)),
+        size: size(px(1000.), px(760.)),
+    };
+    let (window, view) = open_navo_at(cx, two_panes(&fs), navo_bounds, None);
+
+    super::press(cx, window, &view, "ctrl-,");
+    let handle = view
+        .read_with(cx, |view, _| view.settings.host.window_handle())
+        .expect("settings window handle");
+    let bounds = cx
+        .update_window(handle, |_, window, _| window.bounds())
+        .expect("settings bounds");
+
+    // On TEST_DISPLAY (1920x1080), first_place picks 1040x800 centred on Navo (400..1400, 140..900).
+    let expected = Bounds {
+        origin: point(px(380.), px(120.)),
+        size: size(px(1040.), px(800.)),
+    };
+    assert_eq!(bounds, expected);
+}
+
+#[gpui_kit::test]
+fn closing_and_reopening_settings_keeps_bounds_and_requests_save(cx: &mut TestAppContext) {
+    let rig = rig(cx, false);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let first = settings_window(&rig, cx).expect("first settings window");
+
+    cx.simulate_window_resize(first, size(px(620.), px(520.)));
+    cx.run_until_parked();
+    let expected = cx
+        .update_window(first, |_, window, _| window.bounds())
+        .expect("resized settings bounds");
+    assert_eq!(expected.size, size(px(620.), px(520.)));
+
+    let (saved_len, save_requested) = rig.view.update(cx, |view, _| {
+        (
+            view.browser.state().settings_placement().len(),
+            view.browser.take_save_request(),
+        )
+    });
+    assert_eq!(saved_len, 1, "observe_window_bounds must record placement");
+    assert!(
+        save_requested,
+        "remember_settings_placement must request a session save"
+    );
+
+    press_settings(cx, first, "escape");
+    assert_eq!(settings_window(&rig, cx), None);
+
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let second = settings_window(&rig, cx).expect("reopened settings window");
+    let restored = cx
+        .update_window(second, |_, window, _| window.bounds())
+        .expect("reopened settings bounds");
+    assert_eq!(restored, expected);
+}
+
+#[gpui_kit::test]
+fn saving_loading_session_and_reopening_settings_restores_the_place(cx: &mut TestAppContext) {
+    let fs = fake();
+    let saved: Rc<RefCell<Option<AppState>>> = Rc::default();
+    let sink = saved.clone();
+    let navo_bounds = Bounds {
+        origin: point(px(200.), px(100.)),
+        size: size(px(1000.), px(640.)),
+    };
+    let (window, view) = open_navo_at(
+        cx,
+        two_panes(&fs),
+        navo_bounds,
+        Some(Rc::new(move |state: &AppState| {
+            *sink.borrow_mut() = Some(state.clone());
+        })),
+    );
+
+    super::press(cx, window, &view, "ctrl-,");
+    let first = view
+        .read_with(cx, |view, _| view.settings.host.window_handle())
+        .expect("settings window");
+    cx.simulate_window_resize(first, size(px(700.), px(540.)));
+    cx.run_until_parked();
+    let expected = cx
+        .update_window(first, |_, window, _| window.bounds())
+        .expect("resized bounds");
+
+    assert!(close_in(cx, window, &view));
+    cx.run_until_parked();
+    let persisted = saved.borrow_mut().take().expect("saved session state");
+    let session = persisted.to_session(0);
+    assert_eq!(session.settings_window.len(), 1);
+
+    let reloaded = AppState::from_session(&session).expect("reloaded state");
+    let (window2, view2) = open_navo_at(cx, reloaded, navo_bounds, None);
+    super::press(cx, window2, &view2, "ctrl-,");
+    let reopened = view2
+        .read_with(cx, |view, _| view.settings.host.window_handle())
+        .expect("reopened settings window");
+    let restored = cx
+        .update_window(reopened, |_, window, _| window.bounds())
+        .expect("restored bounds");
+    assert_eq!(restored, expected);
+}
+
+#[gpui_kit::test]
+fn showing_hidden_settings_while_offscreen_closes_and_reopens_on_screen(cx: &mut TestAppContext) {
+    let rig = rig_with(cx, false, Some(true), false);
+    // Seed an off-screen hidden Settings window to simulate a removed monitor while hidden.
+    let offscreen_bounds = Bounds {
+        origin: point(px(3000.), px(2000.)),
+        size: size(px(600.), px(500.)),
+    };
+    let main = gpui_kit::WindowHandle::<NavoWindow>::new(rig.window.window_id());
+    let offscreen: AnyWindowHandle = cx.update(|cx| {
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(offscreen_bounds)),
+            ..WindowOptions::default()
+        };
+        gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| gpui_kit::Empty))
+            .expect("offscreen window")
+            .0
+    });
+    let view = rig.view.clone();
+    cx.update_window(rig.window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.settings.host.open(offscreen, main, None);
+            view.hide_settings_window(window, cx);
+        });
+    })
+    .expect("seed hidden offscreen settings");
+    cx.run_until_parked();
+    assert!(
+        rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden())
+    );
+
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let reopened = settings_window(&rig, cx).expect("reopened on-screen settings");
+    assert_ne!(
+        reopened, offscreen,
+        "off-screen hidden Settings window must be closed and reopened"
+    );
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden())
+    );
+    let bounds = cx
+        .update_window(reopened, |_, window, _| window.bounds())
+        .expect("reopened bounds");
+    assert!(
+        bounds.origin.x < px(1920.) && bounds.origin.y < px(1080.),
+        "reopened window must be on-screen, got {bounds:?}"
     );
 }

@@ -84,6 +84,7 @@ impl NavoWindow {
 
     fn save_now(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.remember_placement(window, cx);
+        self.remember_settings_placement(cx);
         self.autosave.wait = None;
         self.browser.take_save_request();
         if let Some(task) = self.autosave.in_flight.take() {

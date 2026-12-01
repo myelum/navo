@@ -110,12 +110,6 @@ pub(super) fn fit_on(mut bounds: WindowBounds, area: Bounds<Pixels>) -> WindowBo
     keep_on(bounds, area)
 }
 
-// Pins the seam shapes until start.rs wires these helpers; the anchors also keep
-// them off the non-test `dead_code` list without a lint exception.
-type OnScreen = Option<(DisplayId, WindowBounds)>;
-const _: fn(&[Screen], &[Placement]) -> OnScreen = opening_saved;
-const _: fn(Bounds<Pixels>, &Screen) -> WindowBounds = first_place;
-
 /// Maps a restored logical placement onto the screen that owns its monitor.
 fn restored_to_window(
     screens: &[Screen],

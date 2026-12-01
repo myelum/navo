@@ -285,7 +285,9 @@ impl NavoWindow {
             return;
         }
         let had_window = self.settings.host.is_open();
-        if self.settings.host.show(self.window_shown.as_ref(), cx) {
+        if !self.rehome_hidden_settings_if_offscreen(cx)
+            && self.settings.host.show(self.window_shown.as_ref(), cx)
+        {
             self.focus_settings(window, cx);
             return;
         }
@@ -362,6 +364,9 @@ impl NavoWindow {
             .host
             .with_window(cx, |settings, _| settings.is_window_active())
             .unwrap_or(false);
+        if was_window {
+            self.remember_settings_placement(cx);
+        }
         self.reset_settings_on_close(use_window, cx);
         if use_window {
             if was_active {

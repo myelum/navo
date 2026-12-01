@@ -245,6 +245,11 @@ impl Browser {
         self.state.remember_placement(setup, placement);
     }
 
+    pub fn remember_settings_placement(&mut self, setup: &MonitorSetup, placement: Placement) {
+        self.save_requested = true;
+        self.state.remember_settings(setup, placement);
+    }
+
     pub fn find_memory_mut(&mut self) -> &mut navo_core::FindMemory {
         self.save_requested = true;
         self.state.find_memory_mut()
