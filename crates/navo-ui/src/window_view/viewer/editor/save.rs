@@ -1,6 +1,7 @@
 //! Ctrl+S in the F3 editor: writes the text in the background through the file hooks, in the
 //! loaded encoding and line endings or in the conversion chosen in the encoding picker.
 
+use gpui_kit::base::input::Rope;
 use navo_core::Location;
 use std::sync::Arc;
 
@@ -40,6 +41,13 @@ impl SaveJob {
     }
 }
 
+struct SaveSnapshot {
+    revision: u64,
+    text_rev: u64,
+    plan: SaveAs,
+    baseline: Rope,
+}
+
 impl EditorView {
     pub(super) fn save(&mut self, cx: &mut Context<Self>) {
         if !self.editing || self.saving.is_some() {
@@ -47,9 +55,10 @@ impl EditorView {
         }
         let plan = self.save_as;
         let (crlf, ends) = plan.endings_for(self.crlf, self.ends.clone());
+        let baseline = self.editor.read(cx).text().clone();
         let job = SaveJob {
             location: self.host.location.clone(),
-            text: self.editor.read(cx).value().to_string(),
+            text: baseline.to_string(),
             crlf,
             encoding: plan.encoding_for(self.encoding),
             ends,
@@ -60,7 +69,12 @@ impl EditorView {
             },
         };
         let hooks = self.host.hooks.clone();
-        let revision = self.revision;
+        let snapshot = SaveSnapshot {
+            revision: self.revision,
+            text_rev: self.diff.text_rev(),
+            plan,
+            baseline,
+        };
         self.set_note(SAVING);
         let (sender, receiver) = futures::channel::oneshot::channel();
         cx.background_spawn(async move {
@@ -71,7 +85,7 @@ impl EditorView {
             let written = receiver
                 .await
                 .unwrap_or_else(|_| Err(SaveError::Failed("Could not save.".to_owned())));
-            let _ = this.update(cx, |view, cx| view.saved((revision, plan), written, cx));
+            let _ = this.update(cx, |view, cx| view.saved(snapshot, written, cx));
         }));
         cx.notify();
     }
@@ -85,10 +99,10 @@ impl EditorView {
         armed
     }
 
-    /// Applies the result of the save started at `revision` with conversion `plan`.
+    /// Applies the result of the save started at `snapshot`.
     fn saved(
         &mut self,
-        (revision, plan): (u64, SaveAs),
+        snapshot: SaveSnapshot,
         written: Result<Saved, SaveError>,
         cx: &mut Context<Self>,
     ) {
@@ -96,19 +110,20 @@ impl EditorView {
         match written {
             Ok(Saved { stamp, ends }) => {
                 self.stamp = stamp;
-                if plan.is_conversion() {
-                    self.adopt(plan);
+                if snapshot.plan.is_conversion() {
+                    self.adopt(snapshot.plan);
                 }
                 if let Some(ends) = ends {
                     self.ends = Some(Arc::new(ends));
                 }
-                self.dirty = self.revision != revision;
+                self.dirty = self.revision != snapshot.revision;
                 self.edited = self.dirty;
                 // The status line says "Saved"; the header only drops the progress note.
                 self.clear_note();
                 if !self.dirty {
                     self.delete_draft(cx);
                 }
+                self.diff_saved(snapshot.baseline, snapshot.text_rev, cx);
                 if let Some(stamp) = stamp.filter(|_| self.persists) {
                     restamp(self, stamp, cx);
                 }

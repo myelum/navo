@@ -301,6 +301,7 @@ impl Render for EditorView {
         self.sync_line_numbers(window, cx);
         self.sync_soft_wrap(window, cx);
         self.sync_decorations(&t, cx);
+        self.sync_diff_gutter(&t, cx);
         self.update_overview(&t, cx);
         self.marking.sync_find_all();
         let rows = self.found_rows(cx);

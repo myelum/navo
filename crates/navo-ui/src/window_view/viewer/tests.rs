@@ -5,6 +5,7 @@ mod can_trace_blf;
 mod content;
 mod editor_cursors;
 mod editor_diagnostics;
+mod editor_diff;
 mod editor_drafts;
 mod editor_filter;
 mod editor_find;

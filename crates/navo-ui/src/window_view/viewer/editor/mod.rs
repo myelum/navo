@@ -1,4 +1,5 @@
 mod body;
+pub(super) mod diff;
 mod drafts;
 mod find;
 mod lines;
@@ -124,6 +125,7 @@ pub(super) struct EditorView {
     recount: Option<Task<()>>,
     split: Option<Split>,
     lint: Lint,
+    diff: diff::EditorDiff,
     drafts: drafts::EditorDrafts,
     cursor_cache: CursorCache,
     occurrences: Option<ops::OccurrenceSession>,
@@ -229,6 +231,7 @@ impl EditorView {
         let text = std::mem::take(&mut file.text);
         let editor = cx.new(|cx| read_only_state(text, &highlight, can_wrap, window, cx));
         let shared = editor.read(cx).text().clone();
+        let diff = diff::EditorDiff::new(shared.clone());
         let (persists, link) = memory_link(&file, crlf_marks, &shared, &host);
         let decorations = editor.update(cx, |state, cx| {
             state.create_range_decorations_collection(Vec::new(), cx)
@@ -265,6 +268,7 @@ impl EditorView {
             recount: None,
             split,
             lint,
+            diff,
             drafts: drafts::EditorDrafts::default(),
             cursor_cache: CursorCache::default(),
             occurrences: None,
@@ -372,6 +376,7 @@ impl EditorView {
         self.text_edited(cx);
         self.preview_edited(cx);
         self.lint_edited(cx);
+        self.diff_edited(cx);
         self.draft_edited(cx);
         cx.notify();
     }
@@ -385,6 +390,7 @@ impl EditorView {
             self.marking.find_all = None;
             self.editor
                 .update(cx, |state, cx| state.set_readonly(false, cx));
+            self.ensure_diff_gutter(cx);
             self.refresh_preview(cx);
             cx.notify();
         }
