@@ -1,9 +1,13 @@
-//! External terminal launcher and built-in terminal drawer host owned by [`NavoWindow`].
+//! External terminal launcher and built-in terminal host owned by [`NavoWindow`].
+
+mod layout;
+mod popout;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::WindowHandle;
 use navo_core::{Location, PaneId};
 use navo_term::grid::DEFAULT_SCROLLBACK;
 #[cfg(not(test))]
@@ -12,14 +16,14 @@ use navo_term::{ShellSpec, Size};
 
 use super::NavoWindow;
 use crate::prelude::*;
-use crate::primitives::{Splitter, SplitterState};
-use crate::settings::{Change, Field, Value, Values};
+use crate::primitives::SplitterState;
+use crate::settings::Values;
 use crate::terminal::{
-    DEFAULT_DRAWER_HEIGHT_PCT, MIN_DRAWER_HEIGHT, SessionSpawner, SpawnOptions, TerminalDrawer,
-    TerminalDrawerConfig, TerminalOffNotice, TerminalPrefs, TerminalSession, spawn_default_session,
-    title_bar_terminal_button,
+    DEFAULT_DRAWER_HEIGHT_PCT, DEFAULT_SIDE_WIDTH, SessionSpawner, SpawnOptions, TerminalDrawer,
+    TerminalDrawerConfig, TerminalPlacement, TerminalPrefs, TerminalSession, spawn_default_session,
 };
-use crate::tokens;
+use layout::{drawer_pct_to_ratio, side_px_to_ratio};
+use popout::PopoutHandle;
 
 type Open = Arc<dyn Fn(&Location) -> Result<(), String> + Send + Sync>;
 
@@ -28,6 +32,8 @@ type TestSpawner = Rc<dyn Fn(Size, &mut Context<TerminalSession>) -> TerminalSes
 
 /// Initial cell grid before the first layout measurement refines it.
 const INITIAL_SIZE: Size = Size { cols: 80, rows: 24 };
+/// Assumed initial window width before the first frame measures the actual viewport.
+const INITIAL_VIEWPORT_W: f32 = 1280.0;
 
 /// Host hooks for launching the configured external terminal in a folder.
 pub struct TerminalHooks {
@@ -44,13 +50,16 @@ impl TerminalHooks {
     }
 }
 
-/// Per-window built-in terminal state: owns the multi-session drawer view, splitter state,
-/// visibility flag, and module-off notice state (D161.1, D161.3).
+/// Per-window built-in terminal state: owns the multi-session drawer view, placement state,
+/// drawer/side splitters, pop-out window handle, and module-off notice state (D161.1, D161.3).
 pub(super) struct TerminalHost {
-    drawer: Option<Entity<TerminalDrawer>>,
-    splitter: Entity<SplitterState>,
-    is_open: bool,
-    off_notice: bool,
+    pub(super) drawer: Option<Entity<TerminalDrawer>>,
+    pub(super) drawer_splitter: Entity<SplitterState>,
+    pub(super) side_splitter: Entity<SplitterState>,
+    pub(super) placement: TerminalPlacement,
+    pub(super) popout: Option<PopoutHandle>,
+    pub(super) is_open: bool,
+    pub(super) off_notice: bool,
     #[cfg(test)]
     spawner: Option<TestSpawner>,
     #[cfg(test)]
@@ -64,10 +73,16 @@ impl TerminalHost {
     pub(super) fn new(values: &Values, cx: &mut App) -> Self {
         let ratio = drawer_pct_to_ratio(values.terminal_drawer_height());
         let default_ratio = drawer_pct_to_ratio(DEFAULT_DRAWER_HEIGHT_PCT);
-        let splitter = cx.new(|_| SplitterState::with_default(ratio, default_ratio));
+        let drawer_splitter = cx.new(|_| SplitterState::with_default(ratio, default_ratio));
+        let side_ratio = side_px_to_ratio(values.terminal_side_width(), INITIAL_VIEWPORT_W);
+        let side_default = side_px_to_ratio(DEFAULT_SIDE_WIDTH, INITIAL_VIEWPORT_W);
+        let side_splitter = cx.new(|_| SplitterState::with_default(side_ratio, side_default));
         Self {
             drawer: None,
-            splitter,
+            drawer_splitter,
+            side_splitter,
+            placement: TerminalPlacement::Drawer,
+            popout: None,
             is_open: false,
             off_notice: false,
             #[cfg(test)]
@@ -79,31 +94,26 @@ impl TerminalHost {
         }
     }
 
-    fn shutdown(&mut self, cx: &mut App) {
+    pub(super) fn shutdown(&mut self, cx: &mut App) {
+        if let Some(popout) = self.popout.take() {
+            let _ = cx.update_window(popout.handle, |_, window, _| window.remove_window());
+        }
         if let Some(drawer) = self.drawer.take() {
             drawer.update(cx, |drawer, cx| drawer.shutdown_all(cx));
         }
         self.is_open = false;
+        self.placement = TerminalPlacement::Drawer;
     }
 
     fn sync_height(&self, pct: u16, cx: &mut App) {
         let target = drawer_pct_to_ratio(pct);
-        self.splitter.update(cx, |state, cx| {
+        self.drawer_splitter.update(cx, |state, cx| {
             if (state.ratio() - target).abs() > 0.005 {
                 state.set_ratio(target);
                 cx.notify();
             }
         });
     }
-}
-
-fn drawer_pct_to_ratio(pct: u16) -> f32 {
-    1.0 - (f32::from(pct.clamp(10, 90)) / 100.0)
-}
-
-fn ratio_to_drawer_pct(ratio: f32) -> u16 {
-    let pct = ((1.0 - ratio) * 100.0).round() as i64;
-    u16::try_from(pct.clamp(10, 90)).unwrap_or(DEFAULT_DRAWER_HEIGHT_PCT)
 }
 
 impl NavoWindow {
@@ -133,8 +143,8 @@ impl NavoWindow {
         }
     }
 
-    /// Handles `Ctrl+\``: shows the module-off notice when disabled, or cycles
-    /// hidden -> show+focus -> (unfocused) re-focus -> (focused) hide+pane-focus when enabled.
+    /// Handles `Ctrl+\``: shows the module-off notice when disabled, brings the pop-out window
+    /// to front when popped out, or cycles hidden -> show+focus -> re-focus -> hide when docked.
     pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.values.terminal_module_on() {
             self.terminal_host.off_notice = true;
@@ -142,6 +152,12 @@ impl NavoWindow {
             return;
         }
         self.terminal_host.off_notice = false;
+        if self.terminal_host.is_open && self.terminal_host.placement == TerminalPlacement::Window {
+            if !self.activate_terminal_popout(cx) {
+                self.open_terminal_popout(window, cx);
+            }
+            return;
+        }
         if !self.terminal_host.is_open {
             self.show_and_focus_terminal(window, cx);
             return;
@@ -153,11 +169,18 @@ impl NavoWindow {
         }
     }
 
-    /// Handles clicking the title-bar Terminal button: opens+focuses when hidden, hides when open.
-    fn toggle_terminal_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Handles clicking the title-bar Terminal button: activates pop-out if popped out,
+    /// opens+focuses when hidden, hides when docked and open.
+    pub(super) fn toggle_terminal_button(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.values.terminal_module_on() {
             self.terminal_host.off_notice = true;
             cx.notify();
+            return;
+        }
+        if self.terminal_host.is_open && self.terminal_host.placement == TerminalPlacement::Window {
+            if !self.activate_terminal_popout(cx) {
+                self.open_terminal_popout(window, cx);
+            }
             return;
         }
         if self.terminal_host.is_open {
@@ -167,15 +190,81 @@ impl NavoWindow {
         }
     }
 
-    fn show_and_focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ensure_terminal_drawer(cx);
+    /// Cycles terminal placement `Drawer -> Side -> Window -> Drawer` (`Ctrl+Shift+M`).
+    pub(super) fn cycle_terminal_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.values.terminal_module_on() || !self.terminal_host.is_open {
+            return;
+        }
+        let next = self.terminal_host.placement.next();
+        self.set_terminal_placement(next, window, cx);
+    }
+
+    /// Moves the live terminal sessions to `target` without restarting or cloning any backend.
+    pub(super) fn set_terminal_placement(
+        &mut self,
+        target: TerminalPlacement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.values.terminal_module_on() {
+            return;
+        }
+        self.ensure_terminal_drawer(window, cx);
         self.terminal_host.is_open = true;
-        self.focus_terminal_drawer(window, cx);
+        if self.terminal_host.placement == target
+            && (target != TerminalPlacement::Window || self.terminal_host.popout.is_some())
+        {
+            if target == TerminalPlacement::Window {
+                self.activate_terminal_popout(cx);
+            } else {
+                self.focus_terminal_drawer(window, cx);
+            }
+            return;
+        }
+
+        if target != TerminalPlacement::Window {
+            self.close_terminal_popout_only(cx);
+        }
+        self.terminal_host.placement = target;
+        if let Some(drawer) = &self.terminal_host.drawer {
+            drawer.update(cx, |drawer, cx| drawer.set_placement(target, cx));
+        }
+
+        match target {
+            TerminalPlacement::Drawer => {
+                window.activate_window();
+                self.focus_terminal_drawer(window, cx);
+            }
+            TerminalPlacement::Side => {
+                self.sync_side_splitter_for_viewport(window, cx);
+                window.activate_window();
+                self.focus_terminal_drawer(window, cx);
+            }
+            TerminalPlacement::Window => {
+                self.open_terminal_popout(window, cx);
+            }
+        }
+        self.cached.refresh_title(cx);
+        cx.notify();
+    }
+
+    fn show_and_focus_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_terminal_drawer(window, cx);
+        self.terminal_host.is_open = true;
+        if self.terminal_host.placement == TerminalPlacement::Window {
+            self.open_terminal_popout(window, cx);
+        } else {
+            if self.terminal_host.placement == TerminalPlacement::Side {
+                self.sync_side_splitter_for_viewport(window, cx);
+            }
+            self.focus_terminal_drawer(window, cx);
+        }
         self.cached.refresh_title(cx);
         cx.notify();
     }
 
     fn hide_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_terminal_popout_only(cx);
         self.terminal_host.is_open = false;
         self.focus_core_pane(window, cx);
         self.cached.refresh_title(cx);
@@ -183,14 +272,30 @@ impl NavoWindow {
     }
 
     fn close_empty_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_terminal_popout_only(cx);
         self.terminal_host.drawer = None;
         self.terminal_host.is_open = false;
+        self.terminal_host.placement = TerminalPlacement::Drawer;
+        window.activate_window();
         self.focus_core_pane(window, cx);
         self.cached.refresh_title(cx);
         cx.notify();
     }
 
-    fn focus_terminal_drawer(&self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shuts down any pop-out window and running terminal sessions when Navo itself closes.
+    pub(super) fn close_terminal_on_app_exit(&mut self, cx: &mut App) {
+        self.terminal_host.shutdown(cx);
+    }
+
+    /// Returns whether any built-in terminal session currently has a live running shell process.
+    pub(super) fn has_running_terminal_sessions(&self, cx: &App) -> bool {
+        self.terminal_host
+            .drawer
+            .as_ref()
+            .is_some_and(|drawer| drawer.read(cx).has_running_sessions(cx))
+    }
+
+    pub(super) fn focus_terminal_drawer(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(drawer) = &self.terminal_host.drawer {
             let handle = drawer.read(cx).focus_handle();
             window.focus(&handle, cx);
@@ -205,17 +310,16 @@ impl NavoWindow {
             .is_some_and(|drawer| drawer.read(cx).is_focused(window))
     }
 
-    fn ensure_terminal_drawer(&mut self, cx: &mut Context<Self>) {
+    fn ensure_terminal_drawer(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.terminal_host.drawer.is_some() {
             return;
         }
+        let main = WindowHandle::<Self>::new(window.window_handle().window_id());
         let detected_shells = self.detected_terminal_shells();
         let configured_shell: SharedString = self.values.terminal_shell().to_owned().into();
         let spawner = self.terminal_session_spawner();
         let initial_session =
             self.spawn_initial_session(&configured_shell, &detected_shells, &spawner, cx);
-        let owner_hide = cx.weak_entity();
-        let owner_empty = cx.weak_entity();
         let owner_cwd = cx.weak_entity();
         let config = TerminalDrawerConfig {
             initial_session,
@@ -230,17 +334,36 @@ impl NavoWindow {
                     .unwrap_or_default()
             }),
             sync_target: self.active_sync_folder(),
-            on_hide: Rc::new(move |window, cx| {
-                let _ = owner_hide.update(cx, |view, cx| view.hide_terminal(window, cx));
+            on_hide: Rc::new(move |_, cx| {
+                cx.defer(move |cx| {
+                    let _ = super::settings_window::update_navo(&main, cx, |view, window, cx| {
+                        view.hide_terminal(window, cx);
+                    });
+                });
             }),
-            on_empty: Rc::new(move |window, cx| {
-                let _ = owner_empty.update(cx, |view, cx| view.close_empty_terminal(window, cx));
+            on_empty: Rc::new(move |_, cx| {
+                cx.defer(move |cx| {
+                    let _ = super::settings_window::update_navo(&main, cx, |view, window, cx| {
+                        view.close_empty_terminal(window, cx);
+                    });
+                });
             }),
         };
         let prefs = self.terminal_prefs();
+        let opacity = self.values.terminal_opacity();
+        let placement = self.terminal_host.placement;
         let drawer = cx.new(|cx| {
             let mut drawer = TerminalDrawer::with_config(config, cx);
             drawer.set_prefs(prefs, cx);
+            drawer.set_placement(placement, cx);
+            drawer.set_popout_opacity(opacity, cx);
+            drawer.set_on_placement(move |next, _, cx| {
+                cx.defer(move |cx| {
+                    let _ = super::settings_window::update_navo(&main, cx, |view, window, cx| {
+                        view.set_terminal_placement(next, window, cx);
+                    });
+                });
+            });
             drawer
         });
         self.terminal_host.drawer = Some(drawer);
@@ -390,120 +513,7 @@ impl NavoWindow {
         drawer.update(cx, |drawer, cx| drawer.insert_paths(&paths, cx));
     }
 
-    /// Wraps the main panes body in a vertical [`Splitter`] when the bottom terminal drawer is open.
-    pub(super) fn wrap_terminal_drawer(
-        &self,
-        body: AnyElement,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if !self.terminal_host.is_open {
-            return body;
-        }
-        let Some(drawer) = self.terminal_host.drawer.clone() else {
-            return body;
-        };
-        let owner = cx.weak_entity();
-        let resize_label = navo_l10n::tr("terminal-drawer-resize");
-        let resize_tip = navo_l10n::tr("terminal-drawer-resize-tip");
-        Splitter::new(
-            "terminal-drawer-split",
-            &self.terminal_host.splitter,
-            body,
-            drawer,
-        )
-        .vertical()
-        .min_second(MIN_DRAWER_HEIGHT)
-        .aria_label(resize_label)
-        .tooltip(resize_tip)
-        .on_commit(move |ratio, window, cx| {
-            let pct = ratio_to_drawer_pct(ratio);
-            let _ = owner.update(cx, |view, cx| {
-                view.persist_terminal_drawer_height(pct, window, cx);
-            });
-        })
-        .into_any_element()
-    }
-
-    fn persist_terminal_drawer_height(
-        &mut self,
-        pct: u16,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.values.terminal_drawer_height() == pct {
-            return;
-        }
-        self.change_setting(
-            Change {
-                field: Field::TerminalDrawerHeight,
-                value: Value::Number(i64::from(pct)),
-            },
-            window,
-            cx,
-        );
-    }
-
-    /// Renders the module-off notice overlay when `Ctrl+\`` was pressed while the module is off.
-    pub(super) fn terminal_off_notice_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.terminal_host.off_notice {
-            return None;
-        }
-        let t = tokens::current(cx);
-        let turn_on = cx.weak_entity();
-        let external = cx.weak_entity();
-        let dismiss = cx.weak_entity();
-        let notice = TerminalOffNotice::new(
-            move |window, cx| {
-                let _ = turn_on.update(cx, |view, cx| {
-                    view.terminal_host.off_notice = false;
-                    view.open_settings_at(Field::ModuleTerminal, window, cx);
-                    cx.notify();
-                });
-            },
-            move |window, cx| {
-                let _ = external.update(cx, |view, cx| {
-                    view.terminal_host.off_notice = false;
-                    view.open_terminal(window, cx);
-                    cx.notify();
-                });
-            },
-            move |window, cx| {
-                let _ = dismiss.update(cx, |view, cx| {
-                    view.terminal_host.off_notice = false;
-                    view.focus_core_pane(window, cx);
-                    cx.notify();
-                });
-            },
-        );
-        Some(
-            div()
-                .absolute()
-                .bottom(t.spacing.md)
-                .right(t.spacing.md)
-                .child(notice)
-                .into_any_element(),
-        )
-    }
-
-    /// Returns the title-bar Terminal button while `[modules] terminal` is on.
-    pub(super) fn title_terminal_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.values.terminal_module_on() {
-            return None;
-        }
-        let owner = cx.weak_entity();
-        Some(
-            title_bar_terminal_button(
-                self.terminal_host.is_open,
-                move |window, cx| {
-                    let _ = owner.update(cx, |view, cx| view.toggle_terminal_button(window, cx));
-                },
-                cx,
-            )
-            .into_any_element(),
-        )
-    }
-
-    /// Applies updated terminal module, shell, and drawer height settings from `self.values`.
+    /// Applies updated terminal module, shell, opacity, and drawer height settings from `self.values`.
     pub(super) fn sync_terminal_settings(&mut self, cx: &mut App) {
         if !self.values.terminal_module_on() {
             self.terminal_host.shutdown(cx);
@@ -522,10 +532,17 @@ impl NavoWindow {
         };
         let shell: SharedString = self.values.terminal_shell().to_owned().into();
         let prefs = self.terminal_prefs();
+        let opacity = self.values.terminal_opacity();
         drawer.update(cx, |drawer, cx| {
             drawer.set_configured_shell(shell, cx);
             drawer.set_prefs(prefs, cx);
+            drawer.set_popout_opacity(opacity, cx);
         });
+        if let Some(popout) = &self.terminal_host.popout {
+            popout
+                .view
+                .update(cx, |view, cx| view.set_opacity(opacity, cx));
+        }
     }
 
     #[cfg(test)]
@@ -562,6 +579,34 @@ impl NavoWindow {
     #[cfg(test)]
     pub(crate) fn is_terminal_open(&self) -> bool {
         self.terminal_host.is_open
+    }
+
+    #[cfg(test)]
+    pub(crate) fn terminal_placement(&self) -> TerminalPlacement {
+        self.terminal_host.placement
+    }
+
+    #[cfg(test)]
+    pub(crate) fn terminal_active_session_id(&self, cx: &App) -> Option<u64> {
+        let drawer = self.terminal_host.drawer.as_ref()?;
+        let session = drawer.read(cx).active_session()?;
+        Some(session.read(cx).id())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn terminal_active_visible_text(&self, cx: &App) -> String {
+        let Some(drawer) = self.terminal_host.drawer.as_ref() else {
+            return String::new();
+        };
+        let Some(session) = drawer.read(cx).active_session() else {
+            return String::new();
+        };
+        let snap = session.read(cx).take_render_snapshot();
+        snap.rows
+            .iter()
+            .map(|row| row.iter().map(|cell| cell.c).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[cfg(test)]

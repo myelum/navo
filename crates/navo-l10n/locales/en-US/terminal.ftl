@@ -14,6 +14,7 @@ cmd-terminal-next-command = Next terminal command
 cmd-terminal-copy-command-output = Copy command output
 cmd-terminal-copy-command = Copy command
 cmd-terminal-find = Find in terminal
+cmd-terminal-move-placement = Move terminal (next placement)
 
 terminal-tabs-label = Terminal sessions
 terminal-new-session = New session
@@ -114,3 +115,17 @@ terminal-find-regex-tip = Use regular expression (Alt+R)
 terminal-find-prev-tip = Previous match (Shift+F3)
 terminal-find-next-tip = Next match (F3)
 terminal-find-close-tip = Close find (Esc)
+
+terminal-place-group = Terminal placement
+terminal-place-drawer = Dock to bottom drawer
+terminal-place-side = Dock to side panel
+terminal-place-window = Pop out to window
+terminal-dock-back = Dock back
+terminal-dock-back-tip = Dock terminal back to the main window (Ctrl+Shift+M)
+terminal-side-resize = Resize terminal side panel
+terminal-side-resize-tip = Drag to resize; double-click to reset
+terminal-window-title = Terminal
+settings-terminal-side-width = Side panel width
+settings-terminal-side-width-help = Width of the docked side terminal panel in pixels
+settings-terminal-opacity = Window opacity
+settings-terminal-opacity-help = Background opacity for the popped-out terminal window (30 to 100%)

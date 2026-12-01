@@ -14,6 +14,7 @@ use super::super::marks::{
     BlockStep, GutterModel, OverlayModel, RulerModel, RulerTick, ViewportProjection, VisibleBlock,
     collect_ruler_ticks, project_visible_blocks, visible_to_row_blocks,
 };
+use super::super::placement::{TerminalPlacement, popout_background};
 use super::super::selection::GridLayout;
 use super::super::session::{MissingShellInfo, SessionState, default_shell_index};
 use super::super::states::{render_exit_bar, render_missing_shell};
@@ -97,6 +98,7 @@ impl TerminalDrawer {
             is_focused: self.focus.is_focused(window),
             is_two_row: width < HEADER_WRAP_WIDTH,
             is_compact: width < SYNC_COMPACT_WIDTH,
+            placement: self.placement,
             active_summary,
             sync,
             shells: self.detected_shells.clone(),
@@ -133,6 +135,7 @@ impl TerminalDrawer {
             on_find: Rc::new(move |window, cx| {
                 let _ = weak_find.update(cx, |this, cx| this.open_find(window, cx));
             }),
+            on_set_placement: Rc::clone(&self.on_set_placement),
             on_hide: Rc::clone(&self.on_hide),
         };
         render_header(model, actions, cx)
@@ -142,11 +145,16 @@ impl TerminalDrawer {
         let Some(entry) = self.sessions.get(self.active) else {
             return div().flex_1().min_h_0().into_any_element();
         };
+        let bottom_radius = if self.placement == TerminalPlacement::Window {
+            px(0.0)
+        } else {
+            tokens::current(cx).radii.card
+        };
         match entry.entity.read(cx).state() {
             SessionState::MissingShell(info) => self.missing_shell_body(&info, cx),
             SessionState::Exited(code) => self.exited_body(entry, window, code, mono_font, cx),
             SessionState::Running => self
-                .grid_body(entry, window, mono_font, tokens::current(cx).radii.card, cx)
+                .grid_body(entry, window, mono_font, bottom_radius, cx)
                 .into_any_element(),
         }
     }
@@ -205,7 +213,8 @@ impl TerminalDrawer {
         bottom_radius: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
-        let frame = self.prepare_grid_frame(entry, window, mono_font, cx);
+        let mut frame = self.prepare_grid_frame(entry, window, mono_font, cx);
+        frame.style.bottom_radius = bottom_radius;
         let gutter = self.build_gutter(
             GutterModel {
                 enabled: frame.prompt_marks_active,
@@ -279,7 +288,14 @@ impl TerminalDrawer {
         let total_lines = metrics.total_lines();
         let screen_lines = metrics.screen_lines.max(snapshot.rows.len());
         let top_abs = metrics.history.saturating_sub(display_offset);
-        let style = GridStyle::default();
+        let mut style = GridStyle::default();
+        if self.placement == TerminalPlacement::Window {
+            let t = tokens::current(cx);
+            let mut colors = t.terminal;
+            colors.background =
+                popout_background(colors.background, self.popout_opacity, t.is_contrast);
+            style.colors = Some(colors);
+        }
         let font_family = style.font_family.clone().unwrap_or(mono_font);
         let cell_height = self
             .grid_layout
@@ -478,6 +494,13 @@ impl Render for TerminalDrawer {
         let menu = self.context_menu_layer(cx);
         let toast = self.toast_layer(cx);
 
+        let is_popout = self.placement == TerminalPlacement::Window;
+        let surface_bg = if is_popout {
+            popout_background(t.terminal.background, self.popout_opacity, t.is_contrast)
+        } else {
+            t.terminal.background
+        };
+
         let root = div()
             .id("terminal-drawer")
             .key_context(CONTEXT)
@@ -487,10 +510,13 @@ impl Render for TerminalDrawer {
             .flex_col()
             .size_full()
             .min_h_0()
-            .bg(t.terminal.background)
-            .border_1()
-            .border_color(border)
-            .rounded(t.radii.card)
+            .bg(surface_bg)
+            .when(!is_popout, |el| {
+                el.border_1().border_color(border).rounded(t.radii.card)
+            })
+            .when(self.placement == TerminalPlacement::Side, |el| {
+                el.shadow(t.shadows.menu.clone())
+            })
             .overflow_hidden();
 
         Self::wire_drawer_actions(root, cx)

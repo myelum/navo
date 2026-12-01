@@ -75,6 +75,7 @@ impl NavoWindow {
         self.save_recording_on_close(cx);
         let _ = self.browser.shutdown(JOB_STOP_WAIT);
         self.close_find(cx);
+        self.close_terminal_on_app_exit(cx);
         super::button_bar::raster_cache::clear_picker_cache(cx);
         self.save_now(window, cx);
         true

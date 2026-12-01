@@ -12,6 +12,7 @@ pub mod header;
 pub mod input;
 mod marks;
 mod palette;
+pub mod placement;
 mod selection;
 pub mod session;
 mod states;
@@ -46,6 +47,9 @@ pub use input::{encode_key, encode_paste};
 pub use palette::{
     BgRun, CellColors, block_cursor_glyph_color, coalesce_bg_runs, resolve_cell_colors,
     resolve_selected_fg,
+};
+pub use placement::{
+    DEFAULT_SIDE_WIDTH, MIN_SIDE_WIDTH, SIDE_STACK_BELOW, TerminalPlacement, popout_background,
 };
 pub use selection::TerminalPrefs;
 pub use session::{

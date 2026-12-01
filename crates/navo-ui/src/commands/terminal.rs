@@ -24,6 +24,11 @@ pub(super) const GROUPS: [Group; 2] = [
                 "terminal.insert_path",
                 "cmd-terminal-insert-path",
             ),
+            (
+                "navo_window::MoveTerminalPlacement",
+                "terminal.move_placement",
+                "cmd-terminal-move-placement",
+            ),
         ],
     },
     Group {

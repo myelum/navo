@@ -38,6 +38,7 @@ gpui_kit::actions!(
         FocusFindResults,
         InsertTerminalPath,
         LeaveWaiting,
+        MoveTerminalPlacement,
         NewTab,
         OpenClipboard,
         OpenKeyMap,

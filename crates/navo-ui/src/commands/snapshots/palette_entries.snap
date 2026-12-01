@@ -1,5 +1,6 @@
 ---
 source: crates/navo-ui/src/commands/tests.rs
+assertion_line: 555
 expression: "lines.join(\"\\n\")"
 ---
 workspace.preview_first | FileList | false
@@ -532,6 +533,7 @@ button_bar_editor.done | ButtonBarEditor | false
 terminal.toggle | global | true
 terminal.sync | global | true
 terminal.insert_path | global | true
+terminal.move_placement | global | true
 terminal.new_session | Terminal | true
 terminal.open_shell_picker | Terminal | true
 terminal.close_session | Terminal | true

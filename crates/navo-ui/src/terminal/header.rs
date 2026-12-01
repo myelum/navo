@@ -9,6 +9,9 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::{Anchor, Entity, Role, anchored, deferred, point};
 use navo_term::ShellSpec;
 
+use super::placement::{
+    PlacementHandler, TerminalPlacement, render_dock_back_button, render_placement_switcher,
+};
 use super::sync_bar::{SyncStatus, render_sync_bar};
 use crate::prelude::*;
 use crate::primitives::popup_menu::{
@@ -46,6 +49,7 @@ pub(crate) struct HeaderModel {
     pub is_focused: bool,
     pub is_two_row: bool,
     pub is_compact: bool,
+    pub placement: TerminalPlacement,
     pub active_summary: SharedString,
     pub sync: SyncStatus,
     pub shells: Vec<ShellSpec>,
@@ -62,6 +66,7 @@ pub(crate) struct HeaderActions {
     pub on_pick_shell: ShellHandler,
     pub on_sync: Callback,
     pub on_find: Callback,
+    pub on_set_placement: PlacementHandler,
     pub on_hide: Callback,
 }
 
@@ -69,17 +74,24 @@ pub(crate) struct HeaderActions {
 pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App) -> AnyElement {
     let t = tokens::current(cx);
     let is_two_row = model.is_two_row;
+    let is_popout = model.placement == TerminalPlacement::Window;
     let summary = model.active_summary.clone();
     let tabs_strip = build_tabs_strip(&model, &actions, t, cx);
     let sync_bar = render_sync_bar(model.sync, model.is_compact, actions.on_sync, cx);
-    let tools = build_tools(actions.on_find, actions.on_hide, t);
+    let tools = build_tools(
+        model.placement,
+        actions.on_find,
+        actions.on_set_placement,
+        actions.on_hide,
+        t,
+    );
 
     let root = div()
         .id("terminal-drawer-header")
         .test_support()
         .flex()
         .flex_none()
-        .rounded_t(t.radii.card)
+        .when(!is_popout, |el| el.rounded_t(t.radii.card))
         .bg(t.colors.background)
         .border_b_1()
         .border_color(t.colors.line);
@@ -370,9 +382,29 @@ fn picker_row(theme: &Theme, props: PickerRowProps) -> AnyElement {
         .into_any_element()
 }
 
-fn build_tools(on_find: Callback, on_hide: Callback, t: &Theme) -> AnyElement {
+fn build_tools(
+    placement: TerminalPlacement,
+    on_find: Callback,
+    on_set_placement: PlacementHandler,
+    on_hide: Callback,
+    t: &Theme,
+) -> AnyElement {
     let find_tip = SharedString::from(navo_l10n::tr("terminal-find-tip"));
     let hide_label = SharedString::from(navo_l10n::tr("terminal-drawer-hide"));
+    let placement_control = if placement == TerminalPlacement::Window {
+        render_dock_back_button(Rc::new(move |window, cx| {
+            on_set_placement(TerminalPlacement::Drawer, window, cx);
+        }))
+    } else {
+        render_placement_switcher(placement, on_set_placement, t)
+    };
+    let hide_button = (placement != TerminalPlacement::Window).then(|| {
+        IconButton::new("terminal-drawer-hide", IconName::ChevronDown, hide_label).on_click(
+            move |_, window, cx| {
+                on_hide(window, cx);
+            },
+        )
+    });
     div()
         .id("terminal-header-tools")
         .test_support()
@@ -387,12 +419,7 @@ fn build_tools(on_find: Callback, on_hide: Callback, t: &Theme) -> AnyElement {
                 },
             ),
         )
-        .child(
-            IconButton::new("terminal-drawer-hide", IconName::ChevronDown, hide_label).on_click(
-                move |_, window, cx| {
-                    on_hide(window, cx);
-                },
-            ),
-        )
+        .child(placement_control)
+        .children(hide_button)
         .into_any_element()
 }

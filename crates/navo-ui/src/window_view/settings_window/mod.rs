@@ -163,7 +163,7 @@ pub(in crate::window_view) fn on() -> bool {
 
 /// Runs `f` on Navo's view inside Navo's own window. `gpui_kit::open_window` wraps the root
 /// in `base::Root`, so the typed handle resolves through the root's content view.
-pub(super) fn update_navo<R>(
+pub(in crate::window_view) fn update_navo<R>(
     main: &WindowHandle<NavoWindow>,
     cx: &mut App,
     f: impl FnOnce(&mut NavoWindow, &mut Window, &mut Context<NavoWindow>) -> R,

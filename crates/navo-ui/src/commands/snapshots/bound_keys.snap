@@ -1,5 +1,6 @@
 ---
 source: crates/navo-ui/src/commands/tests.rs
+assertion_line: 360
 expression: "lines.join(\"\\n\")"
 ---
 activity.act | enter | ActivityStrip
@@ -561,6 +562,7 @@ terminal.copy | ctrl-shift-c | Terminal
 terminal.copy_command_output | ctrl-shift-o | Terminal
 terminal.find | ctrl-shift-f | Terminal
 terminal.insert_path | ctrl-shift-enter | global
+terminal.move_placement | ctrl-shift-m | global
 terminal.new_session | ctrl-shift-t | Terminal
 terminal.next_command | ctrl-down | Terminal
 terminal.next_session | ctrl-tab | Terminal

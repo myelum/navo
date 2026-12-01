@@ -121,6 +121,8 @@ fn default_of(spec: &FieldSpec) -> Value {
         Field::ModifierHints => Value::Pick(2),
         Field::ModifierHintsDelay => Value::Number(400),
         Field::TerminalDrawerHeight => Value::Number(40),
+        Field::TerminalSideWidth => Value::Number(440),
+        Field::TerminalOpacity => Value::Number(100),
         Field::TerminalBell => Value::Pick(1),
         Field::FoldersFirst
         | Field::ModuleAutomotive
@@ -414,6 +416,22 @@ impl Values {
         match self.get(Field::TerminalDrawerHeight) {
             Value::Number(value) => u16::try_from((*value).clamp(10, 90)).unwrap_or(40),
             _ => 40,
+        }
+    }
+
+    /// Returns the saved terminal side-panel width in logical pixels, clamped to `240..=1200`.
+    pub fn terminal_side_width(&self) -> u16 {
+        match self.get(Field::TerminalSideWidth) {
+            Value::Number(value) => u16::try_from((*value).clamp(240, 1200)).unwrap_or(440),
+            _ => 440,
+        }
+    }
+
+    /// Returns the pop-out terminal window opacity percentage, clamped to `30..=100` (default `100`).
+    pub fn terminal_opacity(&self) -> u16 {
+        match self.get(Field::TerminalOpacity) {
+            Value::Number(value) => u16::try_from((*value).clamp(30, 100)).unwrap_or(100),
+            _ => 100,
         }
     }
 

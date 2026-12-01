@@ -1,6 +1,7 @@
 mod blocks;
 mod clipboard;
 mod find;
+mod placement;
 mod review;
 mod sessions;
 mod sync;

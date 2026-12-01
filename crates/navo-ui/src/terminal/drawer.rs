@@ -3,6 +3,7 @@
 
 mod clipboard;
 mod find;
+mod keys;
 mod marks;
 mod view;
 
@@ -11,13 +12,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Bounds, FocusHandle, KeyDownEvent, Keystroke, Pixels, Point, Subscription, Task};
+use gpui_kit::{Bounds, FocusHandle, Pixels, Point, Subscription, Task};
+use navo_term::ShellSpec;
 use navo_term::grid::{DEFAULT_SCROLLBACK, SelectionMode};
-use navo_term::{ShellSpec, Size};
 
 use super::RowCache;
 use super::find::FindState;
-use super::input::is_toggle_shortcut;
+use super::placement::{PlacementHandler, TerminalPlacement};
 use super::selection::{GridLayout, TerminalPrefs, play_bell_sound};
 use super::session::{
     SessionSpawner, SessionState, SpawnOptions, TerminalSession, real_spawner,
@@ -26,6 +27,7 @@ use super::session::{
 pub use super::states::{TerminalOffNotice, title_bar_terminal_button};
 use crate::prelude::*;
 use crate::primitives::popup_menu::{self, PopupMenu};
+use keys::{apply_resize, current_size};
 
 /// Default bottom drawer height as a percentage of the window height.
 pub const DEFAULT_DRAWER_HEIGHT_PCT: u16 = 40;
@@ -121,6 +123,9 @@ pub struct TerminalDrawer {
     measured_dims: Rc<Cell<(u16, u16)>>,
     pending_dims: (u16, u16),
     resize_task: Option<Task<()>>,
+    placement: TerminalPlacement,
+    popout_opacity: u16,
+    on_set_placement: PlacementHandler,
     on_hide: Callback,
     on_empty: Callback,
 }
@@ -198,6 +203,9 @@ impl TerminalDrawer {
             measured_dims: Rc::new(Cell::new((initial.cols, initial.rows))),
             pending_dims: (initial.cols, initial.rows),
             resize_task: None,
+            placement: TerminalPlacement::Drawer,
+            popout_opacity: 100,
+            on_set_placement: Rc::new(|_, _, _| {}),
             on_hide: config.on_hide,
             on_empty: config.on_empty,
         }
@@ -242,6 +250,38 @@ impl TerminalDrawer {
             self.prefs = prefs;
             cx.notify();
         }
+    }
+
+    /// Updates which host placement (`Drawer`, `Side`, or `Window`) currently embeds this view.
+    pub fn set_placement(&mut self, placement: TerminalPlacement, cx: &mut Context<Self>) {
+        if self.placement != placement {
+            self.placement = placement;
+            cx.notify();
+        }
+    }
+
+    /// Updates the pop-out window background opacity percentage (`30..=100`).
+    pub fn set_popout_opacity(&mut self, opacity: u16, cx: &mut Context<Self>) {
+        let clamped = opacity.clamp(30, 100);
+        if self.popout_opacity != clamped {
+            self.popout_opacity = clamped;
+            cx.notify();
+        }
+    }
+
+    /// Registers the callback invoked when the user clicks a placement button or "Dock back".
+    pub fn set_on_placement(
+        &mut self,
+        callback: impl Fn(TerminalPlacement, &mut Window, &mut App) + 'static,
+    ) {
+        self.on_set_placement = Rc::new(callback);
+    }
+
+    /// Returns whether any open terminal session is currently running a live shell process.
+    pub fn has_running_sessions(&self, cx: &App) -> bool {
+        self.sessions
+            .iter()
+            .any(|entry| matches!(entry.entity.read(cx).state(), SessionState::Running))
     }
 
     /// The preferences in force.
@@ -482,61 +522,6 @@ impl TerminalDrawer {
                 .update(cx, |session, cx| apply_resize(session, dims, cx));
         }
     }
-
-    fn handle_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let marks_keys = is_block_shortcut(&event.keystroke) && self.takes_mark_keys(cx);
-        if marks_keys
-            || is_session_shortcut(&event.keystroke)
-            || is_toggle_shortcut(&event.keystroke)
-        {
-            return;
-        }
-        if self.handle_find_key(&event.keystroke, window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if self.find.is_input_focused(window, cx) {
-            return;
-        }
-        let Some(active) = self.active_session() else {
-            return;
-        };
-        match active.read(cx).state() {
-            SessionState::MissingShell(_) => {
-                if is_plain_enter(&event.keystroke) {
-                    self.start_fallback_active(window, cx);
-                    cx.stop_propagation();
-                }
-            }
-            SessionState::Exited(_) => {
-                if is_plain_enter(&event.keystroke) {
-                    self.restart_active(window, cx);
-                    cx.stop_propagation();
-                }
-            }
-            SessionState::Running => self.handle_running_key(&active, event, cx),
-        }
-    }
-
-    fn sync_measured_size(&mut self, cx: &mut Context<Self>) {
-        let dims = self.measured_dims.get();
-        if dims.0 == 0 || dims.1 == 0 || dims == self.pending_dims {
-            return;
-        }
-        self.pending_dims = dims;
-        let Some(session) = self.active_session() else {
-            return;
-        };
-        self.resize_task = Some(cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(RESIZE_DEBOUNCE).await;
-            session.update(cx, |session, cx| apply_resize(session, dims, cx));
-        }));
-    }
 }
 
 fn make_entry(entity: Entity<TerminalSession>, cx: &mut Context<TerminalDrawer>) -> SessionEntry {
@@ -550,57 +535,4 @@ fn make_entry(entity: Entity<TerminalSession>, cx: &mut Context<TerminalDrawer>)
         cache,
         _sub: sub,
     }
-}
-
-fn current_size(measured: &Rc<Cell<(u16, u16)>>) -> Size {
-    let (cols, rows) = measured.get();
-    Size {
-        cols: if cols == 0 { 80 } else { cols },
-        rows: if rows == 0 { 24 } else { rows },
-    }
-}
-
-fn apply_resize(
-    session: &mut TerminalSession,
-    dims: (u16, u16),
-    cx: &mut Context<TerminalSession>,
-) {
-    if session.resize(dims.0, dims.1).is_ok() {
-        cx.notify();
-    }
-}
-
-fn is_plain_enter(keystroke: &Keystroke) -> bool {
-    let m = keystroke.modifiers;
-    keystroke.key == "enter" && !m.control && !m.alt && !m.shift && !m.platform
-}
-
-/// `Ctrl+Up`/`Ctrl+Down`, which belong to the shell unless command marks apply.
-fn is_block_shortcut(keystroke: &Keystroke) -> bool {
-    let m = keystroke.modifiers;
-    m.control
-        && !m.alt
-        && !m.shift
-        && !m.platform
-        && matches!(keystroke.key.as_str(), "up" | "down")
-}
-
-fn is_session_shortcut(keystroke: &Keystroke) -> bool {
-    let m = keystroke.modifiers;
-    if !m.control || m.alt || m.platform {
-        return false;
-    }
-    if keystroke.key == "tab" {
-        return true;
-    }
-    m.shift
-        && (keystroke.key.eq_ignore_ascii_case("t")
-            || keystroke.key.eq_ignore_ascii_case("w")
-            || keystroke.key.eq_ignore_ascii_case("h")
-            || keystroke.key.eq_ignore_ascii_case("c")
-            || keystroke.key.eq_ignore_ascii_case("v")
-            || keystroke.key.eq_ignore_ascii_case("o")
-            || keystroke.key.eq_ignore_ascii_case("f")
-            || keystroke.key == "space"
-            || keystroke.key == "enter")
 }

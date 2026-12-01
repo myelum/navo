@@ -49,6 +49,11 @@ impl Render for NavoWindow {
             .on_action(cx.listener(|view, _: &keys::InsertTerminalPath, _, cx| {
                 view.insert_terminal_path(cx);
             }))
+            .on_action(
+                cx.listener(|view, _: &keys::MoveTerminalPlacement, window, cx| {
+                    view.cycle_terminal_placement(window, cx);
+                }),
+            )
             .on_action(cx.listener(|view, _: &keys::FocusFindResults, window, cx| {
                 view.focus_find_results(window, cx);
             }))

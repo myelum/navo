@@ -275,6 +275,7 @@ impl RenderOnce for TerminalOffNotice {
 /// Builds the title-bar Terminal toggle button shown while `[modules] terminal` is on.
 pub fn title_bar_terminal_button(
     is_open: bool,
+    is_popped_out: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -285,6 +286,11 @@ pub fn title_bar_terminal_button(
     let active_fg = t.colors.accent_text;
     let rest_fg = t.colors.text;
     let hover_bg = t.colors.hover;
+    let glyph = if is_open && is_popped_out {
+        IconName::AppWindow
+    } else {
+        IconName::SquareTerminal
+    };
 
     div()
         .id("title-terminal-button")
@@ -306,7 +312,7 @@ pub fn title_bar_terminal_button(
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .on_click(move |_, window, cx| on_click(window, cx))
         .child(icon(
-            IconName::SquareTerminal,
+            glyph,
             px(HEADER_ICON_SIZE),
             if is_open { active_fg } else { t.colors.muted },
         ))

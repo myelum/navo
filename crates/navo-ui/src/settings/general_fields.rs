@@ -20,7 +20,7 @@ const TERMINAL_BELLS: [Choice; 3] = [
     choice("settings-terminal-bell-sound", "sound"),
 ];
 
-pub(super) const GENERAL: [FieldSpec; 40] = [
+pub(super) const GENERAL: [FieldSpec; 42] = [
     spec(
         (F::Theme, S::Appearance, "appearance.mode"),
         ("Theme", "settings-theme-help"),
@@ -190,6 +190,22 @@ pub(super) const GENERAL: [FieldSpec; 40] = [
         (
             "settings-terminal-drawer-height",
             "settings-terminal-drawer-height-help",
+        ),
+        Control::Number,
+    ),
+    spec(
+        (F::TerminalSideWidth, S::Tools, "terminal.side-width"),
+        (
+            "settings-terminal-side-width",
+            "settings-terminal-side-width-help",
+        ),
+        Control::Number,
+    ),
+    spec(
+        (F::TerminalOpacity, S::Tools, "terminal.opacity"),
+        (
+            "settings-terminal-opacity",
+            "settings-terminal-opacity-help",
         ),
         Control::Number,
     ),

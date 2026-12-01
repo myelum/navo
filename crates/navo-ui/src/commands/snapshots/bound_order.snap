@@ -1,5 +1,6 @@
 ---
 source: crates/navo-ui/src/commands/tests.rs
+assertion_line: 349
 expression: "lines.join(\"\\n\")"
 ---
 [file_list]
@@ -601,6 +602,7 @@ button_bar.focus | ctrl-shift-b | global
 terminal.toggle | ctrl-` | global
 terminal.sync | ctrl-shift-h | global
 terminal.insert_path | ctrl-shift-enter | global
+terminal.move_placement | ctrl-shift-m | global
 find_results.focus | ctrl-shift-j | global
 tab.new | ctrl-t | NavoPane
 pane.drive_menu_first | alt-f1 | NavoPane
