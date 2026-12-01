@@ -25,7 +25,9 @@ fn line_top<S: ByteSource + ?Sized>(frame: &Frame<'_, S>, line: u64) -> Result<u
     };
     match index.line_start(frame.source, line)? {
         Some(start) => Ok(start),
-        None if index.is_done() => Err(format!("There is no line {line}.")),
+        None if index.is_done() && index.scanned() >= frame.source.len() => {
+            Err(format!("There is no line {line}."))
+        }
         None => Err("Not indexed yet.".to_owned()),
     }
 }

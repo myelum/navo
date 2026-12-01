@@ -1,8 +1,10 @@
 use std::mem::size_of;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{ByteSource, TextLayout, read_full, span};
 
 const SCAN_BUF: usize = 64 * 1024;
+const EXTEND_PROGRESS_EVERY: u64 = 8 * 1024 * 1024;
 
 pub const MARK_EVERY: u64 = 1024;
 pub const MARK_BYTES: u64 = 1024 * 1024;
@@ -88,6 +90,48 @@ impl LineIndex {
         self.done = true;
     }
 
+    /// Extends the index by scanning bytes appended past `self.scanned`.
+    ///
+    /// Returns `Ok(false)` when `cancel` is set before reaching the end of `src`.
+    pub fn extend<S: ByteSource + ?Sized>(
+        &mut self,
+        src: &S,
+        cancel: &AtomicBool,
+        progress: &mut dyn FnMut(&Self),
+    ) -> Result<bool, String> {
+        let unit = self.layout.unit();
+        self.done = false;
+        let mut buf = vec![0u8; SCAN_BUF];
+        let mut at = self.scanned;
+        let mut held = 0usize;
+        let mut reported = self.scanned;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(false);
+            }
+            let read = read_full(src, at, &mut buf[held..])?;
+            if read == 0 {
+                break;
+            }
+            at += read as u64;
+            let total = held + read;
+            let whole = total - total % unit;
+            self.feed(&buf[..whole]);
+            buf.copy_within(whole..total, 0);
+            held = total - whole;
+            if self.scanned - reported >= EXTEND_PROGRESS_EVERY {
+                reported = self.scanned;
+                progress(self);
+            }
+        }
+        if held > 0 {
+            self.feed(&buf[..held]);
+        }
+        self.finish();
+        progress(self);
+        Ok(true)
+    }
+
     #[must_use]
     pub fn scanned(&self) -> u64 {
         self.scanned
@@ -130,10 +174,12 @@ impl LineIndex {
         src: &S,
         offset: u64,
     ) -> Result<Option<u64>, String> {
-        let offset = if self.done {
-            offset.min(self.scanned.saturating_sub(1))
-        } else if offset >= self.scanned {
-            return Ok(None);
+        let offset = if offset >= self.scanned {
+            if self.done && self.scanned >= src.len() {
+                self.scanned.saturating_sub(1)
+            } else {
+                return Ok(None);
+            }
         } else {
             offset
         };

@@ -69,7 +69,7 @@ pub fn starts_line<S: ByteSource + ?Sized>(src: &S, offset: u64) -> Result<bool,
 }
 
 fn counted(index: &LineIndex, offset: u64) -> bool {
-    index.is_done() || offset < index.scanned()
+    offset < index.scanned()
 }
 
 pub fn text_lines<S: ByteSource + ?Sized>(

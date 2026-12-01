@@ -174,10 +174,42 @@ impl PagedView {
     }
 
     fn start_index(&mut self, cx: &mut Context<Self>) {
-        if self.kind == PagedKind::Text && self.index_job.is_none() {
+        if self.kind != PagedKind::Text || self.index_job.is_some() {
+            return;
+        }
+        if let Some(index) = &self.index {
+            if index.scanned() < self.source.len() {
+                self.extend_index(cx);
+            }
+            return;
+        }
+        if !self.index_done {
             let source = self.source.clone();
             self.index_job = Some(jobs::start_index(self.index_run.clone(), source, cx));
         }
+    }
+
+    fn extend_index(&mut self, cx: &mut Context<Self>) {
+        if self.kind != PagedKind::Text || self.index_job.is_some() {
+            return;
+        }
+        let len = self.source.len();
+        let unit = self.source.layout().unit() as u64;
+        let Some(base) = self.index.clone() else {
+            self.restart_index(cx);
+            return;
+        };
+        if base.scanned() >= len {
+            return;
+        }
+        if !base.scanned().is_multiple_of(unit) {
+            self.restart_index(cx);
+            return;
+        }
+        self.index_done = false;
+        self.index_failed = false;
+        let source = self.source.clone();
+        self.index_job = Some(jobs::extend_index(base, source, cx));
     }
 
     fn restart_index(&mut self, cx: &mut Context<Self>) {
@@ -196,18 +228,28 @@ impl PagedView {
             IndexMessage::Done(IndexDone {
                 result: Ok(Some(index)),
                 line_count,
+                made_progress,
             }) => {
+                self.index_job = None;
+                let scanned = index.scanned();
                 self.line_count = line_count;
                 self.index = Some(Arc::new(index));
-                self.index_done = true;
-                self.follow_indexed(cx);
+                if made_progress && scanned < self.source.len() {
+                    self.extend_index(cx);
+                } else {
+                    self.index_done = true;
+                    self.follow_indexed(cx);
+                }
             }
             IndexMessage::Done(IndexDone {
                 result: Ok(None), ..
-            }) => {}
+            }) => {
+                self.index_job = None;
+            }
             IndexMessage::Done(IndexDone {
                 result: Err(error), ..
             }) => {
+                self.index_job = None;
                 self.index_failed = true;
                 self.note = Some(error.into());
             }
@@ -330,12 +372,15 @@ impl PagedView {
         self.source_rev += 1;
         self.previews.clear();
         let len = self.source.len();
-        let rewritten = self.source.take_rewritten() || len < self.seen_len;
+        let prev_len = self.seen_len;
+        let rewritten = self.source.take_rewritten() || len < prev_len;
         self.seen_len = len;
         if rewritten {
             self.find.hit = None;
             self.find.anchor = None;
             self.restart_index(cx);
+        } else if len > prev_len {
+            self.extend_index(cx);
         }
         let appended_to = (self.is_following() && !rewritten).then_some(len);
         source_changed(self, appended_to, cx);
@@ -375,6 +420,7 @@ impl PagedView {
         let done = IndexDone {
             result: Ok(Some(index)),
             line_count: None,
+            made_progress: false,
         };
         self.index_message(IndexMessage::Done(done), cx);
     }

@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use navo_core::paging::{Found, LineIndex, Search, find};
@@ -13,6 +14,7 @@ const INDEX_EVERY: Duration = Duration::from_millis(250);
 pub(super) struct IndexDone {
     pub result: Result<Option<LineIndex>, String>,
     pub line_count: Option<u64>,
+    pub made_progress: bool,
 }
 
 pub(super) enum IndexMessage {
@@ -32,7 +34,42 @@ pub(super) fn start_index(run: IndexRun, source: SharedSource, cx: &mut Context<
                 Ok(Some(index)) => index.line_count(&*source).ok(),
                 _ => None,
             };
-            send(IndexMessage::Done(IndexDone { result, line_count }));
+            send(IndexMessage::Done(IndexDone {
+                result,
+                line_count,
+                made_progress: true,
+            }));
+        },
+        PagedView::index_message,
+    )
+}
+
+/// Extends an existing line index incrementally from its last scanned byte offset.
+pub(super) fn extend_index(
+    base: Arc<LineIndex>,
+    source: SharedSource,
+    cx: &mut Context<PagedView>,
+) -> Job {
+    spawn_job(
+        cx,
+        move |cancel, send| {
+            let mut throttle = Throttle::new(INDEX_EVERY);
+            let start = base.scanned();
+            let mut index = (*base).clone();
+            let result = index
+                .extend(&*source, cancel, &mut |snapshot| {
+                    throttle.when_due(|| send(IndexMessage::Snapshot(snapshot.clone())));
+                })
+                .map(|finished| finished.then_some(index));
+            let (line_count, made_progress) = match &result {
+                Ok(Some(index)) => (index.line_count(&*source).ok(), index.scanned() > start),
+                _ => (None, false),
+            };
+            send(IndexMessage::Done(IndexDone {
+                result,
+                line_count,
+                made_progress,
+            }));
         },
         PagedView::index_message,
     )

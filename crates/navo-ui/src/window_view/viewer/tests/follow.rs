@@ -8,7 +8,7 @@ use navo_core::paging::{ByteSource, LineIndex};
 
 use super::find::{line_start, numbered_lines};
 use super::search::{paged_marking, search_for};
-use super::{EDIT_LIMIT, Setup, hooks, paged, redraw, text_of, top, window_with};
+use super::{EDIT_LIMIT, Setup, hooks, label, paged, redraw, text_of, top, window_with};
 use crate::window_view::NavoWindow;
 use crate::window_view::tests::{fake, press, settle, type_in};
 use crate::window_view::viewer::{FileHooks, Head, Kinds, Paged, PagedKind};
@@ -378,4 +378,45 @@ fn alt_f_while_editing_without_edits_stays_in_the_editor(cx: &mut TestAppContext
     press(cx, window, &view, "alt-f");
     assert!(super::has_editor(cx, &view));
     assert_eq!(super::kind(cx, &view), None);
+}
+
+#[gpui_kit::test]
+fn in_place_append_updates_gutter_line_count_and_go_to_line(cx: &mut TestAppContext) {
+    let growing = Growing::default();
+    growing.append(&numbered_lines());
+    growing.changed.store(false, Ordering::Relaxed);
+    let (window, view) = window_with(cx, fake(), growing_hooks(&growing), Kinds::builtin());
+    press(cx, window, &view, "down");
+    press(cx, window, &view, "f3");
+    press(cx, window, &view, "alt-f");
+    redraw(cx, window);
+    assert!(
+        text_of(cx, window, "status-position")
+            .replace(',', "")
+            .ends_with(" of 2000"),
+        "initial count: {}",
+        text_of(cx, window, "status-position")
+    );
+    growing.append(&more_lines(2001));
+    tick(cx, window, &view);
+    tick(cx, window, &view);
+    let pos = text_of(cx, window, "status-position").replace(',', "");
+    assert!(
+        pos.ends_with(" of 2200"),
+        "expected updated line count 2200 after append, got {pos}"
+    );
+    let first_gutter: u64 = label(cx, window, ("paged-line", 0))
+        .parse()
+        .expect("gutter line number");
+    assert!(
+        first_gutter > 2000,
+        "expected gutter line past 2000 at tail after append, got {first_gutter}"
+    );
+    press(cx, window, &view, "ctrl-g");
+    type_in(cx, window, &view, "2150");
+    press(cx, window, &view, "enter");
+    redraw(cx, window);
+    let all = growing.snapshot();
+    assert_eq!(top(cx, &view), line_start(&all, 2150));
+    assert_eq!(label(cx, window, ("paged-line", 0)), "2150");
 }

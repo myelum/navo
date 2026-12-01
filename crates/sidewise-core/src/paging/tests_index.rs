@@ -121,6 +121,38 @@ fn line_number_is_unknown_past_the_scanned_part() {
 }
 
 #[test]
+fn line_number_past_scanned_is_unknown_when_source_grew() {
+    let initial = b"a\nbb\n";
+    let index = indexed(initial);
+    let mut grown = initial.to_vec();
+    grown.extend_from_slice(b"ccc\nddd\n");
+    let src = grown.as_slice();
+    assert_eq!(index.line_number(src, 2).unwrap(), Some(2));
+    assert_eq!(index.line_number(src, initial.len() as u64).unwrap(), None);
+    assert_eq!(
+        index.line_number(src, grown.len() as u64 - 1).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn extend_scans_appended_bytes_and_matches_full_index() {
+    let initial = b"first\nsecond\n";
+    let mut index = indexed(initial);
+    let mut grown = initial.to_vec();
+    grown.extend_from_slice(b"third\nfourth\nfifth\n");
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let finished = index
+        .extend(grown.as_slice(), &cancel, &mut |_| {})
+        .unwrap();
+    assert!(finished);
+    assert_eq!(index, indexed(&grown));
+    assert_eq!(index.line_count(grown.as_slice()).unwrap(), 5);
+    assert_eq!(index.line_start(grown.as_slice(), 4).unwrap(), Some(19));
+    assert_eq!(index.line_number(grown.as_slice(), 19).unwrap(), Some(4));
+}
+
+#[test]
 fn line_start_finds_each_line() {
     let bytes = b"a\nbb\nccc";
     let index = indexed(bytes);
