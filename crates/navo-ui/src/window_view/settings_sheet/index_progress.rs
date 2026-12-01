@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use gpui_kit::{AsyncApp, Task, WeakEntity};
-use navo_index::pipe::{Query, QueryTerm, Request};
+use navo_index::pipe::{Query, QueryTerm, RebuildReply, Request};
 
 use super::{Section, section_of};
 use crate::browser::{FolderTotalsQuery, TotalsState};
@@ -55,6 +55,56 @@ pub(super) fn fetch(
     Some(progress.with_totals(&roots))
 }
 
+/// Result of a manual `QueryTerm::RebuildV1` request from Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RebuildOutcome {
+    Started,
+    Cooldown(u32),
+    AlreadyBuilding,
+    Unavailable,
+}
+
+impl RebuildOutcome {
+    pub(super) fn notice(self) -> SharedString {
+        match self {
+            Self::Started => navo_l10n::tr("settings-index-rebuild-started").into(),
+            Self::Cooldown(seconds) => {
+                navo_l10n::t!("settings-index-rebuild-cooldown", seconds = seconds).into()
+            }
+            Self::AlreadyBuilding => navo_l10n::tr("settings-index-rebuild-already").into(),
+            Self::Unavailable => navo_l10n::tr("settings-index-rebuild-unavailable").into(),
+        }
+    }
+}
+
+/// Sends a one-shot `QueryTerm::RebuildV1` request to the index service.
+/// Older services that reject the unknown request map cleanly to `Unavailable`.
+pub(super) fn request_rebuild(pipe: &PipeQueries, options: &IndexOptions) -> RebuildOutcome {
+    if !matches!(options.mode, IndexMode::Auto | IndexMode::Service) {
+        return RebuildOutcome::Unavailable;
+    }
+    let query = Query {
+        request: Request {
+            terms: vec![QueryTerm::RebuildV1],
+        },
+        generation: 1,
+    };
+    match pipe.query(options.clone(), query, &Cancel::new()) {
+        PipeAnswer::Replied(reply) => match reply.rebuild {
+            Some(RebuildReply { accepted: true, .. }) => RebuildOutcome::Started,
+            Some(RebuildReply {
+                accepted: false,
+                retry_after_s,
+            }) if retry_after_s > 0 => RebuildOutcome::Cooldown(retry_after_s),
+            Some(RebuildReply {
+                accepted: false, ..
+            }) => RebuildOutcome::AlreadyBuilding,
+            None => RebuildOutcome::Unavailable,
+        },
+        PipeAnswer::Silent | PipeAnswer::Absent => RebuildOutcome::Unavailable,
+    }
+}
+
 /// Folder totals for the volume roots, one per root in order; a root that is no valid location
 /// stays unavailable on its own and the others are still asked.
 fn root_totals(totals: &FolderTotalsQuery, roots: &[String]) -> Vec<TotalsState> {
@@ -105,6 +155,24 @@ impl NavoWindow {
 
     pub(super) fn stop_index_progress(&mut self) {
         self.settings.index_poll = None;
+        self.settings.index_rebuild = None;
+    }
+
+    pub(super) fn rebuild_index(&mut self, cx: &mut Context<Self>) {
+        let pipe = self.settings.search.index.pipe.clone();
+        let options = IndexOptions::of(&self.values);
+        self.settings.index_rebuild = Some(cx.spawn(async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move { request_rebuild(&pipe, &options) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.settings.index_rebuild = None;
+                view.settings.notice = None;
+                view.settings.service_notice = Some(outcome.notice());
+                cx.notify();
+            });
+            let _ = Self::poll_index_progress(&this, cx).await;
+        }));
     }
 
     fn receive_index_progress(
@@ -380,6 +448,76 @@ mod tests {
             view.build_summary_text().as_deref(),
             Some("Last full build 3 h ago · 1 build since start")
         );
+    }
+
+    #[test]
+    fn request_rebuild_maps_accepted_cooldown_building_and_old_service_drop() {
+        let (ok_pipe, _) = pipe(Box::new(|query| {
+            assert_eq!(query.request.terms, vec![QueryTerm::RebuildV1]);
+            Ok(Reply {
+                rebuild: Some(RebuildReply {
+                    accepted: true,
+                    retry_after_s: 0,
+                }),
+                ..Reply::default()
+            })
+        }));
+        assert_eq!(
+            request_rebuild(&ok_pipe, &options()),
+            RebuildOutcome::Started
+        );
+
+        let (cool_pipe, _) = pipe(Box::new(|_| {
+            Ok(Reply {
+                rebuild: Some(RebuildReply {
+                    accepted: false,
+                    retry_after_s: 45,
+                }),
+                ..Reply::default()
+            })
+        }));
+        assert_eq!(
+            request_rebuild(&cool_pipe, &options()),
+            RebuildOutcome::Cooldown(45)
+        );
+        assert_eq!(
+            RebuildOutcome::Cooldown(45).notice().as_ref(),
+            "Please wait 45 s before rebuilding again."
+        );
+
+        let (busy_pipe, _) = pipe(Box::new(|_| {
+            Ok(Reply {
+                rebuild: Some(RebuildReply {
+                    accepted: false,
+                    retry_after_s: 0,
+                }),
+                ..Reply::default()
+            })
+        }));
+        assert_eq!(
+            request_rebuild(&busy_pipe, &options()),
+            RebuildOutcome::AlreadyBuilding
+        );
+
+        // Older service drops the pipe on unknown QueryTerm::RebuildV1.
+        let (old_pipe, _) = pipe(Box::new(|_| {
+            Err(PipeError::Io(std::io::ErrorKind::BrokenPipe.into()))
+        }));
+        assert_eq!(
+            request_rebuild(&old_pipe, &options()),
+            RebuildOutcome::Unavailable
+        );
+
+        let (unused_pipe, calls) = pipe(Box::new(|_| Ok(Reply::default())));
+        let walk = IndexOptions {
+            mode: IndexMode::Walk,
+            ..options()
+        };
+        assert_eq!(
+            request_rebuild(&unused_pipe, &walk),
+            RebuildOutcome::Unavailable
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 
     #[test]

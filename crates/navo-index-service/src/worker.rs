@@ -2,12 +2,13 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use navo_index::file;
 use navo_index::ntfs::{Enumeration, NtfsError, NtfsIndex, Volume};
-use navo_index::pipe::CancelToken;
+use navo_index::pipe::{BuildReason, CancelToken};
 
 use super::answer::Shared;
 use super::build_permit::{BUILDS, BuildPermit};
@@ -92,10 +93,8 @@ impl Worker {
                 break;
             }
             let follow_delay = self.pace.next(outcome);
-            wait(
-                cancel,
-                self.rebuilds.take_retry_delay().unwrap_or(follow_delay),
-            );
+            let delay = self.rebuilds.take_retry_delay().unwrap_or(follow_delay);
+            self.wait_for_tick(cancel, delay);
         }
         if let Err(error) = self.save(true) {
             self.error(format!("saving volume index on stop: {error}"));
@@ -112,6 +111,15 @@ impl Worker {
         let Some(volume) = volume else {
             return Ok(());
         };
+        let manual_requested = self
+            .shared
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .manual_rebuild_requested
+            .swap(false, Ordering::AcqRel);
+        if manual_requested {
+            return self.rebuild(volume, Cause::new(BuildReason::Manual), cancel);
+        }
         let now = Instant::now();
         if let Some(reason) = self.rebuilds.verification_due(now)
             && self.verify(volume, reason, cancel)?
@@ -360,17 +368,27 @@ impl Worker {
             clear_failures(&mut state.status.errors, prefix);
         }
     }
-}
 
-/// Waits `delay` before the next tick: none for zero, one park up to 500 ms, else cancellable.
-fn wait(cancel: &CancelToken, delay: Duration) {
-    if delay.is_zero() {
-        return;
+    fn manual_rebuild_pending(&self) -> bool {
+        self.shared
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .manual_rebuild_requested
+            .load(Ordering::Acquire)
     }
-    if delay <= Duration::from_millis(500) {
-        std::thread::park_timeout(delay);
-    } else {
-        super::bind_retry::wait_for_retry(cancel, delay);
+
+    /// Waits `delay` before the next tick, waking early on cancellation or a manual rebuild request.
+    fn wait_for_tick(&self, cancel: &CancelToken, delay: Duration) {
+        if delay.is_zero() || self.manual_rebuild_pending() {
+            return;
+        }
+        let started = Instant::now();
+        while !cancel.is_cancelled() && !self.manual_rebuild_pending() {
+            let Some(remaining) = delay.checked_sub(started.elapsed()) else {
+                break;
+            };
+            std::thread::park_timeout(remaining.min(Duration::from_millis(50)));
+        }
     }
 }
 

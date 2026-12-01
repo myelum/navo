@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -11,11 +11,11 @@ use super::answer_stats::BUSY_REPLIES;
 use super::build_progress::BuildProgress;
 use super::search::SearchIndex;
 
-const READ_WAIT: Duration = Duration::from_millis(20);
+pub(super) const READ_WAIT: Duration = Duration::from_millis(20);
 /// All volumes' read waits end by then: the client drops a reply after `QUERY_TIMEOUT` (200 ms).
-const ANSWER_BUDGET: Duration = Duration::from_millis(120);
+pub(super) const ANSWER_BUDGET: Duration = Duration::from_millis(120);
 const READ_POLL: Duration = Duration::from_millis(1);
-const UPDATING: u8 = 100;
+pub(super) const UPDATING: u8 = 100;
 /// Journal lag above 1 MiB marks a volume as `Behind` in `StatusV2`.
 const LAG_BEHIND_BYTES: u64 = 1024 * 1024;
 
@@ -56,6 +56,10 @@ pub(super) struct State {
     pub(super) build_cursor: Arc<AtomicU64>,
     /// Tracks pass 1 -> pass 2 percentage for the running full build.
     pub(super) build_progress: Mutex<BuildProgress>,
+    /// Set by `QueryTerm::RebuildV1` and consumed by the volume worker on its next tick.
+    pub(super) manual_rebuild_requested: AtomicBool,
+    /// When the last manual rebuild request was accepted, used for cooldown rate limiting.
+    pub(super) last_manual_rebuild: Option<Instant>,
 }
 
 pub(super) type Shared = Arc<RwLock<State>>;
@@ -96,6 +100,9 @@ fn answer_with(
     }
     if request.wants_memory() {
         return super::memory::answer(volumes);
+    }
+    if request.wants_rebuild() {
+        return super::manual_rebuild::answer(volumes, Instant::now());
     }
     let mut reply = Reply::default();
     let wants_v2 = request.wants_status_v2();
@@ -620,5 +627,24 @@ mod tests {
             .status_detail
             .expect("StatusV2 must populate detail");
         assert_eq!(stale_detail[0].state, pipe::VolumeState::Stale);
+    }
+
+    #[test]
+    fn rebuild_v1_schedules_once_and_rate_limits_repeat_requests() {
+        let volume = building_volume();
+        let request = Request {
+            terms: vec![pipe::QueryTerm::RebuildV1],
+        };
+        let first = answer(std::slice::from_ref(&volume), &request, &CancelToken::new());
+        assert_eq!(
+            first.rebuild,
+            Some(pipe::RebuildReply {
+                accepted: true,
+                retry_after_s: 0,
+            })
+        );
+        let repeat = answer(std::slice::from_ref(&volume), &request, &CancelToken::new());
+        let repeat_reply = repeat.rebuild.expect("RebuildV1 must return RebuildReply");
+        assert!(!repeat_reply.accepted);
     }
 }

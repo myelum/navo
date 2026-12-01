@@ -270,6 +270,15 @@ fn write_reply(pipe: &impl Transport, generation: u64, mut reply: Reply) -> Resu
     if let Some(report) = reply.memory {
         return pipe.write_response(&Response::MemoryV1 { generation, report }, deadline);
     }
+    if let Some(rebuild) = reply.rebuild {
+        return pipe.write_response(
+            &Response::RebuildV1 {
+                generation,
+                reply: rebuild,
+            },
+            deadline,
+        );
+    }
     let hits = prepare_hits(generation, &mut reply)?;
     let deadline = Instant::now() + QUERY_TIMEOUT;
     pipe.write_response(&hits, deadline)?;
@@ -452,6 +461,7 @@ mod tests {
                 | Response::MemoryV1 { generation, .. }
                 | Response::StatusV1 { generation, .. }
                 | Response::StatusV2 { generation, .. }
+                | Response::RebuildV1 { generation, .. }
                 | Response::VersionV1 { generation, .. } => *generation,
             };
             self.written

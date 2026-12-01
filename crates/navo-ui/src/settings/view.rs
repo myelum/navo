@@ -456,7 +456,7 @@ pub(super) fn content(
                 .into_iter()
                 .collect(),
             Line::Fold(fold) => vec![super::fold::fold_line(look, fold)],
-            Line::Progress => index_page::progress_block(t, look.index),
+            Line::Progress => index_page::progress_block(t, look.index, send),
             Line::Service => search_page::service_block(t, *look.page, send),
             Line::History => search_page::history_block(t, *look.page, send),
             Line::Shortcut(spec) => vec![shortcut_line(look, &shortcut_rows, spec)],

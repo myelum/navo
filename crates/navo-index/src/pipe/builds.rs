@@ -15,15 +15,18 @@ pub enum BuildReason {
     UnresolvedChanges = 5,
     /// A journal batch failed to apply, so the live index may be half-updated.
     ApplyFailed = 6,
+    /// User-triggered rebuild requested over the index pipe.
+    Manual = 7,
 }
 
-const REASONS: [(BuildReason, &str); 6] = [
+const REASONS: [(BuildReason, &str); 7] = [
     (BuildReason::SnapshotMissing, "snapshot_missing"),
     (BuildReason::SnapshotInvalid, "snapshot_invalid"),
     (BuildReason::SnapshotStale, "snapshot_stale"),
     (BuildReason::JournalReset, "journal_reset"),
     (BuildReason::UnresolvedChanges, "unresolved_changes"),
     (BuildReason::ApplyFailed, "apply_failed"),
+    (BuildReason::Manual, "manual"),
 ];
 
 impl BuildReason {

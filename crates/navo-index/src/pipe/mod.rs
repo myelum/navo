@@ -56,8 +56,8 @@ pub enum PipeError {
 }
 
 pub use frames::{
-    FolderTotals, FolderTotalsReply, Hit, MemoryPart, MemoryReport, Query, QueryTerm, Reply,
-    Request, Response, SIZES_UNKNOWN_PREFIX, Status, VolumeMemory, VolumeStatus,
+    FolderTotals, FolderTotalsReply, Hit, MemoryPart, MemoryReport, Query, QueryTerm, RebuildReply,
+    Reply, Request, Response, SIZES_UNKNOWN_PREFIX, Status, VolumeMemory, VolumeStatus,
 };
 pub use memory::Part;
 pub use status_v2::{VolumeDetail, VolumeState};
@@ -73,6 +73,10 @@ impl Request {
         }
     }
 
+    pub fn wants_rebuild(&self) -> bool {
+        matches!(self.terms.as_slice(), [QueryTerm::RebuildV1])
+    }
+
     fn within_limits(&self) -> bool {
         if let Some(paths) = self.folder_paths() {
             return folder_paths_within_limits(paths);
@@ -81,6 +85,7 @@ impl Request {
             || self.wants_status()
             || self.wants_status_v2()
             || self.wants_version()
+            || self.wants_rebuild()
         {
             return true;
         }
@@ -91,7 +96,8 @@ impl Request {
                 | QueryTerm::MemoryV1
                 | QueryTerm::StatusV1
                 | QueryTerm::StatusV2
-                | QueryTerm::VersionV1 => false,
+                | QueryTerm::VersionV1
+                | QueryTerm::RebuildV1 => false,
                 QueryTerm::Ext(extensions) => {
                     extensions.len() <= 1024
                         && extensions.iter().map(String::len).sum::<usize>()
@@ -113,7 +119,8 @@ impl Request {
                     | QueryTerm::MemoryV1
                     | QueryTerm::StatusV1
                     | QueryTerm::StatusV2
-                    | QueryTerm::VersionV1 => return None,
+                    | QueryTerm::VersionV1
+                    | QueryTerm::RebuildV1 => return None,
                 })
             })
             .collect()
@@ -258,6 +265,18 @@ fn accept(
             }));
         }
         Response::StatusV2 {
+            generation: old, ..
+        } if old < generation => {}
+        Response::RebuildV1 {
+            generation: found,
+            reply,
+        } if found == generation => {
+            return Ok(Some(Reply {
+                rebuild: Some(reply),
+                ..Reply::default()
+            }));
+        }
+        Response::RebuildV1 {
             generation: old, ..
         } if old < generation => {}
         _ => return Err(PipeError::InvalidResponse),
@@ -411,6 +430,8 @@ fn accept_sessions(
     }
 }
 
+#[cfg(test)]
+mod rebuild_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 #[cfg(test)]

@@ -157,6 +157,7 @@ pub enum SheetEvent {
     CancelRollback,
     ConfirmRollback(SharedString),
     ClearHistory,
+    RebuildIndex,
     InstallService,
     RemoveService,
     ConfirmDisableTerminal,

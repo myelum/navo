@@ -5,10 +5,12 @@ use gpui_kit::base::TestSupportExt;
 
 use super::index_progress::{IndexProgress, IndexState, Split, VolumeProgress};
 use super::search_page::{heading, row};
+use super::{Handler, SheetEvent};
 use crate::prelude::*;
+use crate::primitives::Button;
 use crate::tokens::Theme;
 
-pub(super) const PROGRESS_WORDS: &str = "index progress building updating ready volume drives ntfs files folders percent memory service";
+pub(super) const PROGRESS_WORDS: &str = "index progress building updating ready behind stale rebuild volume drives ntfs files folders percent memory service";
 
 const DOT: f32 = 8.;
 const BAR: f32 = 6.;
@@ -65,7 +67,19 @@ fn count_text(entries: u64, split: Option<Split>) -> String {
     }
 }
 
-fn state_row(t: &Theme, progress: &IndexProgress) -> AnyElement {
+fn rebuild_button(progress: &IndexProgress, send: Option<&Handler>) -> Button {
+    let send = send.cloned();
+    Button::new(
+        "settings-index-rebuild",
+        navo_l10n::tr("settings-index-rebuild-now"),
+    )
+    .disabled(!progress.can_rebuild())
+    .when_some(send, |button, send| {
+        button.on_click(move |_, window, cx| send(&SheetEvent::RebuildIndex, window, cx))
+    })
+}
+
+fn state_row(t: &Theme, progress: &IndexProgress, send: Option<&Handler>) -> AnyElement {
     let state = progress.state();
     let chip_text = progress.chip_text();
     let chip = state_chip(t, state, chip_text.clone())
@@ -81,6 +95,7 @@ fn state_row(t: &Theme, progress: &IndexProgress) -> AnyElement {
     if progress.is_reachable {
         let counts = count_text(progress.entries(), progress.split());
         controls.push(muted(t, counts).into_any_element());
+        controls.push(rebuild_button(progress, send).into_any_element());
     }
     row(
         t,
@@ -219,8 +234,15 @@ fn volume_row(t: &Theme, index: usize, volume: &VolumeProgress) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn progress_block(t: &Theme, progress: &IndexProgress) -> Vec<AnyElement> {
-    let mut block = vec![heading(t, "settings-index-heading"), state_row(t, progress)];
+pub(super) fn progress_block(
+    t: &Theme,
+    progress: &IndexProgress,
+    send: Option<&Handler>,
+) -> Vec<AnyElement> {
+    let mut block = vec![
+        heading(t, "settings-index-heading"),
+        state_row(t, progress, send),
+    ];
     if progress.is_reachable {
         block.push(drives_row(t, progress));
     }
@@ -237,6 +259,9 @@ pub(super) fn progress_block(t: &Theme, progress: &IndexProgress) -> Vec<AnyElem
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{Context, Render, Role, TestAppContext, Window};
     use navo_index::pipe::{Status, VolumeDetail, VolumeState, VolumeStatus};
@@ -246,6 +271,7 @@ mod tests {
 
     struct Host {
         progress: IndexProgress,
+        send: Option<Handler>,
     }
 
     impl Render for Host {
@@ -254,7 +280,7 @@ mod tests {
             div()
                 .flex()
                 .flex_col()
-                .children(progress_block(t, &self.progress))
+                .children(progress_block(t, &self.progress, self.send.as_ref()))
         }
     }
 
@@ -262,7 +288,10 @@ mod tests {
         cx: &mut TestAppContext,
         progress: IndexProgress,
     ) -> (String, Option<String>) {
-        let (window, _) = open(cx, |_, _| Host { progress });
+        let (window, _) = open(cx, |_, _| Host {
+            progress,
+            send: None,
+        });
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             let chip = window
@@ -382,5 +411,80 @@ mod tests {
             assert_eq!(label, expected_chip);
             assert_eq!(last_build.as_deref(), expected_last);
         }
+    }
+
+    #[gpui_kit::test]
+    fn rebuild_now_button_renders_and_respects_building_state(cx: &mut TestAppContext) {
+        let ready = IndexProgress::of(
+            Some(&Status {
+                volumes: vec![VolumeStatus {
+                    root: "C:".into(),
+                    entries: 10,
+                    ..VolumeStatus::default()
+                }],
+            }),
+            None,
+        );
+        let events: Rc<RefCell<Vec<SheetEvent>>> = Rc::new(RefCell::new(Vec::new()));
+        let seen = events.clone();
+        let send: Handler = Rc::new(move |event, _, _| seen.borrow_mut().push(event.clone()));
+        let (window, _) = open(cx, |_, _| Host {
+            progress: ready,
+            send: Some(send),
+        });
+        let button_center = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let button = window
+                    .try_find("settings-index-rebuild")
+                    .expect("Rebuild now button must render when reachable");
+                assert_eq!(button.role(), Some(Role::Button));
+                assert_eq!(button.label(), Some("Rebuild now"));
+                assert_ne!(button.disabled(), Some(true));
+                button.bounds().center()
+            })
+            .expect("render ready host");
+        crate::test_pointer::dispatch(
+            cx,
+            window,
+            crate::test_pointer::down(
+                gpui_kit::MouseButton::Left,
+                button_center,
+                gpui_kit::Modifiers::none(),
+            ),
+        );
+        crate::test_pointer::dispatch(
+            cx,
+            window,
+            crate::test_pointer::up(
+                gpui_kit::MouseButton::Left,
+                button_center,
+                gpui_kit::Modifiers::none(),
+            ),
+        );
+        assert_eq!(*events.borrow(), vec![SheetEvent::RebuildIndex]);
+
+        let building = IndexProgress::of(
+            Some(&Status {
+                volumes: vec![VolumeStatus {
+                    root: "C:".into(),
+                    progress: Some(25),
+                    ..VolumeStatus::default()
+                }],
+            }),
+            None,
+        );
+        let (window, _) = open(cx, |_, _| Host {
+            progress: building,
+            send: None,
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let button = window
+                .try_find("settings-index-rebuild")
+                .expect("Rebuild now button must render while building");
+            assert_eq!(button.disabled(), Some(true));
+        })
+        .expect("render building host");
     }
 }

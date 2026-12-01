@@ -58,6 +58,7 @@ pub enum QueryTerm {
     StatusV1,
     VersionV1,
     StatusV2,
+    RebuildV1,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,6 +142,18 @@ pub enum Response {
         status: Status,
         detail: Vec<super::VolumeDetail>,
     },
+    RebuildV1 {
+        generation: u64,
+        reply: RebuildReply,
+    },
+}
+
+/// Service reply to a `QueryTerm::RebuildV1` request.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RebuildReply {
+    pub accepted: bool,
+    /// Seconds to wait before another manual rebuild is accepted; 0 when accepted or already building.
+    pub retry_after_s: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +200,7 @@ pub struct VolumeMemory {
 pub struct Reply {
     pub totals: Option<FolderTotalsReply>,
     pub memory: Option<MemoryReport>,
+    pub rebuild: Option<RebuildReply>,
     pub hits: Vec<Hit>,
     pub status: Status,
     pub status_detail: Option<Vec<super::VolumeDetail>>,

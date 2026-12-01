@@ -267,6 +267,12 @@ impl IndexProgress {
         build_summary(total_builds, latest_age)
     }
 
+    /// Whether the user can request a manual rebuild right now.
+    #[must_use]
+    pub fn can_rebuild(&self) -> bool {
+        self.is_reachable && !self.volumes.is_empty() && self.state() != IndexState::Building
+    }
+
     /// The first volume that is not ready, the one the service works on now.
     #[must_use]
     pub fn current(&self) -> Option<&VolumeProgress> {

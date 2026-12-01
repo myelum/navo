@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::frames::{FolderTotalsReply, Hit, MemoryReport, Response, Status, VolumeStatus};
+use super::frames::{
+    FolderTotalsReply, Hit, MemoryReport, RebuildReply, Response, Status, VolumeStatus,
+};
 
 /// Per-volume index health reported by `Response::StatusV2`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -119,6 +121,10 @@ pub(super) enum WireResponse {
         status: Status,
         detail: Vec<VolumeDetail>,
     },
+    RebuildV1 {
+        generation: u64,
+        reply: RebuildReply,
+    },
 }
 
 impl TryFrom<WireResponse> for Response {
@@ -164,6 +170,9 @@ impl TryFrom<WireResponse> for Response {
                     status,
                     detail,
                 })
+            }
+            WireResponse::RebuildV1 { generation, reply } => {
+                Ok(Self::RebuildV1 { generation, reply })
             }
         }
     }

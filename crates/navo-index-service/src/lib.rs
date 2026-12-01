@@ -62,6 +62,8 @@ mod journal_create;
 #[cfg(any(windows, test))]
 mod lifecycle;
 #[cfg(any(windows, test))]
+mod manual_rebuild;
+#[cfg(any(windows, test))]
 mod memory;
 #[cfg(windows)]
 #[path = "ownership/windows.rs"]
