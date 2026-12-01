@@ -103,7 +103,7 @@ impl EditorView {
     }
 
     fn say(&mut self, note: &'static str, cx: &mut Context<Self>) {
-        self.note = Some(note.into());
+        self.set_note(note);
         cx.notify();
     }
 
@@ -126,7 +126,7 @@ impl EditorView {
         };
         let needle = self.needle(&text);
         if let Err(error) = toggle_mark(self, needle, colour, cx) {
-            self.note = Some(error.into());
+            self.set_note(error);
             cx.notify();
         }
     }

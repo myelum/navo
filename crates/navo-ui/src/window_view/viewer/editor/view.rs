@@ -2,9 +2,9 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::input::{Editor, MovePageDown};
 use gpui_kit::{Role, Stateful};
 
-use super::EditorView;
 use super::find::FilterAction;
 use super::overlay::{OverlayLook, overlay};
+use super::{EditorNote, EditorView};
 use crate::format;
 use crate::prelude::*;
 use crate::tokens::{self, Theme};
@@ -79,10 +79,17 @@ impl EditorView {
     }
 
     fn message(&self, window: &Window, cx: &App) -> Option<SharedString> {
-        if self.is_preview_focused(window, cx) {
-            return self.preview_status(cx).or_else(|| self.note.clone());
+        if self.is_overwrite_armed() {
+            return Some(super::save::CHANGED_WARNING.into());
         }
-        self.note.clone().or_else(|| self.preview_status(cx))
+        let note = match &self.note {
+            Some(EditorNote::Text(text)) => Some(text.clone()),
+            _ => None,
+        };
+        if self.is_preview_focused(window, cx) {
+            return self.preview_status(cx).or(note);
+        }
+        note.or_else(|| self.preview_status(cx))
     }
 
     fn header(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {

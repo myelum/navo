@@ -4,6 +4,7 @@ use std::time::Duration;
 use gpui_kit::{Entity, TestAppContext};
 use navo_core::marks::{Bookmarks, MarkSet};
 
+use super::menu::run_item;
 use super::search::{editor_view, search_for};
 use super::{editor_of, editor_text, press_only, redraw, text_of, window_with};
 use crate::window_view::NavoWindow;
@@ -192,4 +193,107 @@ fn bookmarks_set_before_an_edit_never_reload_at_shifted_text(cx: &mut TestAppCon
     settle(cx, &view);
     assert_eq!(editor_text(cx, &view), "zero one\ntwo\nthree\n");
     assert!(editor_bookmarks(cx, &view).is_empty());
+}
+
+/// Opens `a.txt` in edit mode, types `x`, mutates the file on disk, and runs `Ctrl+S` once so
+/// the "Changed on disk" warning is showing.
+fn open_changed_on_disk(
+    cx: &mut TestAppContext,
+) -> (gpui_kit::AnyWindowHandle, Entity<NavoWindow>, Shared) {
+    let disk = Shared::new(Mutex::new(Disk {
+        text: "hello\n".to_owned(),
+        stamp: 1,
+        ..Disk::default()
+    }));
+    let (window, view) = window_with(cx, fake(), disk_hooks(&disk), Kinds::builtin());
+    press(cx, window, &view, "down");
+    press(cx, window, &view, "f3");
+    press(cx, window, &view, "ctrl-e");
+    type_in(cx, window, &view, "x");
+    {
+        let mut disk = disk.lock().expect("disk");
+        (disk.text, disk.stamp) = ("theirs\n".to_owned(), 7);
+    }
+    press(cx, window, &view, "ctrl-s");
+    redraw(cx, window);
+    assert!(text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+    assert_eq!(disk.lock().expect("disk").writes, 0);
+    (window, view, disk)
+}
+
+#[gpui_kit::test]
+fn changing_save_as_encoding_disarms_a_pending_overwrite(cx: &mut TestAppContext) {
+    let (window, view, disk) = open_changed_on_disk(cx);
+    press(cx, window, &view, "ctrl-shift-e");
+    run_item(cx, window, "Save as Windows-1252");
+    settle(cx, &view);
+    redraw(cx, window);
+    assert!(!text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+    press(cx, window, &view, "ctrl-s");
+    redraw(cx, window);
+    assert_eq!(
+        disk.lock().expect("disk").writes,
+        0,
+        "Ctrl+S must re-warn instead of silently overwriting after save-as encoding change"
+    );
+    assert_eq!(disk.lock().expect("disk").text, "theirs\n");
+    assert!(text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+    press(cx, window, &view, "ctrl-s");
+    assert_eq!(
+        disk.lock().expect("disk").writes,
+        1,
+        "second Ctrl+S while warning is visible confirms overwrite"
+    );
+}
+
+#[gpui_kit::test]
+fn reencoding_warning_disarms_a_pending_overwrite(cx: &mut TestAppContext) {
+    let (window, view, disk) = open_changed_on_disk(cx);
+    press(cx, window, &view, "ctrl-shift-e");
+    run_item(cx, window, "Windows-1251");
+    settle(cx, &view);
+    redraw(cx, window);
+    assert!(text_of(cx, window, "viewer-message").contains("Unsaved changes"));
+    press(cx, window, &view, "ctrl-s");
+    redraw(cx, window);
+    assert_eq!(
+        disk.lock().expect("disk").writes,
+        0,
+        "Ctrl+S must re-warn instead of silently overwriting after encoding warning"
+    );
+    assert_eq!(disk.lock().expect("disk").text, "theirs\n");
+    assert!(text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+    press(cx, window, &view, "ctrl-s");
+    assert_eq!(disk.lock().expect("disk").writes, 1);
+}
+
+#[gpui_kit::test]
+fn escape_warning_disarms_a_pending_overwrite(cx: &mut TestAppContext) {
+    let (window, view, disk) = open_changed_on_disk(cx);
+    press(cx, window, &view, "escape");
+    redraw(cx, window);
+    assert!(viewer_open(cx, &view));
+    assert!(text_of(cx, window, "viewer-message").contains("Unsaved changes"));
+    press(cx, window, &view, "ctrl-s");
+    redraw(cx, window);
+    assert_eq!(
+        disk.lock().expect("disk").writes,
+        0,
+        "Ctrl+S must re-warn instead of silently overwriting after Esc warning"
+    );
+    assert_eq!(disk.lock().expect("disk").text, "theirs\n");
+    assert!(text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+    press(cx, window, &view, "escape");
+    redraw(cx, window);
+    assert!(
+        viewer_open(cx, &view),
+        "Esc after Ctrl+S warns again rather than immediately discarding"
+    );
+    assert!(text_of(cx, window, "viewer-message").contains("Unsaved changes"));
+    press(cx, window, &view, "ctrl-s");
+    redraw(cx, window);
+    assert_eq!(disk.lock().expect("disk").writes, 0);
+    assert!(text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+    press(cx, window, &view, "ctrl-s");
+    assert_eq!(disk.lock().expect("disk").writes, 1);
 }

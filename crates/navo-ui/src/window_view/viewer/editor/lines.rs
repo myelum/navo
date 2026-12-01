@@ -74,7 +74,7 @@ impl EditorView {
         let line = self.cursor_row(cx) + 1;
         let text = format!("{}:{line}", self.host.location.as_str());
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        self.note = Some(format!("Copied {text}").into());
+        self.set_note(format!("Copied {text}"));
         cx.notify();
     }
 }

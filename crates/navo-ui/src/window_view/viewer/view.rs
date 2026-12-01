@@ -137,7 +137,11 @@ impl NavoWindow {
     }
 
     fn save_viewer(&mut self, cx: &mut Context<Self>) {
-        if let Some(body) = self.viewer.as_ref().and_then(|viewer| viewer.body.as_ref()) {
+        let Some(viewer) = self.viewer.as_mut() else {
+            return;
+        };
+        viewer.disarm();
+        if let Some(body) = viewer.body.as_ref() {
             body.save(cx);
         }
     }

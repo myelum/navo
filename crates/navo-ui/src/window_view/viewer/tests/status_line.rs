@@ -488,3 +488,79 @@ fn the_line_stays_while_the_file_is_read_again(cx: &mut TestAppContext) {
     redraw(cx, window);
     assert_eq!(places(cx, window), before);
 }
+
+#[gpui_kit::test]
+fn cursor_position_is_cached_across_renders_and_invalidates_on_move_or_edit(
+    cx: &mut TestAppContext,
+) {
+    let (window, view, _) = open_disk(cx, "one\ntwo\n");
+    let computes = |cx: &mut TestAppContext| {
+        super::search::editor_view(cx, &view)
+            .read_with(cx, |editor, _| editor.cursor_position_computes())
+    };
+    assert_eq!(text_of(cx, window, "status-position"), "Ln 1, Col 1");
+    let after_open = computes(cx);
+    assert!(after_open >= 1);
+    for _ in 0..5 {
+        redraw(cx, window);
+    }
+    assert_eq!(
+        computes(cx),
+        after_open,
+        "repeated renders at the same revision and cursor offset must reuse the cached position"
+    );
+    press(cx, window, &view, "down");
+    press(cx, window, &view, "right");
+    redraw(cx, window);
+    assert_eq!(text_of(cx, window, "status-position"), "Ln 2, Col 2");
+    let after_move = computes(cx);
+    assert!(
+        after_move > after_open,
+        "moving the cursor must invalidate the cached position"
+    );
+    for _ in 0..3 {
+        redraw(cx, window);
+    }
+    assert_eq!(computes(cx), after_move);
+    press(cx, window, &view, "ctrl-e");
+    // Type a multibyte char before the cursor, then move back to test revision invalidation.
+    type_in(cx, window, &view, "é");
+    redraw(cx, window);
+    assert_eq!(text_of(cx, window, "status-position"), "Ln 2, Col 3");
+    let after_edit = computes(cx);
+    assert!(
+        after_edit > after_move,
+        "editing text must invalidate the cached position"
+    );
+    // Replace the entire text with different content while keeping cursor offset 0 (same offset,
+    // new revision) and verify cache invalidates on revision change too.
+    let editor = editor_of(cx, &view).expect("editor");
+    let offset_before = editor.read_with(cx, |state, _| state.cursor());
+    assert!(offset_before > 0);
+    // Move to byte offset 2 ("on"), render to populate cache at offset 2, then replace "on" with
+    // "é" (same 2 bytes, cursor stays at byte offset 2 -> col changes from 3 to 2!).
+    editor.update(cx, |state, cx| state.set_selected_range(2..2, cx));
+    redraw(cx, window);
+    assert_eq!(text_of(cx, window, "status-position"), "Ln 1, Col 3");
+    let at_offset_two = computes(cx);
+    cx.update_window(window, |_, window, cx| {
+        editor.update(cx, |state, cx| {
+            state.set_selected_range(0..2, cx);
+            state.replace("é", window, cx);
+        });
+    })
+    .expect("window");
+    settle(cx, &view);
+    redraw(cx, window);
+    assert_eq!(
+        editor.read_with(cx, |state, _| state.cursor()),
+        2,
+        "cursor byte offset stayed 2 after replacing 2 ASCII bytes with 2-byte UTF-8"
+    );
+    assert_eq!(
+        text_of(cx, window, "status-position"),
+        "Ln 1, Col 2",
+        "column must update even when cursor byte offset stays the same"
+    );
+    assert!(computes(cx) > at_offset_two);
+}

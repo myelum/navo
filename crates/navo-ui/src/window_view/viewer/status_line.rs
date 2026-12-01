@@ -170,12 +170,18 @@ impl NavoWindow {
 
     /// A click on "Unsaved": saves, but never confirms a pending "changed on disk" overwrite.
     fn save_by_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(body) = self.viewer.as_ref().and_then(|viewer| viewer.body.as_ref()) else {
+        let Some(viewer) = self.viewer.as_mut() else {
+            return;
+        };
+        let Some(body) = viewer.body.as_ref() else {
             return;
         };
         window.focus(&body.focus_handle(cx), cx);
         if !body.repeat_overwrite_warning(cx) {
-            body.save(cx);
+            viewer.disarm();
+            if let Some(body) = viewer.body.as_ref() {
+                body.save(cx);
+            }
         }
     }
 

@@ -263,7 +263,7 @@ impl ViewerBody for EditorBody {
     fn status(&self, cx: &App) -> Option<Status> {
         let view = self.0.read(cx);
         let state = view.editor.read(cx);
-        let cursor = state.cursor_position();
+        let position = view.cursor_position(cx);
         let (crlf, mixed) = view.save_as.endings_for(view.crlf, view.ends.clone());
         let line_ends = match mixed {
             Some(_) => "viewer-status-mixed",
@@ -272,7 +272,7 @@ impl ViewerBody for EditorBody {
         };
         let facts = EditorFacts {
             problems: view.lint.counts(),
-            position: (cursor.line + 1, cursor.character + 1),
+            position,
             line_ends: navo_l10n::tr(line_ends).into(),
             encoding: view.encoding,
             language: shown_name(&state.language_name()),
@@ -308,7 +308,7 @@ impl ViewerBody for EditorBody {
 
     fn set_note(&self, note: SharedString, cx: &mut App) {
         self.0.update(cx, |view, cx| {
-            view.note = Some(note);
+            view.set_note(note);
             cx.notify();
         });
     }

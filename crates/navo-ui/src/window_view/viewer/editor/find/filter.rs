@@ -172,7 +172,7 @@ impl EditorView {
         if self.find.bar.is_some() {
             return self.set_find_error(Some(note.as_str()), cx);
         }
-        self.note = Some(note.into());
+        self.set_note(note);
         cx.notify();
     }
 
@@ -206,7 +206,7 @@ impl EditorView {
     /// Clears the bar's error and shows `note` in the header.
     fn note_filter(&mut self, note: String, cx: &mut Context<Self>) {
         self.set_find_error(None, cx);
-        self.note = Some(note.into());
+        self.set_note(note);
         cx.notify();
     }
 }

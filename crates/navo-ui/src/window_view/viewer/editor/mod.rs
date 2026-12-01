@@ -10,6 +10,7 @@ pub(super) mod run_probe;
 mod save;
 mod view;
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use gpui_kit::base::input::Rope;
@@ -41,6 +42,53 @@ use preview::Split;
 /// Largest file (bytes) soft-wrapped in the editor; larger files skip eager full-file shaping.
 const SOFT_WRAP_LIMIT: usize = 256 * 1024;
 
+/// Header note for the editor. A pending "changed on disk" overwrite confirmation lives here
+/// rather than in a separate flag, so clearing or replacing the visible warning always disarms it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum EditorNote {
+    ConfirmOverwrite,
+    Text(SharedString),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CursorKey {
+    revision: u64,
+    offset: usize,
+    len: usize,
+}
+
+#[derive(Clone, Copy)]
+struct CachedCursor {
+    key: CursorKey,
+    position: (u32, u32),
+}
+
+/// Single-entry cache for the 1-based `(line, column)` shown in the F3 status line.
+/// Keyed by `(text revision, cursor byte offset, text byte length)` so repeated renders at the
+/// same text and cursor stay O(1) instead of scanning chars from line start per frame.
+#[derive(Default)]
+struct CursorCache {
+    entry: Cell<Option<CachedCursor>>,
+    #[cfg(test)]
+    computes: Cell<usize>,
+}
+
+impl CursorCache {
+    /// Returns the cached 1-based `(line, column)` for `key`, or computes and stores it on a miss.
+    fn get_or_compute(&self, key: CursorKey, compute: impl FnOnce() -> (u32, u32)) -> (u32, u32) {
+        if let Some(cached) = self.entry.get()
+            && cached.key == key
+        {
+            return cached.position;
+        }
+        let position = compute();
+        self.entry.set(Some(CachedCursor { key, position }));
+        #[cfg(test)]
+        self.computes.set(self.computes.get() + 1);
+        position
+    }
+}
+
 pub(super) struct EditorView {
     host: Host,
     editor: Entity<EditorState>,
@@ -57,9 +105,8 @@ pub(super) struct EditorView {
     /// The text differs from the file on disk; a pending conversion alone leaves it false.
     edited: bool,
     revision: u64,
-    overwrite: bool,
     saving: Option<Task<()>>,
-    note: Option<SharedString>,
+    note: Option<EditorNote>,
     find: EditorFind,
     go_to: Option<lines::GoToBar>,
     marking: Marking,
@@ -74,6 +121,7 @@ pub(super) struct EditorView {
     recount: Option<Task<()>>,
     split: Option<Split>,
     lint: Lint,
+    cursor_cache: CursorCache,
     _changes: Subscription,
 }
 
@@ -169,7 +217,9 @@ impl EditorView {
             .ends
             .as_deref()
             .map(|ends| Rope::from_str(&ends.crlf_marks(&file.text)));
-        let note = file.read_only.then(|| read_only_note(&file));
+        let note = file
+            .read_only
+            .then(|| EditorNote::Text(read_only_note(&file)));
         let lint = Lint::for_location(&host.location);
         let text = std::mem::take(&mut file.text);
         let editor = cx.new(|cx| read_only_state(text, &highlight, can_wrap, window, cx));
@@ -195,7 +245,6 @@ impl EditorView {
             dirty: false,
             edited: false,
             revision: 0,
-            overwrite: false,
             saving: None,
             note,
             find: EditorFind::default(),
@@ -211,6 +260,7 @@ impl EditorView {
             recount: None,
             split,
             lint,
+            cursor_cache: CursorCache::default(),
             _changes: changes,
         };
         attach_memory(&mut view, link, cx);
@@ -270,13 +320,46 @@ impl EditorView {
         self.decorations.get_ranges(cx)
     }
 
+    /// Replaces the header note with plain text, disarming any pending overwrite confirmation.
+    pub(super) fn set_note(&mut self, note: impl Into<SharedString>) {
+        self.note = Some(EditorNote::Text(note.into()));
+    }
+
+    /// Clears the header note, disarming any pending overwrite confirmation.
+    pub(super) fn clear_note(&mut self) {
+        self.note = None;
+    }
+
+    /// True while the "changed on disk" overwrite confirmation warning is visibly armed.
+    pub(super) fn is_overwrite_armed(&self) -> bool {
+        matches!(self.note, Some(EditorNote::ConfirmOverwrite))
+    }
+
+    /// Returns the cursor's 1-based `(line, column)`, cached by `(revision, offset, len)`.
+    pub(super) fn cursor_position(&self, cx: &App) -> (u32, u32) {
+        let state = self.editor.read(cx);
+        let key = CursorKey {
+            revision: self.revision,
+            offset: state.cursor(),
+            len: state.text().len(),
+        };
+        self.cursor_cache.get_or_compute(key, || {
+            let cursor = state.cursor_position();
+            (cursor.line + 1, cursor.character + 1)
+        })
+    }
+
+    #[cfg(test)]
+    pub(in crate::window_view::viewer) fn cursor_position_computes(&self) -> usize {
+        self.cursor_cache.computes.get()
+    }
+
     fn text_changed(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         self.edited = true;
         self.revision += 1;
         self.marking.freeze_bookmarks();
-        self.overwrite = false;
-        self.note = None;
+        self.clear_note();
         self.text_edited(cx);
         self.preview_edited(cx);
         self.lint_edited(cx);
@@ -296,5 +379,30 @@ impl EditorView {
             cx.notify();
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CursorCache, CursorKey};
+
+    #[test]
+    fn cursor_cache_hits_same_key_and_invalidates_on_revision_offset_or_len() {
+        let cache = CursorCache::default();
+        let key = |revision, offset, len| CursorKey {
+            revision,
+            offset,
+            len,
+        };
+        assert_eq!(cache.get_or_compute(key(0, 4, 10), || (1, 5)), (1, 5));
+        assert_eq!(cache.computes.get(), 1);
+        assert_eq!(cache.get_or_compute(key(0, 4, 10), || (9, 9)), (1, 5));
+        assert_eq!(cache.computes.get(), 1);
+        assert_eq!(cache.get_or_compute(key(0, 5, 10), || (1, 6)), (1, 6));
+        assert_eq!(cache.computes.get(), 2);
+        assert_eq!(cache.get_or_compute(key(1, 5, 10), || (2, 1)), (2, 1));
+        assert_eq!(cache.computes.get(), 3);
+        assert_eq!(cache.get_or_compute(key(1, 5, 11), || (2, 2)), (2, 2));
+        assert_eq!(cache.computes.get(), 4);
     }
 }

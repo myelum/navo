@@ -7,7 +7,7 @@ use std::sync::Arc;
 use navo_core::encoding::{EncodeError, TextEncoding};
 use navo_core::line_ends::LineEnds;
 
-use super::EditorView;
+use super::{EditorNote, EditorView};
 use crate::prelude::*;
 use crate::window_view::viewer::search::memory::restamp;
 use crate::window_view::viewer::{
@@ -15,7 +15,8 @@ use crate::window_view::viewer::{
 };
 
 const SAVING: &str = "Saving…";
-const CHANGED_WARNING: &str = "Changed on disk since it was opened. Ctrl+S again overwrites it.";
+pub(super) const CHANGED_WARNING: &str =
+    "Changed on disk since it was opened. Ctrl+S again overwrites it.";
 
 struct SaveJob {
     location: Location,
@@ -52,12 +53,15 @@ impl EditorView {
             crlf,
             encoding: plan.encoding_for(self.encoding),
             ends,
-            expected: if self.overwrite { None } else { self.stamp },
+            expected: if self.is_overwrite_armed() {
+                None
+            } else {
+                self.stamp
+            },
         };
         let hooks = self.host.hooks.clone();
         let revision = self.revision;
-        self.overwrite = false;
-        self.note = Some(SAVING.into());
+        self.set_note(SAVING);
         let (sender, receiver) = futures::channel::oneshot::channel();
         cx.background_spawn(async move {
             let _ = sender.send(job.write(&hooks));
@@ -72,13 +76,13 @@ impl EditorView {
         cx.notify();
     }
 
-    /// While an overwrite waits for its second Ctrl+S, shows the warning again and says so.
+    /// While an overwrite waits for its second Ctrl+S, keeps the warning visible and says so.
     pub(super) fn repeat_overwrite_warning(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.overwrite {
-            self.note = Some(CHANGED_WARNING.into());
+        let armed = self.is_overwrite_armed();
+        if armed {
             cx.notify();
         }
-        self.overwrite
+        armed
     }
 
     /// Applies the result of the save started at `revision` with conversion `plan`.
@@ -101,22 +105,22 @@ impl EditorView {
                 self.dirty = self.revision != revision;
                 self.edited = self.dirty;
                 // The status line says "Saved"; the header only drops the progress note.
-                self.note = None;
+                self.clear_note();
                 if let Some(stamp) = stamp.filter(|_| self.persists) {
                     restamp(self, stamp, cx);
                 }
             }
             Err(SaveError::Changed) => {
-                self.overwrite = true;
-                self.note = Some(CHANGED_WARNING.into());
+                self.note = Some(EditorNote::ConfirmOverwrite);
             }
-            Err(SaveError::Failed(error)) => self.note = Some(error.into()),
+            Err(SaveError::Failed(error)) => self.set_note(error),
             Err(SaveError::Encode(EncodeError::Unmappable { line, character })) => {
                 let character = character.to_string();
-                self.note = Some(
-                    navo_l10n::t!("viewer-save-unmappable", character = character, line = line)
-                        .into(),
-                );
+                self.set_note(navo_l10n::t!(
+                    "viewer-save-unmappable",
+                    character = character,
+                    line = line
+                ));
             }
         }
         (self.host.on_saved)(cx);
@@ -145,7 +149,7 @@ impl EditorView {
         self.revision += 1;
         if !plan.is_conversion() {
             self.dirty = self.edited;
-            self.note = None;
+            self.clear_note();
             cx.notify();
             return;
         }
@@ -156,8 +160,11 @@ impl EditorView {
             LineEnding::Crlf => "crlf",
         };
         let name = plan.encoding_for(self.encoding).label();
-        self.note =
-            Some(navo_l10n::t!("viewer-save-as-pending", name = name, endings = endings).into());
+        self.set_note(navo_l10n::t!(
+            "viewer-save-as-pending",
+            name = name,
+            endings = endings
+        ));
         cx.notify();
     }
 }
