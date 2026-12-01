@@ -20,6 +20,7 @@ mod modes;
 mod open;
 mod press_cost;
 mod user;
+mod viewer;
 
 struct Fixed(Vec<Hit>);
 

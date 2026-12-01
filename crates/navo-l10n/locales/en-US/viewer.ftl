@@ -369,3 +369,18 @@ viewer-draft-restore = Restore
 viewer-draft-discard = Discard
 viewer-draft-restore-tooltip = Restore unsaved draft (Alt+Shift+R)
 viewer-draft-discard-tooltip = Discard unsaved draft (Alt+Shift+D)
+editor-transform-edit-first = This command changes the text. Ctrl+E edits first.
+editor-codec-invalid = Could not decode at byte { $at }: { $reason }.
+editor-codec-not-utf8 = Decoded bytes are not valid UTF-8.
+editor-invisible-none = No invisible characters found.
+editor-invisible-found = { $count ->
+    [one] 1 invisible character ({ $kind } on line { $line }).
+   *[other] { $count } invisible characters (first: { $kind } on line { $line }).
+}
+editor-invisible-zero-width = zero-width character
+editor-invisible-bidi = bidi mark
+editor-invisible-bom = mid-file BOM
+editor-invisible-nbsp = non-breaking space
+editor-invisible-smart-quote = smart quote
+editor-format-unsupported = Formatting supports JSON, TOML, and XML files.
+editor-format-error = Cannot format: line { $line }: { $message }

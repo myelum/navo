@@ -34,6 +34,11 @@ impl Lint {
         (self.errors, self.warnings)
     }
 
+    /// The structured lint kind of the open file, if any.
+    pub(super) fn kind(&self) -> Option<LintKind> {
+        self.kind
+    }
+
     /// The lint state for the file at `location`; no kind (and no linting) for other extensions.
     pub(super) fn for_location(location: &Location) -> Self {
         let name = location

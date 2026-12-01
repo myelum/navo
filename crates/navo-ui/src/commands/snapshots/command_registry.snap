@@ -316,6 +316,32 @@ editor.copy_matching_lines | Copy matching lines | Editor
 editor.bookmark_matching_lines | Bookmark matching lines | Editor
 editor.restore_draft | Restore unsaved draft | Editor
 editor.discard_draft | Discard unsaved draft | Editor
+editor.sort_lines | Sort lines (A–Z) | Editor
+editor.sort_lines_descending | Sort lines (Z–A) | Editor
+editor.sort_lines_natural | Sort lines (natural) | Editor
+editor.sort_lines_length | Sort lines by length | Editor
+editor.reverse_lines | Reverse lines | Editor
+editor.dedup_lines | Remove duplicate lines | Editor
+editor.join_lines | Join lines | Editor
+editor.trim_trailing | Trim trailing whitespace | Editor
+editor.case_lower | Convert to lowercase | Editor
+editor.case_upper | Convert to UPPERCASE | Editor
+editor.case_title | Convert to Title Case | Editor
+editor.case_sentence | Convert to Sentence case | Editor
+editor.case_snake | Convert to snake_case | Editor
+editor.case_camel | Convert to camelCase | Editor
+editor.case_pascal | Convert to PascalCase | Editor
+editor.case_kebab | Convert to kebab-case | Editor
+editor.encode_base | Encode Base64 | Editor
+editor.decode_base | Decode Base64 | Editor
+editor.url_encode | Encode URL | Editor
+editor.url_decode | Decode URL | Editor
+editor.json_escape | Escape JSON string | Editor
+editor.json_unescape | Unescape JSON string | Editor
+editor.scan_invisible | Scan invisible characters | Editor
+editor.format_document | Format document | Editor
+editor.convert_eol_lf | Convert line endings to LF | Editor
+editor.convert_eol_crlf | Convert line endings to CRLF | Editor
 editor.leave_preview | Leave Markdown preview | MarkdownPreview
 find.older_search | Older search | ViewerFind
 find.newer_search | Newer search | ViewerFind

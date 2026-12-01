@@ -466,6 +466,15 @@ impl NavoWindow {
         let editor = body.as_any().downcast_ref::<editor::EditorBody>()?;
         Some(editor.editor(cx).read(cx).cursor_position().line)
     }
+
+    pub(in crate::window_view) fn viewer_editor(
+        &self,
+        cx: &App,
+    ) -> Option<Entity<gpui_kit::component::input::EditorState>> {
+        let body = self.viewer.as_ref()?.body.as_ref()?;
+        let editor = body.as_any().downcast_ref::<editor::EditorBody>()?;
+        Some(editor.editor(cx))
+    }
 }
 
 #[cfg(test)]

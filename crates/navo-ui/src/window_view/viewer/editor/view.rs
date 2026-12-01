@@ -308,8 +308,8 @@ impl Render for EditorView {
         let root = div().id("editor-view").key_context(EDITOR_CONTEXT);
         let root = Self::lint_keys(Self::find_keys(root, cx), cx);
         let root = Self::edit_keys(Self::filter_keys(root, cx), cx);
-        let root = Self::draft_keys(Self::list_keys(root, cx), cx);
-        Self::preview_keys(root, cx)
+        let root = Self::transform_keys(Self::draft_keys(root, cx), cx);
+        Self::preview_keys(Self::list_keys(root, cx), cx)
             .flex()
             .flex_col()
             .flex_1()

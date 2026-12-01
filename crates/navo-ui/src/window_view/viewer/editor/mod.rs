@@ -10,6 +10,7 @@ mod preview;
 #[cfg(test)]
 pub(super) mod run_probe;
 mod save;
+mod transforms;
 mod view;
 
 use std::cell::Cell;

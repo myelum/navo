@@ -244,7 +244,7 @@ fn swap_blocks(
 }
 
 /// Replaces `span` with `next` as one undoable edit and sets the final selection to `final_sel`.
-fn apply_single_edit(
+pub(super) fn apply_single_edit(
     state: &mut EditorState,
     span: Range<usize>,
     next: String,
