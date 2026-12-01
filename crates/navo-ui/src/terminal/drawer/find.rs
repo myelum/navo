@@ -2,16 +2,24 @@
 //! [`TerminalDrawer`] (NV13i).
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::{Focusable, KeyDownEvent, Keystroke};
 
-use super::super::find::{FindBarActions, FindBarModel, render_find_bar};
+use navo_term::grid::GridMetrics;
+
+use super::super::find::{
+    FindBarActions, FindBarModel, FindResults, MAX_FIND_MATCHES, ScanTarget, render_find_bar, scan,
+};
 use super::super::sync_bar::SYNC_COMPACT_WIDTH;
 use super::TerminalDrawer;
 use crate::prelude::*;
 use crate::primitives::text_field_state;
 use crate::tokens;
+
+/// Output-driven rescans start at most this often, so streaming output never stalls the UI.
+const RESCAN_DELAY: Duration = Duration::from_millis(150);
 
 impl TerminalDrawer {
     /// Opens (or re-focuses) the scrollback find bar (`Ctrl+Shift+F` or header search button).
@@ -34,8 +42,11 @@ impl TerminalDrawer {
             );
             self.find.set_input(input, sub);
         }
+        let was_open = self.find.is_open();
         self.find.open();
-        self.sync_find_for_active(true, cx);
+        if !was_open {
+            self.restart_find(true, cx);
+        }
         if let Some(input) = self.find.input().cloned() {
             let focus = input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
@@ -58,11 +69,9 @@ impl TerminalDrawer {
         if !self.find.is_open() {
             return;
         }
-        self.sync_find_for_active(false, cx);
-        if let Some(line) = self.find.step(forward)
-            && let Some(active) = self.active_session()
-        {
-            active.update(cx, |session, cx| session.scroll_line_into_view(line, cx));
+        self.refresh_find(cx);
+        if let Some(line) = self.find.step(forward) {
+            self.show_find_line(line, cx);
         }
         cx.notify();
     }
@@ -73,7 +82,7 @@ impl TerminalDrawer {
             return;
         }
         self.find.toggle_case();
-        self.sync_find_for_active(true, cx);
+        self.restart_find(true, cx);
         cx.notify();
     }
 
@@ -83,28 +92,98 @@ impl TerminalDrawer {
             return;
         }
         self.find.toggle_regex();
-        self.sync_find_for_active(true, cx);
+        self.restart_find(true, cx);
         cx.notify();
     }
 
     pub(super) fn on_find_query_changed(&mut self, query: String, cx: &mut Context<Self>) {
         if self.find.set_query(query) {
-            self.sync_find_for_active(true, cx);
+            self.restart_find(true, cx);
             cx.notify();
         }
     }
 
-    /// Refreshes cached scrollback matches for the active session when its revision or query changed.
-    pub(super) fn sync_find_for_active(&mut self, scroll_to_match: bool, cx: &mut Context<Self>) {
+    /// Drops the shown results and scans at once: new query, options or session.
+    pub(super) fn restart_find(&mut self, scroll_to_match: bool, cx: &mut Context<Self>) {
         if !self.find.is_open() {
             return;
         }
-        let Some(active) = self.active_session() else {
+        self.find.reset();
+        self.start_find_scan(scroll_to_match, cx);
+    }
+
+    /// Rescans shortly after the grid changed (output or resize). A scan already on its way is
+    /// left to finish, so continuous output cannot starve it.
+    pub(super) fn refresh_find(&mut self, cx: &mut Context<Self>) {
+        if !self.find.is_open() || self.find.is_busy() || self.find.regex().is_none() {
+            return;
+        }
+        let Some(target) = self.find_target(cx) else {
             return;
         };
-        let target_line = self.find.sync(active.read(cx));
-        if scroll_to_match && let Some(line) = target_line {
-            active.update(cx, |session, cx| session.scroll_line_into_view(line, cx));
+        if self.find.covers(target) {
+            return;
+        }
+        self.find.set_throttle(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(RESCAN_DELAY).await;
+            let _ = this.update(cx, |drawer, cx| drawer.start_find_scan(false, cx));
+        }));
+    }
+
+    fn find_target(&self, cx: &App) -> Option<ScanTarget> {
+        let active = self.active_session()?;
+        let session = active.read(cx);
+        Some(ScanTarget {
+            session_id: session.id(),
+            revision: session.grid_revision(),
+        })
+    }
+
+    /// Searches the active session's scrollback on a background thread.
+    fn start_find_scan(&mut self, scroll_to_match: bool, cx: &mut Context<Self>) {
+        let (Some(regex), Some(target), Some(active)) = (
+            self.find.regex(),
+            self.find_target(cx),
+            self.active_session(),
+        ) else {
+            return;
+        };
+        let grid = active.read(cx).grid_handle();
+        let ticket = self.find.begin_scan(target);
+        let generation = ticket.generation;
+        let job = cx
+            .background_spawn(async move { scan(&grid, &regex, MAX_FIND_MATCHES, &ticket.cancel) });
+        self.find.set_scan_task(cx.spawn(async move |this, cx| {
+            let results = job.await;
+            let _ = this.update(cx, |drawer, cx| {
+                drawer.finish_find_scan(generation, results, scroll_to_match, cx);
+            });
+        }));
+    }
+
+    fn finish_find_scan(
+        &mut self,
+        generation: u64,
+        results: Option<FindResults>,
+        scroll_to_match: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.find.apply(generation, results) {
+            return;
+        }
+        if scroll_to_match && let Some(line) = self.find.active_line() {
+            self.show_find_line(line, cx);
+        }
+        // The grid may have moved on (output, resize) while scanning.
+        self.refresh_find(cx);
+        cx.notify();
+    }
+
+    fn show_find_line(&self, line: usize, cx: &mut Context<Self>) {
+        if let Some(active) = self.active_session() {
+            active.update(cx, |session, cx| {
+                session.scroll_stable_line_into_view(line, cx)
+            });
         }
     }
 
@@ -141,6 +220,7 @@ impl TerminalDrawer {
 
     pub(super) fn find_bar_layer(
         &self,
+        metrics: &GridMetrics,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -165,9 +245,9 @@ impl TerminalDrawer {
                 input,
                 match_case: self.find.match_case(),
                 use_regex: self.find.use_regex(),
-                count_text: self.find.count_text(),
+                count_text: self.find.count_text(metrics),
                 error: self.find.error(),
-                has_matches: !self.find.match_lines().is_empty(),
+                has_matches: !self.find.match_lines(metrics).is_empty(),
                 is_compact: width < SYNC_COMPACT_WIDTH,
             },
             FindBarActions {

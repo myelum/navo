@@ -16,6 +16,19 @@ pub trait Backend: Send {
     fn resize(&mut self, size: Size) -> Result<(), TermError>;
 }
 
+/// A cursor position in stable line numbers (see [`crate::grid::GridMetrics`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Anchor {
+    pub line: usize,
+    pub col: usize,
+    /// Last row of the soft-wrapped logical line the cursor is on.
+    pub logical_end: usize,
+    /// Lines evicted from the scrollback so far.
+    pub origin: usize,
+    pub epoch: u64,
+    pub alt_screen: bool,
+}
+
 /// Receives a backend's output on its sink thread. Calls arrive in order; `exited` comes
 /// last, once, after all output.
 pub trait Sink: Send + Sync {
@@ -23,15 +36,10 @@ pub trait Sink: Send + Sync {
     fn output(&self, bytes: &[u8]);
     /// The process ended; `code` is `None` when the exit status could not be read.
     fn exited(&self, code: Option<u32>);
-    /// Monotonic grid line (`history_size + cursor_row`) right after the latest `output` call,
-    /// used to anchor OSC 133 marks for command blocks; `None` when the sink has no grid.
-    fn cursor_line(&self) -> Option<usize> {
+    /// Where the cursor is right after the latest `output` call, in stable line numbers, used
+    /// to anchor OSC 133 marks for command blocks; `None` when the sink has no grid.
+    fn anchor(&self) -> Option<Anchor> {
         None
-    }
-    /// Absolute `(line, col)` of the cursor right after the latest `output` call; defaults to
-    /// `(cursor_line, 0)` when a sink only overrides `cursor_line`.
-    fn cursor_pos(&self) -> Option<(usize, usize)> {
-        self.cursor_line().map(|line| (line, 0))
     }
     /// Attaches a non-blocking PTY reply sender for terminal query responses (DA1, DSR, OSC 10/11).
     /// Replies bypass user input tracking so protocol handshakes never mark the prompt as typed.

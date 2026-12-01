@@ -4,8 +4,10 @@
 
 use alacritty_terminal::vte::{Params, Parser, Perform};
 
-/// Maximum command text length retained from `133;C` for display in `SyncWait::Running`.
+/// Maximum command text length shown in `SyncWait::Running` and kept on marks.
 pub(crate) const MAX_COMMAND_LEN: usize = 256;
+/// Longest command kept whole for "Copy command"; a longer one is not kept at all.
+pub(crate) const MAX_FULL_COMMAND: usize = 16 * 1024;
 
 /// One completed OSC 133 event extracted from PTY output.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -165,7 +167,10 @@ fn parse_command(params: &[&[u8]]) -> Option<String> {
         _ => None,
     })?;
     let text = std::str::from_utf8(raw).ok()?;
-    sanitize_command(text)
+    if text.len() > MAX_FULL_COMMAND {
+        return None;
+    }
+    sanitize_command(text, MAX_FULL_COMMAND)
 }
 
 fn parse_exit_code(params: &[&[u8]]) -> Option<i32> {
@@ -180,13 +185,13 @@ fn parse_exit_code(params: &[&[u8]]) -> Option<i32> {
 }
 
 /// Strips control characters, trims whitespace and caps length on a UTF-8 char boundary.
-pub(crate) fn sanitize_command(text: &str) -> Option<String> {
+pub(crate) fn sanitize_command(text: &str, cap: usize) -> Option<String> {
     let mut out = String::new();
     for ch in text.trim().chars() {
         if ch.is_control() {
             continue;
         }
-        if out.len().saturating_add(ch.len_utf8()) > MAX_COMMAND_LEN {
+        if out.len().saturating_add(ch.len_utf8()) > cap {
             break;
         }
         out.push(ch);

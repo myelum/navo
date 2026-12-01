@@ -113,6 +113,8 @@ pub struct TerminalDrawer {
     hovered_block: Option<u64>,
     toast: Option<SharedString>,
     toast_task: Option<Task<()>>,
+    /// The running "Copy output" read.
+    copy_task: Option<Task<()>>,
     ruler_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     find: FindState,
     measured_width: Rc<Cell<Option<Pixels>>>,
@@ -189,6 +191,7 @@ impl TerminalDrawer {
             hovered_block: None,
             toast: None,
             toast_task: None,
+            copy_task: None,
             ruler_bounds: Rc::new(Cell::new(None)),
             find: FindState::default(),
             measured_width: Rc::new(Cell::new(None)),
@@ -239,6 +242,12 @@ impl TerminalDrawer {
             self.prefs = prefs;
             cx.notify();
         }
+    }
+
+    /// The preferences in force.
+    #[cfg(test)]
+    pub(crate) fn prefs(&self) -> &TerminalPrefs {
+        &self.prefs
     }
 
     /// Overrides the bell sound callback (used in headless tests to assert sound-mode triggers).
@@ -359,7 +368,7 @@ impl TerminalDrawer {
         }
         self.active = index;
         self.reset_block_selection();
-        self.sync_find_for_active(false, cx);
+        self.restart_find(false, cx);
         if let Some(entry) = self.sessions.get(index) {
             entry
                 .entity
@@ -407,7 +416,7 @@ impl TerminalDrawer {
             self.active = self.active.saturating_sub(1).min(self.sessions.len() - 1);
         }
         self.reset_block_selection();
-        self.sync_find_for_active(false, cx);
+        self.restart_find(false, cx);
         self.apply_current_dims_to_active(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -456,7 +465,7 @@ impl TerminalDrawer {
         self.sessions.push(entry);
         self.active = self.sessions.len() - 1;
         self.reset_block_selection();
-        self.sync_find_for_active(false, cx);
+        self.restart_find(false, cx);
         self.apply_current_dims_to_active(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -480,7 +489,11 @@ impl TerminalDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if is_session_shortcut(&event.keystroke) || is_toggle_shortcut(&event.keystroke) {
+        let marks_keys = is_block_shortcut(&event.keystroke) && self.takes_mark_keys(cx);
+        if marks_keys
+            || is_session_shortcut(&event.keystroke)
+            || is_toggle_shortcut(&event.keystroke)
+        {
             return;
         }
         if self.handle_find_key(&event.keystroke, window, cx) {
@@ -562,15 +575,22 @@ fn is_plain_enter(keystroke: &Keystroke) -> bool {
     keystroke.key == "enter" && !m.control && !m.alt && !m.shift && !m.platform
 }
 
+/// `Ctrl+Up`/`Ctrl+Down`, which belong to the shell unless command marks apply.
+fn is_block_shortcut(keystroke: &Keystroke) -> bool {
+    let m = keystroke.modifiers;
+    m.control
+        && !m.alt
+        && !m.shift
+        && !m.platform
+        && matches!(keystroke.key.as_str(), "up" | "down")
+}
+
 fn is_session_shortcut(keystroke: &Keystroke) -> bool {
     let m = keystroke.modifiers;
     if !m.control || m.alt || m.platform {
         return false;
     }
     if keystroke.key == "tab" {
-        return true;
-    }
-    if !m.shift && matches!(keystroke.key.as_str(), "up" | "down") {
         return true;
     }
     m.shift

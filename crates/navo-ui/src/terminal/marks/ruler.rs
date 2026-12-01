@@ -22,6 +22,8 @@ pub(crate) type LineHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RulerTickKind {
     Command,
+    /// A command whose exit status the shell did not report.
+    Unknown,
     Failed,
     FindHit,
 }
@@ -29,7 +31,7 @@ pub(crate) enum RulerTickKind {
 impl RulerTickKind {
     fn priority(self) -> u8 {
         match self {
-            Self::Command => 1,
+            Self::Command | Self::Unknown => 1,
             Self::Failed => 2,
             Self::FindHit => 3,
         }
@@ -40,13 +42,16 @@ impl RulerTickKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RulerTick {
     pub kind: RulerTickKind,
+    /// Retained position, `0` = oldest line.
     pub abs_line: usize,
 }
 
-/// Collects and buckets overview ruler ticks for commands, failures, and find matches.
+/// Collects and buckets overview ruler ticks for commands, failures, and find matches, turning
+/// their stable lines into retained positions by subtracting `origin`.
 pub(crate) fn collect_ruler_ticks(
     blocks: &[CommandBlock],
     find_lines: &[usize],
+    origin: usize,
     total_lines: usize,
 ) -> Vec<RulerTick> {
     let span = total_lines.max(1);
@@ -56,16 +61,17 @@ pub(crate) fn collect_ruler_ticks(
             CommandBlockState::IdlePrompt => continue,
             CommandBlockState::Failed(_) => RulerTickKind::Failed,
             CommandBlockState::Ok | CommandBlockState::Running => RulerTickKind::Command,
+            CommandBlockState::Unknown => RulerTickKind::Unknown,
         };
         raw.push(RulerTick {
             kind,
-            abs_line: block.prompt_line.min(span - 1),
+            abs_line: block.prompt_line.saturating_sub(origin).min(span - 1),
         });
     }
     for &line in find_lines {
         raw.push(RulerTick {
             kind: RulerTickKind::FindHit,
-            abs_line: line.min(span - 1),
+            abs_line: line.saturating_sub(origin).min(span - 1),
         });
     }
     if raw.len() <= MAX_RULER_TICKS {
@@ -114,11 +120,12 @@ pub(crate) fn render_ruler(model: RulerModel<'_>, on_jump: LineHandler, cx: &App
     let jump_track = Rc::clone(&on_jump);
     let total_lines = model.total_lines;
 
+    let labels = TickLabels::resolve();
     let tick_elements: Vec<AnyElement> = model
         .ticks
         .iter()
         .enumerate()
-        .map(|(idx, &tick)| ruler_tick(idx, tick, span, Rc::clone(&on_jump), t))
+        .map(|(idx, &tick)| ruler_tick(idx, tick, span, Rc::clone(&on_jump), (&labels, t)))
         .collect();
 
     div()
@@ -164,39 +171,42 @@ pub(crate) fn render_ruler(model: RulerModel<'_>, on_jump: LineHandler, cx: &App
         .into_any_element()
 }
 
+/// Tick names, looked up once per frame rather than once per tick.
+struct TickLabels {
+    command: SharedString,
+    failed: SharedString,
+    find: SharedString,
+}
+
+impl TickLabels {
+    fn resolve() -> Self {
+        Self {
+            command: navo_l10n::tr("terminal-ruler-tick-command").into(),
+            failed: navo_l10n::tr("terminal-ruler-tick-failed").into(),
+            find: navo_l10n::tr("terminal-ruler-tick-find").into(),
+        }
+    }
+}
+
 fn ruler_tick(
     index: usize,
     tick: RulerTick,
     span: usize,
     on_jump: LineHandler,
-    t: &Theme,
+    (labels, t): (&TickLabels, &Theme),
 ) -> AnyElement {
     let frac = (tick.abs_line as f32 / span as f32).clamp(0.0, 0.98);
     let (color, height, left_inset, label) = match tick.kind {
-        RulerTickKind::Command => (
-            t.terminal.mark_ok,
-            TICK_NORMAL_H,
-            2.0,
-            navo_l10n::tr("terminal-ruler-tick-command"),
-        ),
-        RulerTickKind::Failed => (
-            t.terminal.mark_fail,
-            TICK_FAIL_H,
-            2.0,
-            navo_l10n::tr("terminal-ruler-tick-failed"),
-        ),
-        RulerTickKind::FindHit => (
-            t.terminal.find_current,
-            TICK_NORMAL_H,
-            4.0,
-            navo_l10n::tr("terminal-ruler-tick-find"),
-        ),
+        RulerTickKind::Command => (t.terminal.mark_ok, TICK_NORMAL_H, 2.0, &labels.command),
+        RulerTickKind::Unknown => (t.terminal.mark_run, TICK_NORMAL_H, 2.0, &labels.command),
+        RulerTickKind::Failed => (t.terminal.mark_fail, TICK_FAIL_H, 2.0, &labels.failed),
+        RulerTickKind::FindHit => (t.terminal.find_current, TICK_NORMAL_H, 4.0, &labels.find),
     };
     let line = tick.abs_line;
     div()
         .id(("terminal-ruler-tick", index))
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .test_support()
         .absolute()
         .left(px(left_inset))

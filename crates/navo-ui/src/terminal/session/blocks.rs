@@ -1,17 +1,81 @@
-//! Command-block queries and scrollback viewport navigation for [`TerminalSession`].
+//! Command-block queries and scrollback viewport navigation for [`TerminalSession`]. Blocks use
+//! stable line numbers (see [`GridMetrics`]); viewport positions count from the oldest retained
+//! line.
+
+use std::ops::{Deref, Range};
+use std::sync::Arc;
 
 use gpui_kit::Context;
-use navo_term::{CommandBlock, PromptState};
+use navo_term::grid::{ExtractedText, Grid, GridMetrics};
+use navo_term::{BlockSet, CommandBlock, PromptState};
 
 use super::TerminalSession;
 
+/// Most bytes "Copy output" puts on the clipboard.
+const COPY_OUTPUT_CAP: usize = 4 * 1024 * 1024;
+
+/// The blocks that still address the shown buffer, shared with the tracker without copying.
+pub struct LiveBlocks {
+    blocks: Arc<[CommandBlock]>,
+    first: usize,
+    pub metrics: GridMetrics,
+}
+
+impl Deref for LiveBlocks {
+    type Target = [CommandBlock];
+
+    fn deref(&self) -> &[CommandBlock] {
+        self.blocks.get(self.first..).unwrap_or_default()
+    }
+}
+
+impl LiveBlocks {
+    /// None on the alternate screen or from an older numbering epoch; evicted blocks skipped.
+    fn new(set: BlockSet, metrics: GridMetrics) -> Self {
+        let cursor = metrics.origin + metrics.cursor_line;
+        let first = if set.epoch != metrics.epoch || metrics.alt_screen {
+            set.blocks.len()
+        } else {
+            set.blocks
+                .partition_point(|block| block.visual_end_line(cursor) < metrics.origin)
+        };
+        Self {
+            blocks: set.blocks,
+            first,
+            metrics,
+        }
+    }
+
+    /// The block with `id`, if it is still retained.
+    pub fn find(&self, id: u64) -> Option<&CommandBlock> {
+        self.iter().find(|block| block.id == id)
+    }
+}
+
+/// One "Copy output" read, run off the UI thread.
+pub struct OutputRequest {
+    grid: Arc<Grid>,
+    epoch: u64,
+    range: Range<usize>,
+}
+
+impl OutputRequest {
+    /// `None` when the output was evicted or invalidated in the meantime.
+    pub fn read(&self) -> Option<ExtractedText> {
+        self.grid
+            .text_in(self.epoch, self.range.clone(), COPY_OUTPUT_CAP)
+    }
+}
+
 impl TerminalSession {
-    /// Tracked OSC 133 command blocks anchored to absolute grid lines (`0` = oldest retained line).
-    pub fn blocks(&self) -> Vec<CommandBlock> {
-        self.session
+    /// The retained command blocks of the primary screen.
+    pub fn live_blocks(&self) -> LiveBlocks {
+        let set = self
+            .session
             .as_ref()
             .map(navo_term::Session::blocks)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        LiveBlocks::new(set, self.grid.metrics())
     }
 
     /// Whether trusted OSC 133 shell integration has emitted at least one prompt mark.
@@ -26,24 +90,14 @@ impl TerminalSession {
         self.grid.revision()
     }
 
-    /// Scrollback history lines currently held above the visible screen.
-    pub fn history_len(&self) -> usize {
-        self.grid.history_len()
+    /// Size and line numbering of the grid.
+    pub fn grid_metrics(&self) -> GridMetrics {
+        self.grid.metrics()
     }
 
-    /// Total retained lines (`history_len + screen_lines`).
-    pub fn total_lines(&self) -> usize {
-        self.grid.total_lines()
-    }
-
-    /// Visible screen line count.
-    pub fn screen_lines(&self) -> usize {
-        self.grid.screen_lines()
-    }
-
-    /// Current absolute cursor line (`history_len + cursor_row`).
-    pub fn cursor_line(&self) -> usize {
-        self.grid.cursor_line()
+    /// Shared grid for background reads.
+    pub(crate) fn grid_handle(&self) -> Arc<Grid> {
+        Arc::clone(&self.grid)
     }
 
     /// Current viewport offset above the bottom, in lines (`0` = pinned to live bottom).
@@ -76,51 +130,51 @@ impl TerminalSession {
         self.scroll_to_offset(next, cx);
     }
 
-    /// Scrolls the viewport so absolute grid line `abs_line` is visible (with up to 1 context row
-    /// above when jumping up into scrollback).
-    pub fn scroll_line_into_view(&mut self, abs_line: usize, cx: &mut Context<Self>) {
-        let history = self.grid.history_len();
-        let screen = self.grid.screen_lines().max(1);
-        let top_abs = history.saturating_sub(self.viewport.offset);
-        let bottom_abs = top_abs.saturating_add(screen);
-        if abs_line >= top_abs && abs_line < bottom_abs {
+    /// Scrolls so retained position `position` (`0` = oldest) is visible, with up to one context
+    /// row above when jumping up into scrollback.
+    pub fn scroll_line_into_view(&mut self, position: usize, cx: &mut Context<Self>) {
+        let metrics = self.grid.metrics();
+        let history = metrics.history;
+        let screen = metrics.screen_lines.max(1);
+        let top = history.saturating_sub(self.viewport.offset);
+        if position >= top && position < top.saturating_add(screen) {
             return;
         }
-        let target_top = if abs_line < top_abs {
-            abs_line.saturating_sub(1)
+        let target_top = if position < top {
+            position.saturating_sub(1)
         } else {
-            abs_line.saturating_add(2).saturating_sub(screen)
+            position.saturating_add(2).saturating_sub(screen)
         };
-        let target_offset = history.saturating_sub(target_top);
-        self.scroll_to_offset(target_offset, cx);
+        self.scroll_to_offset(history.saturating_sub(target_top), cx);
     }
 
-    /// Visits every retained line (`0..total_lines`) in ascending order without per-line allocation.
-    pub fn for_each_line(&self, visit: impl FnMut(usize, &str, &[usize])) {
-        self.grid.for_each_line(visit);
+    /// Scrolls so the stable line `line` is visible.
+    pub fn scroll_stable_line_into_view(&mut self, line: usize, cx: &mut Context<Self>) {
+        let origin = self.grid.metrics().origin;
+        self.scroll_line_into_view(line.saturating_sub(origin), cx);
     }
 
-    /// Extracts ONLY the output rows (excluding the prompt and command line) of `block_id`.
-    pub fn command_output_text(&self, block_id: u64) -> Option<String> {
-        let block = self.blocks().into_iter().find(|b| b.id == block_id)?;
-        if !block.is_command() {
-            return None;
-        }
-        let range = block.output_range(self.grid.cursor_line());
-        Some(self.grid.lines_text(range))
+    /// What to read for ONLY the output rows (excluding prompt and command) of `block_id`.
+    pub fn output_request(&self, block_id: u64) -> Option<OutputRequest> {
+        let live = self.live_blocks();
+        let block = live.find(block_id).filter(|block| block.is_command())?;
+        let cursor = live.metrics.origin + live.metrics.cursor_line;
+        Some(OutputRequest {
+            grid: self.grid_handle(),
+            epoch: live.metrics.epoch,
+            range: block.output_range(cursor),
+        })
     }
 
-    /// Returns the command text of `block_id` (falling back to `133;B` prompt-line slice if needed).
+    /// The whole command of `block_id`, read from the prompt line if it was not recorded.
     pub fn command_text(&self, block_id: u64) -> Option<String> {
-        let block = self.blocks().into_iter().find(|b| b.id == block_id)?;
-        if !block.is_command() {
-            return None;
-        }
+        let live = self.live_blocks();
+        let block = live.find(block_id).filter(|block| block.is_command())?;
         if !block.command.is_empty() {
-            return Some(block.command);
+            return Some(block.command.to_string());
         }
-        block
-            .command_start_col
-            .and_then(|col| self.grid.line_text_from_col(block.prompt_line, col))
+        let col = block.command_start_col?;
+        self.grid
+            .logical_text_from(live.metrics.epoch, block.prompt_line, col)
     }
 }

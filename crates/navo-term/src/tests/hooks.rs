@@ -45,12 +45,14 @@ fn expected_bash_block() -> String {
     format!(
         "unset __navo_nonce\n\
          __navo_nonce='{TEST_NONCE}'\n\
-         __navo_prompt() {{ printf '\\033]133;A;navo=%s\\033\\\\' \"$__navo_nonce\"; }}\n\
+         __navo_status() {{ __navo_ec=$?; return \"$__navo_ec\"; }}\n\
+         __navo_prompt() {{ printf '\\033]133;D;%s\\033\\\\\\033]133;A;navo=%s\\033\\\\' \"${{__navo_ec:-}}\" \"$__navo_nonce\"; }}\n\
          if [ -n \"${{PROMPT_COMMAND:-}}\" ]; then\n\
-           PROMPT_COMMAND=\"$PROMPT_COMMAND\"$'\\n'\"__navo_prompt\"\n\
+           PROMPT_COMMAND=\"__navo_status\"$'\\n'\"$PROMPT_COMMAND\"$'\\n'\"__navo_prompt\"\n\
          else\n\
-           PROMPT_COMMAND=\"__navo_prompt\"\n\
-         fi\n"
+           PROMPT_COMMAND=\"__navo_status\"$'\\n'\"__navo_prompt\"\n\
+         fi\n\
+         PS0=\"${{PS0:-}}\"'\\e]133;C\\e\\\\'\n"
     )
 }
 
@@ -126,8 +128,10 @@ fn zsh_hook_uses_private_zdotdir_and_precmd() {
          if [ -f \"${{ZDOTDIR:-$HOME}}/.zshrc\" ]; then . \"${{ZDOTDIR:-$HOME}}/.zshrc\"; fi\n\
          unset __navo_nonce\n\
          __navo_nonce='{TEST_NONCE}'\n\
-         __navo_prompt() {{ printf '\\033]133;A;navo=%s\\033\\\\' \"$__navo_nonce\"; }}\n\
-         precmd_functions+=(__navo_prompt)\n"
+         __navo_prompt() {{ printf '\\033]133;D;%s\\033\\\\\\033]133;A;navo=%s\\033\\\\' \"$?\" \"$__navo_nonce\"; }}\n\
+         __navo_preexec() {{ printf '\\033]133;C\\033\\\\'; }}\n\
+         precmd_functions+=(__navo_prompt)\n\
+         preexec_functions+=(__navo_preexec)\n"
     );
     assert_eq!(read_init(&hook), expected);
 
@@ -177,6 +181,12 @@ fn fish_hook_sources_temp_file_and_wraps_fish_prompt() {
          function fish_prompt\n\
              printf '\\033]133;A;navo=%s\\033\\\\\\\\' \"$__navo_nonce\"\n\
              __navo_user_prompt\n\
+         end\n\
+         function __navo_preexec --on-event fish_preexec\n\
+             printf '\\033]133;C\\033\\\\\\\\'\n\
+         end\n\
+         function __navo_postexec --on-event fish_postexec\n\
+             printf '\\033]133;D;%s\\033\\\\\\\\' $status\n\
          end\n"
     );
     assert_eq!(read_init(&hook), expected);
@@ -413,7 +423,7 @@ fn real_posix_shells_restore_user_config_and_reach_a_trusted_prompt() {
             String::from("__NAVO_ZDOTDIR="),
             String::from(program),
         ];
-        let session = Session::spawn(&shell, Path::new("/"), SIZE, sink).expect("spawn");
+        let mut session = Session::spawn(&shell, Path::new("/"), SIZE, sink).expect("spawn");
         let seen = recorder
             .wait_for(|seen| seen.printed("133;A;navo=") && seen.printed("NAVO_USER_CONFIG_RAN"));
         // The sink gets the mark before the prompt state changes, so poll the state itself.
@@ -425,6 +435,13 @@ fn real_posix_shells_restore_user_config_and_reach_a_trusted_prompt() {
         assert!(
             at_prompt(),
             "{kind:?} never reached a trusted prompt; output {:?}",
+            String::from_utf8_lossy(&seen.output)
+        );
+        session.write(b"false\r").expect("run false");
+        let seen = recorder.wait_for(|seen| seen.printed("133;D;1") && seen.printed("133;C"));
+        assert!(
+            seen.printed("133;D;1") && seen.printed("133;C"),
+            "{kind:?} never reported the command boundary and status; output {:?}",
             String::from_utf8_lossy(&seen.output)
         );
         drop(session);

@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::input::Paste as InputPaste;
 use gpui_kit::{
     ClipboardItem, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent,
@@ -32,8 +33,13 @@ impl TerminalDrawer {
         }
     }
 
-    /// Pastes clipboard text into the active session using bracketed paste when enabled.
-    pub fn paste_into_active(&mut self, cx: &mut Context<Self>) {
+    /// Pastes clipboard text into the active session using bracketed paste when enabled. While
+    /// the find field has focus the text goes there and nothing reaches the shell.
+    pub fn paste_into_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_input_focused(window, cx) {
+            window.dispatch_action(Box::new(InputPaste), cx);
+            return;
+        }
         let Some(active) = self.active_session() else {
             return;
         };
@@ -58,7 +64,7 @@ impl TerminalDrawer {
         };
         self.reset_block_selection();
         active.update(cx, |session, cx| session.clear_screen(cx));
-        self.sync_find_for_active(false, cx);
+        self.restart_find(false, cx);
         cx.notify();
     }
 
@@ -87,7 +93,7 @@ impl TerminalDrawer {
             }
         }
         if idx == self.active {
-            self.sync_find_for_active(false, cx);
+            self.refresh_find(cx);
         }
         cx.notify();
     }
@@ -265,8 +271,8 @@ impl TerminalDrawer {
             on_copy: Rc::new(move |_, cx| {
                 let _ = weak_copy.update(cx, |this, cx| this.copy_selection(cx));
             }),
-            on_paste: Rc::new(move |_, cx| {
-                let _ = weak_paste.update(cx, |this, cx| this.paste_into_active(cx));
+            on_paste: Rc::new(move |window, cx| {
+                let _ = weak_paste.update(cx, |this, cx| this.paste_into_active(window, cx));
             }),
             on_select_all: Rc::new(move |_, cx| {
                 let _ = weak_all.update(cx, |this, cx| this.select_all_active(cx));

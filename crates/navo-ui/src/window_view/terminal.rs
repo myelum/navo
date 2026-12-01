@@ -251,7 +251,7 @@ impl NavoWindow {
             copy_on_select: self.values.terminal_copy_on_select(),
             ctrl_c_copies: self.values.terminal_ctrl_c_copies(),
             bell: self.values.terminal_bell(),
-            ..TerminalPrefs::default()
+            prompt_marks: self.values.terminal_prompt_marks(),
         }
     }
 
@@ -546,6 +546,12 @@ impl NavoWindow {
     #[cfg(test)]
     pub(crate) fn terminal_configured_shell(&self) -> &str {
         self.values.terminal_shell()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn terminal_drawer_prompt_marks(&self, cx: &App) -> Option<bool> {
+        let drawer = self.terminal_host.drawer.as_ref()?;
+        Some(drawer.read(cx).prefs().prompt_marks)
     }
 
     #[cfg(test)]

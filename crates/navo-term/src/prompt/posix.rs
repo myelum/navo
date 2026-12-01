@@ -221,18 +221,21 @@ fn to_git_bash_path(text: &str) -> Option<String> {
     })
 }
 
-/// The shared bash tail: a never-exported nonce plus a `PROMPT_COMMAND` entry emitting the
-/// trusted prompt marker. Appending keeps any existing `PROMPT_COMMAND` working.
+/// The shared bash tail: a never-exported nonce, `PROMPT_COMMAND` entries that save `$?` first
+/// and later emit the exit status (`133;D`) and the trusted prompt marker, and a `PS0` suffix
+/// marking where output starts (`133;C`). Any existing `PROMPT_COMMAND` keeps working.
 fn bash_prompt_block(nonce: &Nonce) -> String {
     format!(
         "unset __navo_nonce\n\
          __navo_nonce='{nonce}'\n\
-         __navo_prompt() {{ printf '\\033]133;A;navo=%s\\033\\\\' \"$__navo_nonce\"; }}\n\
+         __navo_status() {{ __navo_ec=$?; return \"$__navo_ec\"; }}\n\
+         __navo_prompt() {{ printf '\\033]133;D;%s\\033\\\\\\033]133;A;navo=%s\\033\\\\' \"${{__navo_ec:-}}\" \"$__navo_nonce\"; }}\n\
          if [ -n \"${{PROMPT_COMMAND:-}}\" ]; then\n\
-           PROMPT_COMMAND=\"$PROMPT_COMMAND\"$'\\n'\"__navo_prompt\"\n\
+           PROMPT_COMMAND=\"__navo_status\"$'\\n'\"$PROMPT_COMMAND\"$'\\n'\"__navo_prompt\"\n\
          else\n\
-           PROMPT_COMMAND=\"__navo_prompt\"\n\
-         fi\n",
+           PROMPT_COMMAND=\"__navo_status\"$'\\n'\"__navo_prompt\"\n\
+         fi\n\
+         PS0=\"${{PS0:-}}\"'\\e]133;C\\e\\\\'\n",
         nonce = nonce.as_str()
     )
 }
@@ -275,8 +278,10 @@ fn zsh_script(nonce: &Nonce) -> String {
          if [ -f \"${{ZDOTDIR:-$HOME}}/.zshrc\" ]; then . \"${{ZDOTDIR:-$HOME}}/.zshrc\"; fi\n\
          unset __navo_nonce\n\
          __navo_nonce='{nonce}'\n\
-         __navo_prompt() {{ printf '\\033]133;A;navo=%s\\033\\\\' \"$__navo_nonce\"; }}\n\
-         precmd_functions+=(__navo_prompt)\n",
+         __navo_prompt() {{ printf '\\033]133;D;%s\\033\\\\\\033]133;A;navo=%s\\033\\\\' \"$?\" \"$__navo_nonce\"; }}\n\
+         __navo_preexec() {{ printf '\\033]133;C\\033\\\\'; }}\n\
+         precmd_functions+=(__navo_prompt)\n\
+         preexec_functions+=(__navo_preexec)\n",
         nonce = nonce.as_str()
     )
 }
@@ -298,6 +303,12 @@ fn fish_script(nonce: &Nonce) -> String {
          function fish_prompt\n\
              printf '\\033]133;A;navo=%s\\033\\\\\\\\' \"$__navo_nonce\"\n\
              __navo_user_prompt\n\
+         end\n\
+         function __navo_preexec --on-event fish_preexec\n\
+             printf '\\033]133;C\\033\\\\\\\\'\n\
+         end\n\
+         function __navo_postexec --on-event fish_postexec\n\
+             printf '\\033]133;D;%s\\033\\\\\\\\' $status\n\
          end\n",
         nonce = nonce.as_str()
     )

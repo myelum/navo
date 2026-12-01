@@ -16,12 +16,12 @@ use std::time::Instant;
 
 use parking_lot::Mutex;
 
-use crate::{Backend, ReplyFn, ShellKind, Sink, Size, TermError};
+use crate::{Anchor, Backend, ReplyFn, ShellKind, Sink, Size, TermError};
 use blocks::BlockTracker;
 use init::TempInit;
-use osc133::{MAX_COMMAND_LEN, Osc133Event, Osc133Parser};
+use osc133::{MAX_COMMAND_LEN, MAX_FULL_COMMAND, Osc133Event, Osc133Parser, sanitize_command};
 
-pub use blocks::{CommandBlock, CommandBlockState};
+pub use blocks::{BlockSet, CommandBlock, CommandBlockState};
 pub use nonce::Nonce;
 pub use shell::{ShellHook, quote_insert_path, quote_insert_paths, quote_sync_command};
 
@@ -89,6 +89,8 @@ struct WriterInner {
     typed_while_running: bool,
     marks: VecDeque<PromptMark>,
     blocks: BlockTracker,
+    /// The grid, asked where the cursor is when the user submits a line.
+    anchors: Option<Weak<dyn Sink>>,
     last_exit_code: Option<i32>,
     /// Temp shell init files; dropped (and deleted) on the first trusted `133;A`.
     init: Option<Arc<TempInit>>,
@@ -118,11 +120,13 @@ impl WriterInner {
             .position(|&byte| byte == b'\r' || byte == b'\n')
         {
             self.record_typed_preview(bytes.get(..enter_at).unwrap_or_default());
-            let command = if self.typed_line_dirty {
+            let typed = if self.typed_line_dirty {
                 String::new()
             } else {
                 self.typed_line.trim().to_owned()
             };
+            // An empty Enter runs nothing; a line we could not follow may still run something.
+            let submitted = self.typed_line_dirty || !typed.is_empty();
             self.clear_typed_preview();
             self.known_cwd = None;
             self.in_flight_sync = None;
@@ -130,15 +134,26 @@ impl WriterInner {
                 .get(enter_at + 1..)
                 .is_some_and(|rest| rest.iter().any(|&b| b != b'\r' && b != b'\n'));
             let now = Instant::now();
-            self.blocks.on_user_enter(&command, now);
+            if submitted {
+                self.submit_block(&typed, now);
+            }
             self.state = PromptState::Running {
-                command,
+                command: preview(&typed),
                 started_at: now,
             };
         } else {
             self.record_typed_preview(bytes);
             self.state = PromptState::AtPrompt { typed: true };
         }
+    }
+
+    fn submit_block(&mut self, command: &str, at: Instant) {
+        let anchor = self
+            .anchors
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .and_then(|sink| sink.anchor());
+        self.blocks.on_user_enter(command, anchor, at);
     }
 
     /// Best-effort preview of what the user typed at `AtPrompt` for `SyncWait::Running(cmd)`.
@@ -160,10 +175,14 @@ impl WriterInner {
                     self.mark_typed_dirty();
                     return;
                 }
-                ch if self.typed_line.len().saturating_add(ch.len_utf8()) <= MAX_COMMAND_LEN => {
+                ch if self.typed_line.len().saturating_add(ch.len_utf8()) <= MAX_FULL_COMMAND => {
                     self.typed_line.push(ch);
                 }
-                _ => {}
+                // A cut-off command must never be offered as the whole command.
+                _ => {
+                    self.mark_typed_dirty();
+                    return;
+                }
             }
         }
     }
@@ -220,7 +239,7 @@ impl WriterInner {
                 self.typed_while_running = false;
                 let display = command.trim_end_matches(['\r', '\n']).to_owned();
                 let now = Instant::now();
-                self.blocks.on_user_enter(&display, now);
+                self.submit_block(&display, now);
                 self.state = PromptState::Running {
                     command: display,
                     started_at: now,
@@ -253,35 +272,29 @@ impl WriterInner {
         }
     }
 
-    fn handle_osc133(&mut self, event: Osc133Event, pos: Option<(usize, usize)>) {
+    fn handle_osc133(&mut self, event: Osc133Event, anchor: Option<Anchor>) {
         let now = Instant::now();
-        let line = pos.map(|(line, _)| line);
+        let line = anchor.map(|anchor| anchor.line);
         match event {
             Osc133Event::PromptStart { navo_nonce } => {
-                self.on_prompt_start(navo_nonce, pos, line, now);
+                self.on_prompt_start(navo_nonce, anchor, now);
             }
             Osc133Event::CommandStart => {
                 if !matches!(self.state, PromptState::Unknown) {
                     self.record_mark(MarkKind::CommandStart, line, now);
-                    self.blocks.on_command_start(pos);
+                    self.blocks.on_command_start(anchor);
                 }
             }
             Osc133Event::CommandExecuted { command } => {
-                self.on_command_executed(command, pos, line, now);
+                self.on_command_executed(command, anchor, now);
             }
             Osc133Event::CommandFinished { exit_code } => {
-                self.on_command_finished(exit_code, pos, line, now);
+                self.on_command_finished(exit_code, anchor, now);
             }
         }
     }
 
-    fn on_prompt_start(
-        &mut self,
-        navo_nonce: Option<String>,
-        pos: Option<(usize, usize)>,
-        line: Option<usize>,
-        at: Instant,
-    ) {
+    fn on_prompt_start(&mut self, navo_nonce: Option<String>, anchor: Option<Anchor>, at: Instant) {
         let trusted = self
             .nonce
             .as_ref()
@@ -292,8 +305,8 @@ impl WriterInner {
         }
         // The shell has read its init file; delete the temp files while holding the lock.
         self.init = None;
-        self.record_mark(MarkKind::PromptStart, line, at);
-        self.blocks.on_prompt_start(pos, at);
+        self.record_mark(MarkKind::PromptStart, anchor.map(|anchor| anchor.line), at);
+        self.blocks.on_prompt_start(anchor, at);
         self.clear_typed_preview();
         if let Some(synced) = self.in_flight_sync.take()
             && self.last_exit_code == Some(0)
@@ -303,6 +316,7 @@ impl WriterInner {
         if std::mem::take(&mut self.typed_while_running) {
             // Fail closed: keys typed while running may still sit in the shell's input buffer.
             self.pending_sync = None;
+            self.mark_typed_dirty();
             self.state = PromptState::AtPrompt { typed: true };
             return;
         }
@@ -319,8 +333,7 @@ impl WriterInner {
     fn on_command_executed(
         &mut self,
         command: Option<String>,
-        pos: Option<(usize, usize)>,
-        line: Option<usize>,
+        anchor: Option<Anchor>,
         at: Instant,
     ) {
         if matches!(self.state, PromptState::Unknown) {
@@ -331,19 +344,24 @@ impl WriterInner {
         }
         self.record_mark(
             MarkKind::CommandExecuted {
-                command: command.clone(),
+                command: command.as_deref().map(preview),
             },
-            line,
+            anchor.map(|anchor| anchor.line),
             at,
         );
-        let fallback = match &self.state {
-            PromptState::Running { command, .. } => command.clone(),
+        // Whole text only: the running preview may be cut off, so it never reaches a block.
+        let typed = match &self.state {
+            PromptState::Running { .. } => String::new(),
             _ if !self.typed_line_dirty => self.typed_line.trim().to_owned(),
             _ => String::new(),
         };
         self.blocks
-            .on_command_executed(command.as_deref(), &fallback, pos, at);
-        let text = command.unwrap_or(fallback);
+            .on_command_executed(command.as_deref(), &typed, anchor, at);
+        let text = match (&command, &self.state) {
+            (Some(command), _) => preview(command),
+            (None, PromptState::Running { command, .. }) => command.clone(),
+            (None, _) => preview(&typed),
+        };
         self.clear_typed_preview();
         self.state = PromptState::Running {
             command: text,
@@ -351,19 +369,14 @@ impl WriterInner {
         };
     }
 
-    fn on_command_finished(
-        &mut self,
-        exit_code: Option<i32>,
-        pos: Option<(usize, usize)>,
-        line: Option<usize>,
-        at: Instant,
-    ) {
+    fn on_command_finished(&mut self, exit_code: Option<i32>, anchor: Option<Anchor>, at: Instant) {
         if matches!(self.state, PromptState::Unknown) {
             return;
         }
         self.last_exit_code = exit_code;
+        let line = anchor.map(|anchor| anchor.line);
         self.record_mark(MarkKind::CommandFinished { exit_code }, line, at);
-        self.blocks.on_command_finished(exit_code, pos, at);
+        self.blocks.on_command_finished(exit_code, anchor, at);
         if !matches!(self.state, PromptState::Running { .. }) {
             self.clear_typed_preview();
             self.state = PromptState::Running {
@@ -414,6 +427,7 @@ impl PtyWriter {
                 typed_while_running: false,
                 marks: VecDeque::new(),
                 blocks: BlockTracker::default(),
+                anchors: None,
                 last_exit_code: None,
                 init: None,
             }),
@@ -481,8 +495,8 @@ impl PtyWriter {
         self.inner.lock().marks.iter().cloned().collect()
     }
 
-    /// Tracked OSC 133 command blocks anchored to absolute grid lines (NV13h).
-    pub fn blocks(&self) -> Vec<CommandBlock> {
+    /// Tracked OSC 133 command blocks anchored to stable grid lines (NV13h).
+    pub fn blocks(&self) -> BlockSet {
         self.inner.lock().blocks.snapshot()
     }
 
@@ -499,8 +513,13 @@ impl PtyWriter {
         self.inner.lock().last_exit_code
     }
 
-    fn handle_osc133(&self, event: Osc133Event, pos: Option<(usize, usize)>) {
-        self.inner.lock().handle_osc133(event, pos);
+    /// Lets the writer ask `sink` where the cursor is when a line is submitted.
+    fn attach_anchors(&self, sink: &Arc<dyn Sink>) {
+        self.inner.lock().anchors = Some(Arc::downgrade(sink));
+    }
+
+    fn handle_osc133(&self, event: Osc133Event, anchor: Option<Anchor>) {
+        self.inner.lock().handle_osc133(event, anchor);
     }
 
     fn on_exited(&self) {
@@ -509,6 +528,11 @@ impl PtyWriter {
         inner.in_flight_sync = None;
         inner.typed_while_running = false;
     }
+}
+
+/// The short display form of a command, for the "busy running" notice and marks.
+fn preview(command: &str) -> String {
+    sanitize_command(command, MAX_COMMAND_LEN).unwrap_or_default()
 }
 
 fn is_windows_path(s: &str) -> bool {
@@ -551,6 +575,7 @@ pub struct PromptSink {
 impl PromptSink {
     /// Wraps `inner` to feed OSC 133 events into `writer` without creating a reference cycle.
     pub fn for_writer(writer: &Arc<PtyWriter>, inner: Arc<dyn Sink>) -> Self {
+        writer.attach_anchors(&inner);
         Self {
             writer: Arc::downgrade(writer),
             inner,
@@ -570,8 +595,8 @@ impl Sink for PromptSink {
             if let Some(event) = event
                 && let Some(writer) = self.writer.upgrade()
             {
-                let pos = self.inner.cursor_pos();
-                writer.handle_osc133(event, pos);
+                let anchor = self.inner.anchor();
+                writer.handle_osc133(event, anchor);
             }
             rest = rest.get(consumed..).unwrap_or_default();
             if consumed == 0 {
@@ -587,12 +612,8 @@ impl Sink for PromptSink {
         self.inner.exited(code);
     }
 
-    fn cursor_line(&self) -> Option<usize> {
-        self.inner.cursor_line()
-    }
-
-    fn cursor_pos(&self) -> Option<(usize, usize)> {
-        self.inner.cursor_pos()
+    fn anchor(&self) -> Option<Anchor> {
+        self.inner.anchor()
     }
 
     fn attach_reply(&self, reply: ReplyFn) {

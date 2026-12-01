@@ -1,3 +1,4 @@
+mod blocks;
 #[cfg(unix)]
 mod close;
 mod grid;

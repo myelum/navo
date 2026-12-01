@@ -5,11 +5,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::{ClipboardItem, Pixels, Point, ScrollDelta, ScrollEvent};
+use navo_term::grid::{ExtractedText, GridMetrics};
 
 use super::super::marks::{
     BlockStep, GutterModel, OverlayActions, OverlayModel, RulerModel, block_at_line,
     render_block_overlays, render_gutter, render_ruler, render_toast, step_current_block,
 };
+use super::super::session::TerminalSession;
 use super::TerminalDrawer;
 use crate::prelude::*;
 use crate::tokens;
@@ -30,17 +32,32 @@ impl TerminalDrawer {
         };
         let prompt_line = active
             .read(cx)
-            .blocks()
-            .into_iter()
-            .find(|b| b.id == block_id && b.is_command())
-            .map(|b| b.prompt_line);
+            .live_blocks()
+            .find(block_id)
+            .filter(|block| block.is_command())
+            .map(|block| block.prompt_line);
         let Some(line) = prompt_line else {
             return;
         };
         self.current_block = Some(block_id);
-        active.update(cx, |session, cx| session.scroll_line_into_view(line, cx));
+        active.update(cx, |session, cx| {
+            session.scroll_stable_line_into_view(line, cx)
+        });
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Whether command marks apply: enabled, reported by the shell, and no full-screen app.
+    pub(super) fn marks_active(&self, session: &TerminalSession, metrics: &GridMetrics) -> bool {
+        self.prefs.prompt_marks && !metrics.alt_screen && session.has_prompt_marks()
+    }
+
+    /// Whether the active session takes `Ctrl+Up`/`Ctrl+Down`; otherwise they go to the shell.
+    pub(super) fn takes_mark_keys(&self, cx: &App) -> bool {
+        self.active_session().is_some_and(|active| {
+            let session = active.read(cx);
+            self.marks_active(session, &session.grid_metrics())
+        })
     }
 
     /// Moves the current command-block selection backward (`Ctrl+Up`) or forward (`Ctrl+Down`).
@@ -50,33 +67,56 @@ impl TerminalDrawer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.prefs.prompt_marks {
+        if !self.takes_mark_keys(cx) {
+            // Let the keystroke continue to the shell.
+            cx.propagate();
             return;
         }
         let Some(active) = self.active_session() else {
             return;
         };
-        let blocks = active.read(cx).blocks();
+        let blocks = active.read(cx).live_blocks();
         let next = step_current_block(&blocks, self.current_block, step);
         self.current_block = next;
-        if let Some(id) = next
-            && let Some(line) = blocks.iter().find(|b| b.id == id).map(|b| b.prompt_line)
+        if let Some(line) = next
+            .and_then(|id| blocks.find(id))
+            .map(|block| block.prompt_line)
         {
-            active.update(cx, |session, cx| session.scroll_line_into_view(line, cx));
+            active.update(cx, |session, cx| {
+                session.scroll_stable_line_into_view(line, cx)
+            });
         }
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    /// Copies ONLY the output rows of `block_id` (or current/latest command block) and shows a toast.
+    /// Copies ONLY the output rows of `block_id` (or current/latest command block) and shows a
+    /// toast. The text is read off the UI thread.
     pub fn copy_block_output(&mut self, block_id: Option<u64>, cx: &mut Context<Self>) {
         let Some((active, id)) = self.resolve_block_target(block_id, cx) else {
             return;
         };
-        if let Some(text) = active.read(cx).command_output_text(id) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-            self.show_toast(navo_l10n::tr("terminal-toast-copied-output"), cx);
-        }
+        let Some(request) = active.read(cx).output_request(id) else {
+            return;
+        };
+        let read = cx.background_spawn(async move { request.read() });
+        self.copy_task = Some(cx.spawn(async move |this, cx| {
+            let output = read.await;
+            let _ = this.update(cx, |drawer, cx| drawer.finish_copy_output(output, cx));
+        }));
+    }
+
+    fn finish_copy_output(&mut self, output: Option<ExtractedText>, cx: &mut Context<Self>) {
+        let Some(output) = output else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(output.text));
+        let toast = if output.truncated {
+            "terminal-toast-copied-output-truncated"
+        } else {
+            "terminal-toast-copied-output"
+        };
+        self.show_toast(navo_l10n::tr(toast), cx);
     }
 
     /// Copies the command text of `block_id` (or current/latest command block) and shows a toast.
@@ -90,13 +130,13 @@ impl TerminalDrawer {
         }
     }
 
-    /// Scrolls the active session so absolute scrollback line `abs_line` is in view.
-    pub fn jump_to_line(&mut self, abs_line: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Scrolls the active session so retained position `position` is in view.
+    pub fn jump_to_line(&mut self, position: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(active) = self.active_session() else {
             return;
         };
         active.update(cx, |session, cx| {
-            session.scroll_line_into_view(abs_line, cx)
+            session.scroll_line_into_view(position, cx)
         });
         window.focus(&self.focus, cx);
         cx.notify();
@@ -143,12 +183,11 @@ impl TerminalDrawer {
         } else {
             let row = (dy / ch).floor() as usize;
             let session = active.read(cx);
-            let top_abs = session
-                .history_len()
-                .saturating_sub(session.display_offset());
-            let abs_line = top_abs.saturating_add(row);
-            let blocks = session.blocks();
-            block_at_line(&blocks, abs_line, session.cursor_line())
+            let blocks = session.live_blocks();
+            let metrics = blocks.metrics;
+            let top = metrics.history.saturating_sub(session.display_offset());
+            let line = (metrics.origin + top).saturating_add(row);
+            block_at_line(&blocks, line, metrics.origin + metrics.cursor_line)
         };
         if self.hovered_block != next {
             self.hovered_block = next;
@@ -183,14 +222,15 @@ impl TerminalDrawer {
         &self,
         explicit: Option<u64>,
         cx: &App,
-    ) -> Option<(Entity<super::super::TerminalSession>, u64)> {
+    ) -> Option<(Entity<TerminalSession>, u64)> {
         if !self.prefs.prompt_marks {
             return None;
         }
         let active = self.active_session()?;
-        let blocks = active.read(cx).blocks();
+        let blocks = active.read(cx).live_blocks();
+        let current = self.current_block.filter(|&id| blocks.find(id).is_some());
         let target = explicit
-            .or(self.current_block)
+            .or(current)
             .or_else(|| blocks.iter().rev().find(|b| b.is_command()).map(|b| b.id))?;
         Some((active, target))
     }

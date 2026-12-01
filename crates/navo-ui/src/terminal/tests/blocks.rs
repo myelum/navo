@@ -24,15 +24,15 @@ use crate::tokens::{self, Mode};
 
 const TEST_NONCE: &str = "0123456789abcdef0123456789abcdef";
 
-fn osc_prompt_ready() -> Vec<u8> {
+pub(super) fn osc_prompt_ready() -> Vec<u8> {
     format!("\x1b]133;A;navo={TEST_NONCE}\x1b\\").into_bytes()
 }
 
-fn osc_command_running(command: &str) -> Vec<u8> {
+pub(super) fn osc_command_running(command: &str) -> Vec<u8> {
     format!("\x1b]133;C;{command}\x1b\\").into_bytes()
 }
 
-fn osc_command_done(exit_code: i32) -> Vec<u8> {
+pub(super) fn osc_command_done(exit_code: i32) -> Vec<u8> {
     format!("\x1b]133;D;{exit_code}\x1b\\").into_bytes()
 }
 
@@ -45,7 +45,7 @@ fn bash_shell() -> ShellSpec {
     }
 }
 
-fn integrated_spawner(handles: Arc<Mutex<Vec<FakeHandle>>>) -> SessionSpawner {
+pub(super) fn integrated_spawner(handles: Arc<Mutex<Vec<FakeHandle>>>) -> SessionSpawner {
     Rc::new(move |spec, _cwd, _size, sink: Arc<dyn Sink>| {
         let (backend, handle) = FakeBackend::new(Arc::clone(&sink));
         let writer = Arc::new(PtyWriter::new(
@@ -60,7 +60,7 @@ fn integrated_spawner(handles: Arc<Mutex<Vec<FakeHandle>>>) -> SessionSpawner {
     })
 }
 
-fn plain_spawner(handles: Arc<Mutex<Vec<FakeHandle>>>) -> SessionSpawner {
+pub(super) fn plain_spawner(handles: Arc<Mutex<Vec<FakeHandle>>>) -> SessionSpawner {
     Rc::new(move |_spec, _cwd, _size, sink: Arc<dyn Sink>| {
         let (backend, handle) = FakeBackend::new(sink);
         handles.lock().unwrap().push(handle);
@@ -68,10 +68,20 @@ fn plain_spawner(handles: Arc<Mutex<Vec<FakeHandle>>>) -> SessionSpawner {
     })
 }
 
-fn open_drawer(
+pub(super) fn open_drawer(
     cx: &mut TestAppContext,
     width: Pixels,
     integrated: bool,
+) -> (AnyWindowHandle, Entity<TerminalDrawer>, FakeHandle) {
+    let scrollback = navo_term::grid::DEFAULT_SCROLLBACK;
+    open_drawer_with(cx, width, integrated, scrollback)
+}
+
+pub(super) fn open_drawer_with(
+    cx: &mut TestAppContext,
+    width: Pixels,
+    integrated: bool,
+    scrollback: usize,
 ) -> (AnyWindowHandle, Entity<TerminalDrawer>, FakeHandle) {
     let handles: Arc<Mutex<Vec<FakeHandle>>> = Arc::new(Mutex::new(Vec::new()));
     let spawner = if integrated {
@@ -90,7 +100,7 @@ fn open_drawer(
         let options = SpawnOptions {
             cwd: cwd.clone(),
             size: Size { cols: 80, rows: 12 },
-            scrollback: navo_term::grid::DEFAULT_SCROLLBACK,
+            scrollback,
             spawner: Rc::clone(&spawner),
         };
         let initial = spawn_default_session("", &detected, &options, cx);
@@ -107,7 +117,7 @@ fn open_drawer(
                 initial_session: initial,
                 detected_shells: detected,
                 configured_shell: SharedString::default(),
-                scrollback: navo_term::grid::DEFAULT_SCROLLBACK,
+                scrollback,
                 spawner: Rc::clone(&spawner),
                 cwd_provider: Rc::new(move |_| cwd_for_new.clone()),
                 sync_target: Some(cwd),
@@ -126,7 +136,7 @@ fn open_drawer(
     (window.into(), drawer_slot.expect("drawer"), handle)
 }
 
-fn clipboard_text(cx: &mut TestAppContext) -> Option<String> {
+pub(super) fn clipboard_text(cx: &mut TestAppContext) -> Option<String> {
     cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
 }
 

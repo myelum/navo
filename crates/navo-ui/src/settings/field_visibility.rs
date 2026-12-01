@@ -14,6 +14,7 @@ impl Field {
                 | Self::TerminalCopyOnSelect
                 | Self::TerminalCtrlCCopies
                 | Self::TerminalBell
+                | Self::TerminalPromptMarks
                 | Self::AutomotiveMemoryStrip
                 | Self::AutomotiveCharts
                 | Self::AutomotiveRowBars

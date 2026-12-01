@@ -6,7 +6,7 @@ mod ruler;
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{MouseButton, Pixels, Role};
+use gpui_kit::{Animation, AnimationExt as _, MouseButton, Pixels, Role};
 use navo_term::{CommandBlock, CommandBlockState};
 
 use super::grid::{BlockKind, RowBlock};
@@ -33,12 +33,13 @@ pub(crate) enum BlockStep {
     Next,
 }
 
-/// Viewport parameters used to project absolute-line command blocks into visible rows.
+/// Viewport parameters used to project stable-line command blocks into visible rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ViewportProjection {
-    pub history_size: usize,
-    pub display_offset: usize,
+    /// Stable line shown in the first viewport row.
+    pub top_line: usize,
     pub screen_lines: usize,
+    /// Stable line of the cursor.
     pub cursor_line: usize,
     pub current_id: Option<u64>,
     pub hovered_id: Option<u64>,
@@ -71,7 +72,7 @@ pub(crate) fn project_visible_blocks(
     if blocks.is_empty() || params.screen_lines == 0 {
         return Vec::new();
     }
-    let top_abs = params.history_size.saturating_sub(params.display_offset);
+    let top_abs = params.top_line;
     let bottom_abs = top_abs.saturating_add(params.screen_lines);
     let first = blocks
         .partition_point(|b| b.prompt_line < top_abs)
@@ -116,7 +117,7 @@ pub(crate) fn visible_to_row_blocks(visible: &[VisibleBlock]) -> Vec<RowBlock> {
         .filter_map(|block| {
             let kind = match block.state {
                 CommandBlockState::IdlePrompt => return None,
-                CommandBlockState::Ok => BlockKind::Ok,
+                CommandBlockState::Ok | CommandBlockState::Unknown => BlockKind::Ok,
                 CommandBlockState::Failed(_) => BlockKind::Failed,
                 CommandBlockState::Running => BlockKind::Running,
             };
@@ -252,6 +253,16 @@ fn gutter_mark(
                 .rounded(t.radii.full)
                 .border_2()
                 .border_color(t.terminal.mark_run)
+                .into_any_element(),
+        ),
+        CommandBlockState::Unknown => (
+            navo_l10n::tr("terminal-mark-unknown").into(),
+            div()
+                .w(px(OK_DOT_SIZE))
+                .h(px(OK_DOT_SIZE))
+                .rounded(t.radii.full)
+                .border_1()
+                .border_color(t.terminal.muted)
                 .into_any_element(),
         ),
         CommandBlockState::IdlePrompt => (
@@ -435,7 +446,7 @@ fn block_status_badge(block: VisibleBlock, t: &Theme) -> Option<AnyElement> {
                 .child(navo_l10n::tr("terminal-block-running"))
                 .into_any_element(),
         ),
-        CommandBlockState::Ok | CommandBlockState::IdlePrompt => None,
+        CommandBlockState::Ok | CommandBlockState::Unknown | CommandBlockState::IdlePrompt => None,
     }
 }
 
@@ -476,7 +487,7 @@ fn block_action_button(
         .into_any_element()
 }
 
-/// Renders a calm floating status toast at the bottom center of the terminal drawer.
+/// Renders a calm floating status toast at the bottom center of the terminal drawer, fading in.
 pub(crate) fn render_toast(message: SharedString, cx: &App) -> AnyElement {
     let t = tokens::current(cx);
     div()
@@ -498,5 +509,10 @@ pub(crate) fn render_toast(message: SharedString, cx: &App) -> AnyElement {
         .text_color(t.colors.text)
         .child(icon(IconName::Check, px(ACTION_ICON_SIZE), t.colors.ok))
         .child(message)
+        .with_animation(
+            "terminal-toast-fade",
+            Animation::new(t.motion.fade),
+            |toast, delta| toast.opacity(delta),
+        )
         .into_any_element()
 }

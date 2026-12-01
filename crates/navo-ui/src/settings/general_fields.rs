@@ -20,7 +20,7 @@ const TERMINAL_BELLS: [Choice; 3] = [
     choice("settings-terminal-bell-sound", "sound"),
 ];
 
-pub(super) const GENERAL: [FieldSpec; 39] = [
+pub(super) const GENERAL: [FieldSpec; 40] = [
     spec(
         (F::Theme, S::Appearance, "appearance.mode"),
         ("Theme", "settings-theme-help"),
@@ -218,6 +218,14 @@ pub(super) const GENERAL: [FieldSpec; 39] = [
         (F::TerminalBell, S::Tools, "terminal.bell"),
         ("settings-terminal-bell", "settings-terminal-bell-help"),
         Control::Choices(&TERMINAL_BELLS, Look::Segments),
+    ),
+    spec(
+        (F::TerminalPromptMarks, S::Tools, "terminal.prompt-marks"),
+        (
+            "settings-terminal-prompt-marks",
+            "settings-terminal-prompt-marks-help",
+        ),
+        Control::Toggle,
     ),
     spec(
         (F::EditorPath, S::Tools, "editor.path"),

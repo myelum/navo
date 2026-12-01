@@ -446,3 +446,43 @@ fn terminal_splitter_drag_coalesces_drawer_height_saves_until_commit(cx: &mut Te
         "single commit save must contain Field::TerminalDrawerHeight"
     );
 }
+
+#[gpui_kit::test]
+fn terminal_prompt_marks_setting_applies_on_creation_and_refresh(cx: &mut TestAppContext) {
+    let off = module_values(true).with(&Change {
+        field: Field::TerminalPromptMarks,
+        value: Value::Flag(false),
+    });
+    let mut options = options_for(fake(), super::two_panes(&fake()));
+    options.settings.values = off.clone();
+    let (window, view) = open_options(cx, options);
+    settle(cx, &view);
+    let _fake = install_fake_backend(cx, &view);
+
+    press_toggle(cx, window);
+    let marks = |cx: &mut TestAppContext| {
+        view.read_with(cx, |view, cx| view.terminal_drawer_prompt_marks(cx))
+    };
+    assert_eq!(
+        marks(cx),
+        Some(false),
+        "creation must honour terminal.prompt-marks"
+    );
+
+    for on in [true, false] {
+        let next = off.with(&Change {
+            field: Field::TerminalPromptMarks,
+            value: Value::Flag(on),
+        });
+        cx.update_window(window, |_, window, cx| {
+            view.update(cx, |view, cx| view.set_values(next, window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            marks(cx),
+            Some(on),
+            "refresh must honour terminal.prompt-marks"
+        );
+    }
+}

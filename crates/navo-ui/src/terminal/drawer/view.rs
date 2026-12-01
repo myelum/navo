@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{MouseButton, Stateful, WeakEntity, canvas, point};
+use navo_term::grid::GridMetrics;
 
 use super::super::grid::{GridFindHighlight, GridStyle, TerminalGrid};
 use super::super::header::{
@@ -44,6 +45,7 @@ struct GridSurfaceParams {
 }
 
 struct GridFrameData {
+    metrics: GridMetrics,
     snapshot: std::sync::Arc<navo_term::grid::Snapshot>,
     style: GridStyle,
     font_family: SharedString,
@@ -235,7 +237,7 @@ impl TerminalDrawer {
             },
             cx,
         );
-        let find_bar = self.find_bar_layer(window, cx);
+        let find_bar = self.find_bar_layer(&frame.metrics, window, cx);
         let surface = self.build_grid_surface(
             GridSurfaceParams {
                 snapshot: frame.snapshot,
@@ -271,11 +273,12 @@ impl TerminalDrawer {
         let session = entry.entity.read(cx);
         let snapshot = session.take_render_snapshot();
         let display_offset = snapshot.display_offset;
-        let all_blocks = session.blocks();
-        let prompt_marks_active = self.prefs.prompt_marks && session.has_prompt_marks();
-        let history_size = session.history_len();
-        let total_lines = session.total_lines();
-        let screen_lines = session.screen_lines().max(snapshot.rows.len());
+        let blocks = session.live_blocks();
+        let metrics = blocks.metrics;
+        let prompt_marks_active = self.marks_active(session, &metrics);
+        let total_lines = metrics.total_lines();
+        let screen_lines = metrics.screen_lines.max(snapshot.rows.len());
+        let top_abs = metrics.history.saturating_sub(display_offset);
         let style = GridStyle::default();
         let font_family = style.font_family.clone().unwrap_or(mono_font);
         let cell_height = self
@@ -287,12 +290,11 @@ impl TerminalDrawer {
             });
         let visible_blocks = if prompt_marks_active {
             project_visible_blocks(
-                &all_blocks,
+                &blocks,
                 ViewportProjection {
-                    history_size,
-                    display_offset: snapshot.display_offset,
+                    top_line: metrics.origin + top_abs,
                     screen_lines,
-                    cursor_line: session.cursor_line(),
+                    cursor_line: metrics.origin + metrics.cursor_line,
                     current_id: self.current_block,
                     hovered_id: self.hovered_block,
                 },
@@ -300,16 +302,13 @@ impl TerminalDrawer {
         } else {
             Vec::new()
         };
-        let find_highlights =
-            self.find
-                .visible_highlights(history_size, display_offset, screen_lines);
+        let find_highlights = self
+            .find
+            .visible_highlights(&metrics, display_offset, screen_lines);
         let ticks = collect_ruler_ticks(
-            if prompt_marks_active {
-                &all_blocks
-            } else {
-                &[]
-            },
-            self.find.match_lines(),
+            if prompt_marks_active { &blocks } else { &[] },
+            self.find.match_lines(&metrics),
+            metrics.origin,
             total_lines,
         );
         let width = self
@@ -317,6 +316,7 @@ impl TerminalDrawer {
             .get()
             .unwrap_or_else(|| window.viewport_size().width);
         GridFrameData {
+            metrics,
             snapshot,
             style,
             font_family,
@@ -328,7 +328,7 @@ impl TerminalDrawer {
             ticks,
             total_lines,
             screen_lines,
-            top_abs: history_size.saturating_sub(display_offset),
+            top_abs,
         }
     }
 
@@ -437,8 +437,8 @@ impl TerminalDrawer {
         .on_action(cx.listener(|this, _: &Copy, _, cx| {
             this.copy_selection(cx);
         }))
-        .on_action(cx.listener(|this, _: &Paste, _, cx| {
-            this.paste_into_active(cx);
+        .on_action(cx.listener(|this, _: &Paste, window, cx| {
+            this.paste_into_active(window, cx);
         }))
         .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
             this.select_all_active(cx);

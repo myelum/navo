@@ -11,12 +11,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub use backend::{Backend, ReplyFn, Sink};
+pub use backend::{Anchor, Backend, ReplyFn, Sink};
 #[cfg(any(test, feature = "test-support"))]
 pub use backend::{FakeBackend, FakeHandle};
 pub use prompt::{
-    CommandBlock, CommandBlockState, MarkKind, Nonce, PromptMark, PromptSink, PromptState,
-    PtyWriter, SyncWait, quote_insert_path, quote_insert_paths,
+    BlockSet, CommandBlock, CommandBlockState, MarkKind, Nonce, PromptMark, PromptSink,
+    PromptState, PtyWriter, SyncWait, quote_insert_path, quote_insert_paths,
 };
 pub use pty::PtyBackend;
 pub use shells::{ShellKind, ShellSpec};
@@ -144,8 +144,8 @@ impl Session {
         self.writer.marks()
     }
 
-    /// Tracked OSC 133 command blocks anchored to absolute grid lines.
-    pub fn blocks(&self) -> Vec<CommandBlock> {
+    /// Tracked OSC 133 command blocks anchored to stable grid lines.
+    pub fn blocks(&self) -> BlockSet {
         self.writer.blocks()
     }
 

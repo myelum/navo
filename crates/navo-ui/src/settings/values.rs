@@ -125,6 +125,7 @@ fn default_of(spec: &FieldSpec) -> Value {
         Field::FoldersFirst
         | Field::ModuleAutomotive
         | Field::TerminalCtrlCCopies
+        | Field::TerminalPromptMarks
         | Field::SpaceMeasuresFolders
         | Field::TextLineNumbers
         | Field::MarkdownPreviewSplit
@@ -432,6 +433,11 @@ impl Values {
     /// Returns whether `Ctrl+C` copies an active terminal selection instead of sending `0x03`.
     pub fn terminal_ctrl_c_copies(&self) -> bool {
         self.flag(Field::TerminalCtrlCCopies)
+    }
+
+    /// Returns whether command marks from shell integration are shown in the terminal.
+    pub fn terminal_prompt_marks(&self) -> bool {
+        self.flag(Field::TerminalPromptMarks)
     }
 
     /// Returns the configured built-in terminal bell behaviour (never flashes).
