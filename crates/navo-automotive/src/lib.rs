@@ -35,6 +35,11 @@ pub use map::{MapFlavor, MapModel, MapProblem, index_map, sniff_map};
 pub use mdf::{Mdf, MdfProblem, RegionTable, parse_mdf, sniff_mdf};
 pub use scan::{MAX_PIECES, index};
 pub use source::Source;
+pub use space::{
+    BuildInput, ChangeKind, Consumer, FirmwareDiff, FreeSpan, RegionBudget, RegionDelta,
+    SectionDelta, SymbolDelta, diff_builds, diff_builds_with_limit, diff_regions, region_budget,
+    region_budgets,
+};
 pub use trace::{
     Base, BlfHeader, BlfInfo, BlfPosition, Body, CanId, Direction, Entry, Evidence, Frame,
     FrameKind, IdStat, Kinds, MAX_IDS, Notation, Plan, SystemTime, TRACE_EXTENSIONS, Trace,

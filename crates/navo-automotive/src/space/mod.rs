@@ -1,3 +1,5 @@
+pub mod budget;
+pub mod diff;
 mod elf_kinds;
 mod groups;
 mod images;
@@ -8,6 +10,11 @@ mod strip;
 mod table;
 mod treemap;
 
+pub use budget::{Consumer, FreeSpan, RegionBudget, region_budget, region_budgets};
+pub use diff::{
+    BuildInput, ChangeKind, FirmwareDiff, RegionDelta, SectionDelta, SymbolDelta,
+    TOP_CHANGED_LIMIT, diff_builds, diff_builds_with_limit, diff_regions, signed_delta,
+};
 pub use elf_kinds::elf_kinds_match;
 pub use groups::{
     Child, Group, GroupBy, Grouping, OTHER, Origin, TOP_GROUPS, Top, available, default_grouping,
