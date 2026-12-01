@@ -71,7 +71,12 @@ fn saving_runs_in_the_background_and_editing_goes_on(cx: &mut TestAppContext) {
     type_in(cx, window, &view, "y");
     redraw(cx, window);
     assert_eq!(log.written(), ["xhello\n"]);
-    assert_eq!(text_of(cx, window, "viewer-message"), "Saved.");
+    assert_eq!(text_of(cx, window, "viewer-message"), "");
+    assert_eq!(
+        text_of(cx, window, "status-state"),
+        "Unsaved",
+        "y is not saved"
+    );
     assert_eq!(editor_text(cx, &view), "xyhello\n");
     press(cx, window, &view, "escape");
     assert!(viewer_open(cx, &view));

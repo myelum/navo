@@ -5,8 +5,8 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, App, BoxShadow, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, anchored, deferred,
-    div, font, point, px,
+    Pixels, Role, SharedString, StatefulInteractiveElement, Styled, TextRun, Window, anchored,
+    deferred, div, font, point, px,
 };
 
 use navo_core::Location;
@@ -20,12 +20,17 @@ use crate::primitives::popup_menu::{
 };
 use crate::tokens::Theme;
 
-pub(super) const CHEVRON: f32 = 12.;
+pub(crate) const CHEVRON: f32 = 12.;
 const MENU_WIDTH: f32 = 260.;
 const MENU_GAP: f32 = 4.;
 const ELLIPSIS: &str = "…";
 
-fn text_width(window: &Window, t: &Theme, text: &SharedString, weight: FontWeight) -> f32 {
+fn text_width(
+    window: &Window,
+    t: &Theme,
+    text: &SharedString,
+    (size, weight): (Pixels, FontWeight),
+) -> f32 {
     let mut face = font(t.typography.ui_font.clone());
     face.weight = weight;
     let run = TextRun {
@@ -36,9 +41,7 @@ fn text_width(window: &Window, t: &Theme, text: &SharedString, weight: FontWeigh
         underline: None,
         strikethrough: None,
     };
-    let line = window
-        .text_system()
-        .layout_line(text, t.typography.body, &[run], None);
+    let line = window.text_system().layout_line(text, size, &[run], None);
     f32::from(line.width) + f32::from(t.spacing.xs) * 2.
 }
 
@@ -207,6 +210,18 @@ pub(super) struct Plan {
 }
 
 pub(super) fn plan(segments: Vec<PathSegment>, window: &Window, t: &Theme, available: f32) -> Plan {
+    let hidden = hidden_crumbs(&segments, (t.typography.body, available), window, t);
+    Plan { segments, hidden }
+}
+
+/// The middle crumbs to fold away so a row at text size `size` fits in `available`. The row
+/// spaces crumbs and [`CHEVRON`] separators by `xxs` and pads each crumb by `xs`.
+pub(crate) fn hidden_crumbs(
+    segments: &[PathSegment],
+    (size, available): (Pixels, f32),
+    window: &Window,
+    t: &Theme,
+) -> Range<usize> {
     let last = segments.len().saturating_sub(1);
     let crumbs: Vec<f32> = segments
         .iter()
@@ -217,18 +232,17 @@ pub(super) fn plan(segments: Vec<PathSegment>, window: &Window, t: &Theme, avail
             } else {
                 FontWeight::NORMAL
             };
-            text_width(window, t, &item.label, weight)
+            text_width(window, t, &item.label, (size, weight))
         })
         .collect();
     let widths = Widths {
         crumbs: &crumbs,
         separator: CHEVRON + f32::from(t.spacing.xxs) * 2.,
-        ellipsis: text_width(window, t, &ELLIPSIS.into(), FontWeight::NORMAL),
+        ellipsis: text_width(window, t, &ELLIPSIS.into(), (size, FontWeight::NORMAL)),
     };
-    let hidden = if available > 0. {
+    if available > 0. {
         hidden_segments(&widths, available)
     } else {
         0..0
-    };
-    Plan { segments, hidden }
+    }
 }

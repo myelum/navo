@@ -1,7 +1,6 @@
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{AnyView, Role, canvas};
 
-use super::status_line::status_line;
 use super::{CONTEXT, CloseViewer, SaveFile, Viewer};
 use crate::prelude::*;
 use crate::tokens::{self, Theme};
@@ -131,12 +130,10 @@ impl NavoWindow {
                 .child(header(&t, viewer, window))
                 .child(waiting(&t, viewer)),
         };
-        let focus = viewer.body.as_ref().map(|body| body.focus_handle(cx));
-        let line = viewer
-            .status
-            .as_ref()
-            .map(|status| status_line(&t, status, focus.as_ref()));
-        Some(root.children(line).into_any_element())
+        Some(
+            root.children(self.viewer_status_line(&t, cx))
+                .into_any_element(),
+        )
     }
 
     fn save_viewer(&mut self, cx: &mut Context<Self>) {

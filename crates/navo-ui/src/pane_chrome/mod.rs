@@ -26,6 +26,7 @@ pub use card::{
     PaneMarks, StateCard, card_footer, card_header, card_shadow, marked_header, marker_tag,
     on_accent, pane_card, state_card, target_keys, target_outline,
 };
+pub(crate) use crumb_menu::{CHEVRON, hidden_crumbs};
 pub use drive_menu::{DriveMenu, DriveMenuEvent, drive_for_key};
 pub use drive_pill::DrivePill;
 pub use drives::{DriveIcon, DriveInfo, current_drive};

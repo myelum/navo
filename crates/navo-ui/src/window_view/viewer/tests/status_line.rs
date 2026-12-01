@@ -10,13 +10,15 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, InputEvent as _, Modifiers,
     MouseButton, MouseDownEvent, MouseUpEvent, Pixels, TestAppContext,
 };
+use navo_core::Location;
 use navo_core::encoding::TextEncoding;
 
 use super::save::{Disk, Shared, disk_hooks};
 use super::structured::open_named;
 use super::{Setup, editor_of, redraw, text_of, text_window, window_with};
+use crate::pane_chrome::{PathSegment, path_segments};
 use crate::window_view::NavoWindow;
-use crate::window_view::tests::{fake, press, settle, type_in};
+use crate::window_view::tests::{fake, press, settle, type_in, viewer_open};
 use crate::window_view::viewer::{FileHooks, FileStamp, FileText, Head, Kinds};
 
 /// The items whose place must not change when their values do.
@@ -84,6 +86,141 @@ fn has_menu(cx: &mut TestAppContext, view: &Entity<NavoWindow>) -> bool {
 fn cursor(cx: &mut TestAppContext, view: &Entity<NavoWindow>) -> usize {
     let editor = editor_of(cx, view).expect("the text editor is open");
     editor.read_with(cx, |state, _| state.cursor())
+}
+
+/// Opens `path` of the fake tree in F3 and returns the open file's path steps.
+fn view_path(
+    cx: &mut TestAppContext,
+    disk: &Shared,
+    path: &str,
+) -> (AnyWindowHandle, Entity<NavoWindow>, Vec<PathSegment>) {
+    let fs = fake();
+    let location = fs.location(path);
+    let steps = path_segments(&location);
+    let (window, view) = window_with(cx, fs, disk_hooks(disk), Kinds::builtin());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.view_location(location, window, cx));
+    })
+    .expect("window");
+    settle(cx, &view);
+    redraw(cx, window);
+    (window, view, steps)
+}
+
+/// The folder the active pane shows and the name under its cursor.
+fn pane_at(cx: &mut TestAppContext, view: &Entity<NavoWindow>) -> (Location, Option<String>) {
+    view.read_with(cx, |view, _| {
+        let tab = view.browser.state().active_tab();
+        let row = tab.view().cursor;
+        let name = tab.listing().and_then(|listing| listing.get(row));
+        (tab.location().clone(), name.map(|entry| entry.name.clone()))
+    })
+}
+
+#[gpui_kit::test]
+fn a_path_step_opens_its_folder_with_the_next_step_selected(cx: &mut TestAppContext) {
+    let (window, view, _) = open_disk(cx, "hello\n");
+    let file = view.read_with(cx, |view, _| view.viewer_location().cloned());
+    let path = path_segments(&file.expect("viewer"));
+    assert_eq!(
+        text_of_step(cx, window, path.len() - 1),
+        "a.txt",
+        "the file is the last step"
+    );
+    click(cx, window, &view, ("status-crumb", 0_usize));
+    assert!(!viewer_open(cx, &view));
+    let home = path[1].label.to_string();
+    assert_eq!(pane_at(cx, &view), (path[0].location.clone(), Some(home)));
+}
+
+#[gpui_kit::test]
+fn the_file_step_selects_the_file_in_its_folder(cx: &mut TestAppContext) {
+    let disk = Shared::default();
+    let (window, view, path) = view_path(cx, &disk, "home/docs/report.txt");
+    click(cx, window, &view, ("status-crumb", path.len() - 1));
+    assert!(!viewer_open(cx, &view));
+    let folder = path[path.len() - 2].location.clone();
+    assert_eq!(pane_at(cx, &view), (folder, Some("report.txt".into())));
+}
+
+#[gpui_kit::test]
+fn a_path_step_with_unsaved_text_stays_and_arms_no_discard(cx: &mut TestAppContext) {
+    let (window, view, disk) = open_disk(cx, "hello\n");
+    press(cx, window, &view, "ctrl-e");
+    type_in(cx, window, &view, "x");
+    press(cx, window, &view, "escape");
+    click(cx, window, &view, ("status-crumb", 0_usize));
+    assert!(viewer_open(cx, &view));
+    assert_eq!(
+        text_of(cx, window, "viewer-message"),
+        navo_l10n::tr("viewer-status-crumb-unsaved")
+    );
+    press(cx, window, &view, "escape");
+    assert!(viewer_open(cx, &view), "Esc only warns again");
+    click(cx, window, &view, ("status-crumb", 0_usize));
+    type_in(cx, window, &view, "y");
+    assert_eq!(super::editor_text(cx, &view), "xyhello\n", "focus stays");
+    assert_eq!(disk.lock().expect("disk").writes, 0);
+}
+
+#[gpui_kit::test]
+fn a_path_step_keeps_a_pending_overwrite_warning(cx: &mut TestAppContext) {
+    let (window, view, disk) = open_disk(cx, "hello\n");
+    press(cx, window, &view, "ctrl-e");
+    type_in(cx, window, &view, "x");
+    {
+        let mut disk = disk.lock().expect("disk");
+        (disk.text, disk.stamp) = ("theirs\n".to_owned(), 7);
+    }
+    press(cx, window, &view, "ctrl-s");
+    click(cx, window, &view, ("status-crumb", 0_usize));
+    assert!(viewer_open(cx, &view));
+    assert!(text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+    assert_eq!(disk.lock().expect("disk").writes, 0);
+}
+
+#[gpui_kit::test]
+fn a_long_path_folds_its_middle_folders(cx: &mut TestAppContext) {
+    let folders = ["a-folder-with-a-rather-long-name"; 12].join("/");
+    let disk = Shared::default();
+    let (window, _, path) = view_path(cx, &disk, &format!("home/{folders}/notes.txt"));
+    let file = bounds_of(cx, window, ("status-crumb", path.len() - 1));
+    let more = bounds_of(cx, window, "status-crumb-more");
+    let pill = bounds_of(cx, window, "status-state");
+    let first = bounds_of(cx, window, ("status-crumb", 0_usize));
+    assert!(first.right() <= more.left() && more.right() <= file.left());
+    assert!(
+        file.right() <= pill.left(),
+        "the path never covers the state"
+    );
+    assert!(pill.right() <= bounds_of(cx, window, "status-position").left());
+    cx.update_window(window, |_, window, _| {
+        assert!(window.try_find(("status-crumb", 1_usize)).is_none());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn the_user_guide_has_no_path(cx: &mut TestAppContext) {
+    let (window, view) = window_with(cx, fake(), FileHooks::none(), Kinds::builtin());
+    press(cx, window, &view, "shift-f1");
+    settle(cx, &view);
+    press(cx, window, &view, "alt-1");
+    redraw(cx, window);
+    assert!(super::visible(cx, window, "status-state"));
+    cx.update_window(window, |_, window, _| {
+        assert!(window.try_find(("status-crumb", 0_usize)).is_none());
+    })
+    .expect("window");
+}
+
+fn text_of_step(cx: &mut TestAppContext, window: AnyWindowHandle, index: usize) -> String {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let step = window.find(("status-crumb", index));
+        step.label().unwrap_or_default().to_owned()
+    })
+    .expect("window")
 }
 
 #[gpui_kit::test]
@@ -204,6 +341,34 @@ fn a_double_click_never_overwrites_a_file_changed_on_disk(cx: &mut TestAppContex
     assert_eq!(text_of(cx, window, "status-state"), "Unsaved");
     let disk = disk.lock().expect("disk");
     assert_eq!((disk.writes, disk.text.as_str()), (0, "theirs\n"));
+}
+
+#[gpui_kit::test]
+fn clicking_unsaved_never_confirms_an_overwrite(cx: &mut TestAppContext) {
+    let (window, view, disk) = open_disk(cx, "hello\n");
+    press(cx, window, &view, "ctrl-e");
+    type_in(cx, window, &view, "x");
+    {
+        let mut disk = disk.lock().expect("disk");
+        (disk.text, disk.stamp) = ("theirs\n".to_owned(), 7);
+    }
+    press(cx, window, &view, "ctrl-s");
+    for _ in 0..2 {
+        click(cx, window, &view, "status-state");
+        assert_eq!(disk.lock().expect("disk").writes, 0, "a click confirmed");
+        assert!(text_of(cx, window, "viewer-message").starts_with("Changed on disk"));
+        assert_eq!(text_of(cx, window, "status-state"), "Unsaved");
+    }
+    press(cx, window, &view, "ctrl-s");
+    assert_eq!(disk.lock().expect("disk").writes, 1, "Ctrl+S confirms");
+}
+
+#[gpui_kit::test]
+fn the_language_shows_its_proper_name(cx: &mut TestAppContext) {
+    let (window, view, _) = open_named(cx, "doc.json", Setup::new(b"{}\n".to_vec()));
+    press(cx, window, &view, "1");
+    redraw(cx, window);
+    assert_eq!(text_of(cx, window, "viewer-language"), "JSON");
 }
 
 #[gpui_kit::test]

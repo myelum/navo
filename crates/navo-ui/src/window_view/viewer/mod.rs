@@ -248,6 +248,14 @@ impl Viewer {
             .map(|body| body.revision(cx))
     }
 
+    /// Drops every pending "do it again to discard" confirmation.
+    fn disarm(&mut self) {
+        self.leaving = None;
+        self.switching = None;
+        self.reencoding = None;
+        self.relanguage = None;
+    }
+
     fn say(&mut self, note: impl Into<SharedString>, cx: &mut App) {
         let note = note.into();
         match &self.body {

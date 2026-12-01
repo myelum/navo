@@ -305,13 +305,16 @@ fn edit_and_save(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity
     press(cx, window, view, "ctrl-s");
     settle(cx, view);
     wait(cx, 200);
-    assert_eq!(super::text_of(cx, window, "viewer-message"), "Saved.");
+    assert_eq!(super::text_of(cx, window, "viewer-message"), "");
+    assert!(super::text_of(cx, window, "status-state").starts_with("Saved"));
 }
 
 #[gpui_kit::test]
-fn the_preview_link_status_shows_over_the_save_note(cx: &mut TestAppContext) {
+fn the_preview_link_status_shows_over_the_editor_note(cx: &mut TestAppContext) {
     let (window, view) = open_editing(cx, "notes.md", LINKED);
     edit_and_save(cx, window, &view);
+    type_in(cx, window, &view, "x");
+    press(cx, window, &view, "escape");
     press(cx, window, &view, "f6");
     press(cx, window, &view, "tab");
     assert_eq!(
@@ -319,16 +322,17 @@ fn the_preview_link_status_shows_over_the_save_note(cx: &mut TestAppContext) {
         "Ctrl+click or Enter opens next.md"
     );
     press(cx, window, &view, "escape");
-    assert_eq!(super::text_of(cx, window, "viewer-message"), "Saved.");
+    assert!(super::text_of(cx, window, "viewer-message").starts_with("Unsaved changes."));
 }
 
 #[gpui_kit::test]
-fn typing_clears_the_save_note(cx: &mut TestAppContext) {
+fn typing_after_a_save_goes_back_to_unsaved(cx: &mut TestAppContext) {
     let (window, view) = open_editing(cx, "notes.md", LINKED);
     edit_and_save(cx, window, &view);
     type_in(cx, window, &view, "y");
     wait(cx, 200);
     assert_eq!(super::text_of(cx, window, "viewer-message"), "");
+    assert_eq!(super::text_of(cx, window, "status-state"), "Unsaved");
 }
 
 #[gpui_kit::test]

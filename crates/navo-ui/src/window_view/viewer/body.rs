@@ -94,6 +94,13 @@ pub trait ViewerBody: Any {
 
     fn save(&self, _: &mut App) {}
 
+    /// While a "changed on disk" overwrite waits to be confirmed, shows that warning again and
+    /// returns true; a click must then do nothing more. A body that does not answer counts as
+    /// waiting, so a click can never confirm an overwrite.
+    fn repeat_overwrite_warning(&self, _: &mut App) -> bool {
+        true
+    }
+
     fn act(&self, _: BodyAct, _: &mut Window, _: &mut App) {}
 
     fn go_to_line(&self, _line: u64, _: &mut Window, _: &mut App) {}

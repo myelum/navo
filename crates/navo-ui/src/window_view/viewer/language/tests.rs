@@ -156,3 +156,17 @@ fn an_open_search_bar_hides_the_syntax_button_only_in_a_narrow_window() {
     assert!(bar_fits(true, px(1000.)));
     assert!(bar_fits(true, px(1440.)));
 }
+
+#[test]
+fn every_shipped_language_has_a_proper_name() {
+    for name in names(builtin()) {
+        let shown = shown_name(name);
+        let first = shown.chars().next();
+        assert!(
+            first.is_some_and(char::is_uppercase),
+            "{name} shows {shown}"
+        );
+    }
+    assert_eq!(shown_name("bash").as_ref(), "Shell");
+    assert_eq!(shown_name("My Format").as_ref(), "My Format");
+}

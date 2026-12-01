@@ -15,7 +15,6 @@ use crate::window_view::viewer::{
 };
 
 const SAVING: &str = "Saving…";
-const SAVED: &str = "Saved.";
 const CHANGED_WARNING: &str = "Changed on disk since it was opened. Ctrl+S again overwrites it.";
 
 struct SaveJob {
@@ -73,6 +72,15 @@ impl EditorView {
         cx.notify();
     }
 
+    /// While an overwrite waits for its second Ctrl+S, shows the warning again and says so.
+    pub(super) fn repeat_overwrite_warning(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.overwrite {
+            self.note = Some(CHANGED_WARNING.into());
+            cx.notify();
+        }
+        self.overwrite
+    }
+
     /// Applies the result of the save started at `revision` with conversion `plan`.
     fn saved(
         &mut self,
@@ -92,7 +100,8 @@ impl EditorView {
                 }
                 self.dirty = self.revision != revision;
                 self.edited = self.dirty;
-                self.note = Some(SAVED.into());
+                // The status line says "Saved"; the header only drops the progress note.
+                self.note = None;
                 if let Some(stamp) = stamp.filter(|_| self.persists) {
                     restamp(self, stamp, cx);
                 }

@@ -77,10 +77,7 @@ impl Viewer {
         self.body = None;
         self.swap = None;
         self.memory = None;
-        self.leaving = None;
-        self.switching = None;
-        self.reencoding = None;
-        self.relanguage = None;
+        self.disarm();
         self.message = None;
     }
 }

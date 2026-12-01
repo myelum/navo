@@ -338,4 +338,9 @@ impl ViewerBody for EditorBody {
     fn save(&self, cx: &mut App) {
         self.0.update(cx, |view, cx| view.save(cx));
     }
+
+    fn repeat_overwrite_warning(&self, cx: &mut App) -> bool {
+        self.0
+            .update(cx, |view, cx| view.repeat_overwrite_warning(cx))
+    }
 }

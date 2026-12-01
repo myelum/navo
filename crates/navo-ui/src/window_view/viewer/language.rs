@@ -55,12 +55,33 @@ fn bar_fits(is_bar_open: bool, width: Pixels) -> bool {
     !is_bar_open || width >= px(BAR_NEEDS)
 }
 
-/// What the picker calls the editor language `name`, for the status line.
+/// How each shipped language id is written; these are proper names, so they are not translated.
+#[rustfmt::skip]
+const PROPER_NAMES: &[(&str, &str)] = &[
+    ("a2l", "A2L"), ("asm", "Assembly"), ("astro", "Astro"), ("bash", "Shell"),
+    ("batch", "Batch"), ("c", "C"), ("cmake", "CMake"), ("cpp", "C++"), ("csharp", "C#"),
+    ("css", "CSS"), ("dbc", "DBC"), ("dcm", "DCM"), ("diff", "Diff"),
+    ("dockerfile", "Dockerfile"), ("ejs", "EJS"), ("elixir", "Elixir"), ("erb", "ERB"),
+    ("go", "Go"), ("graphql", "GraphQL"), ("html", "HTML"), ("ini", "INI"), ("java", "Java"),
+    ("javascript", "JavaScript"), ("json", "JSON"), ("json5", "JSON5"), ("kotlin", "Kotlin"),
+    ("latex", "LaTeX"), ("ldf", "LDF"), ("lsl", "LSL"), ("lua", "Lua"), ("m4", "M4"),
+    ("make", "Makefile"), ("map", "Map"), ("markdown", "Markdown"), ("objc", "Objective-C"),
+    ("oil", "OIL"), ("perl", "Perl"), ("php", "PHP"), ("powershell", "PowerShell"),
+    ("properties", "Properties"), ("proto", "Protobuf"), ("python", "Python"), ("r", "R"),
+    ("ruby", "Ruby"), ("rust", "Rust"), ("scala", "Scala"), ("sql", "SQL"),
+    ("svelte", "Svelte"), ("swift", "Swift"), ("toml", "TOML"), ("tsx", "TSX"),
+    ("typescript", "TypeScript"), ("xml", "XML"), ("yaml", "YAML"), ("zig", "Zig"),
+];
+
+/// What the status line calls the editor language `name`; a user's own language keeps its name.
 pub(super) fn shown_name(name: &str) -> SharedString {
     match name {
         LOG => navo_l10n::tr("viewer-language-log").into(),
         "text" => navo_l10n::tr("viewer-language-plain").into(),
-        other => other.to_owned().into(),
+        other => match PROPER_NAMES.iter().find(|(id, _)| *id == other) {
+            Some((_, proper)) => SharedString::new_static(proper),
+            None => other.to_owned().into(),
+        },
     }
 }
 
