@@ -18,6 +18,8 @@ mod bind_retry;
 #[cfg(any(windows, test))]
 mod build_permit;
 #[cfg(any(windows, test))]
+mod build_progress;
+#[cfg(any(windows, test))]
 pub mod change_lock;
 #[cfg_attr(
     not(any(windows, test)),

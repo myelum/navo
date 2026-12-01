@@ -1,4 +1,4 @@
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -8,6 +8,7 @@ use navo_index::pipe::{
 };
 
 use super::answer_stats::BUSY_REPLIES;
+use super::build_progress::BuildProgress;
 use super::search::SearchIndex;
 
 const READ_WAIT: Duration = Duration::from_millis(20);
@@ -51,6 +52,10 @@ pub(super) struct State {
     pub(super) rebuild_due_at: Option<Instant>,
     /// A successful journal batch skipped a cycle that still needs verification.
     pub(super) replay_inexact: bool,
+    /// Latest 48-bit MFT record cursor written by the worker during a full build.
+    pub(super) build_cursor: Arc<AtomicU64>,
+    /// Tracks pass 1 -> pass 2 percentage for the running full build.
+    pub(super) build_progress: Mutex<BuildProgress>,
 }
 
 pub(super) type Shared = Arc<RwLock<State>>;
@@ -151,6 +156,17 @@ fn search(
     hits: &mut Vec<Hit>,
 ) -> VolumeStatus {
     let mut status = state.status.clone();
+    if status.progress == Some(0)
+        && let Some(total) = status.total_files
+    {
+        let cursor = state.build_cursor.load(Ordering::Relaxed);
+        let percent = state
+            .build_progress
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .percent(cursor, total);
+        status.progress = Some(percent);
+    }
     if let Some(index) = &state.index {
         status.entries = index.table.len() as u64;
         if !request.wants_status() && !request.wants_status_v2() {
@@ -369,11 +385,11 @@ mod tests {
     fn the_total_is_unknown_until_a_build_starts_and_never_below_the_entries() {
         let volume = building_volume();
         assert_eq!(status_of(&volume).total_files, None);
-        super::super::lifecycle::begin_build(&mut volume.shared.write().unwrap().status, Some(10));
+        super::super::lifecycle::begin_build(&mut volume.shared.write().unwrap(), Some(10));
         let building = status_of(&volume);
         assert_eq!(
             (building.progress, building.total_files),
-            (Some(0), Some(10))
+            (Some(1), Some(10))
         );
         let index = navo_index::ntfs::test_support::MftFixture::new(40, 7)
             .read()
@@ -390,9 +406,34 @@ mod tests {
         let volume = building_volume();
         let mut state = volume.shared.write().unwrap();
         state.status.total_files = Some(5);
-        super::super::lifecycle::begin_build(&mut state.status, None);
+        super::super::lifecycle::begin_build(&mut state, None);
         drop(state);
         assert_eq!(status_of(&volume).total_files, None);
+    }
+
+    #[test]
+    fn build_progress_reports_rising_percent_from_mft_cursor_and_resets_on_new_build() {
+        let volume = building_volume();
+        let sink = {
+            let mut state = volume.shared.write().unwrap();
+            super::super::lifecycle::begin_build(&mut state, Some(1_000));
+            Arc::clone(&state.build_cursor)
+        };
+        let got: Vec<Option<u8>> = [0, 500, 1_000, 0, 500, 1_000]
+            .into_iter()
+            .map(|cursor| {
+                sink.store(cursor, Ordering::Relaxed);
+                status_of(&volume).progress
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [Some(1), Some(25), Some(50), Some(50), Some(74), Some(99)]
+        );
+        // A new build resets the cursor sink and returns to pass 1.
+        super::super::lifecycle::begin_build(&mut volume.shared.write().unwrap(), Some(1_000));
+        assert_eq!(sink.load(Ordering::Relaxed), 0);
+        assert_eq!(status_of(&volume).progress, Some(1));
     }
 
     fn status_v2_of(volume: &SharedVolume) -> pipe::VolumeDetail {
@@ -508,7 +549,7 @@ mod tests {
         rebuilds.started(&volume.shared, due, due_at);
         {
             let mut state = volume.shared.write().unwrap();
-            begin_build(&mut state.status, Some(100));
+            begin_build(&mut state, Some(100));
             state.status.progress = Some(25);
         }
 
@@ -539,7 +580,7 @@ mod tests {
         let volume = building_volume();
         {
             let mut state = volume.shared.write().unwrap();
-            super::super::lifecycle::begin_build(&mut state.status, Some(500));
+            super::super::lifecycle::begin_build(&mut state, Some(500));
             state.status.progress = Some(25);
             state.builds.full_builds = 1;
         }

@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::PathBuf;
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use navo_index::file;
@@ -265,14 +265,12 @@ impl Worker {
             .mft_records()
             .inspect_err(|error| tracing::warn!(%error, "reading the MFT record count"))
             .ok();
-        begin_build(
-            &mut self
-                .shared
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .status,
-            total_files,
-        );
+        let cursor_sink = {
+            let mut state = self.shared.write().unwrap_or_else(PoisonError::into_inner);
+            begin_build(&mut state, total_files);
+            Arc::clone(&state.build_cursor)
+        };
+        volume.watch_cursor(cursor_sink);
         let hint = rebuild_hint(&self.shared);
         self.log_line(format_args!("build queued {}:", self.drive.letter));
         let permit = BUILDS.acquire(cancel)?;

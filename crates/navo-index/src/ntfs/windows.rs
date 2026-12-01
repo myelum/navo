@@ -1,5 +1,7 @@
 #![allow(unsafe_code, reason = "NTFS volume control calls require Win32 FFI")]
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{io, ptr};
 
 use windows_sys::Win32::Foundation::{
@@ -27,6 +29,7 @@ pub struct Volume {
     handle: VolumeHandle,
     drive: char,
     record_buffer: Vec<u8>,
+    cursor_sink: Option<Arc<AtomicU64>>,
 }
 
 struct VolumeHandle(HANDLE);
@@ -37,6 +40,7 @@ impl Volume {
             handle: VolumeHandle::open_volume(drive, GENERIC_READ, "open volume")?,
             drive,
             record_buffer: Vec::new(),
+            cursor_sink: None,
         };
         let data = volume.control(FSCTL_GET_NTFS_VOLUME_DATA, &[], 96)?;
         let size = u32::from_le_bytes(super::field(&data, 48)?) as usize;
@@ -45,6 +49,11 @@ impl Volume {
         }
         volume.record_buffer.resize(size + 16, 0);
         Ok(volume)
+    }
+
+    /// Records the 48-bit MFT record cursor into `sink` before each enumeration read.
+    pub fn watch_cursor(&mut self, sink: Arc<AtomicU64>) {
+        self.cursor_sink = Some(sink);
     }
 
     pub fn enumerate(
@@ -281,6 +290,9 @@ impl VolumeIo for Volume {
     }
 
     fn enumerate(&mut self, cursor: u64) -> Result<Option<Vec<u8>>, NtfsError> {
+        if let Some(sink) = &self.cursor_sink {
+            sink.store(cursor & 0x0000_ffff_ffff_ffff, Ordering::Relaxed);
+        }
         self.enumerate_from(cursor, 64 * 1024)
     }
 

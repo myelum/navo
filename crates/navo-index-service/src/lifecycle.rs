@@ -1,5 +1,9 @@
+use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use super::answer::State;
+use super::build_progress::BuildProgress;
 use super::config::Drive;
 
 use navo_index::file::{self, FileError, Header};
@@ -16,11 +20,17 @@ pub(super) fn clear_failures(errors: &mut Vec<String>, prefix: &str) {
     errors.retain(|message| !message.starts_with(prefix));
 }
 
-/// Marks a full build as started; `total_files` stays unknown when the MFT count could not be read.
-pub(super) fn begin_build(status: &mut navo_index::pipe::VolumeStatus, total_files: Option<u64>) {
-    status.progress = Some(0);
-    status.total_files = total_files;
-    clear_failures(&mut status.errors, UNRESOLVED);
+/// Marks a full build as started and resets its MFT cursor progress tracker.
+/// `total_files` stays unknown when the MFT count could not be read.
+pub(super) fn begin_build(state: &mut State, total_files: Option<u64>) {
+    state.status.progress = Some(0);
+    state.status.total_files = total_files;
+    clear_failures(&mut state.status.errors, UNRESOLVED);
+    state.build_cursor.store(0, Ordering::Relaxed);
+    *state
+        .build_progress
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = BuildProgress::new();
 }
 
 pub(super) fn report_unknown_sizes(errors: &mut Vec<String>, count: u64) {
