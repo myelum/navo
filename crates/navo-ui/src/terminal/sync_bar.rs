@@ -6,8 +6,8 @@
 use std::path::Path;
 use std::rc::Rc;
 
+use gpui_kit::Role;
 use gpui_kit::base::{Button as BaseButton, TestSupportExt};
-use gpui_kit::{FontWeight, Role};
 use navo_term::SyncWait;
 
 use super::session::{SessionState, TerminalSession};
@@ -183,7 +183,7 @@ fn render_ready_button(
             px(SYNC_ICON_SIZE),
             t.colors.accent_text,
         ))
-        .child(sync_button_label(folder_name, is_compact, t))
+        .child(sync_button_label(folder_name, is_compact))
         .children(kbd)
         .into_any_element()
 }
@@ -222,69 +222,40 @@ fn render_waiting_button(
         .text_color(t.colors.muted)
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .child(icon(glyph, px(SYNC_ICON_SIZE), t.colors.muted))
-        .child(sync_button_label(folder_name, is_compact, t))
+        .child(sync_button_label(folder_name, is_compact))
         .into_any_element()
 }
 
-fn sync_button_label(folder_name: SharedString, is_compact: bool, t: &Theme) -> AnyElement {
-    if is_compact {
-        return div()
-            .whitespace_nowrap()
-            .child(navo_l10n::tr("terminal-sync-short"))
-            .into_any_element();
-    }
-    let prefix = navo_l10n::tr("terminal-sync-prefix");
+fn sync_button_label(folder_name: SharedString, is_compact: bool) -> AnyElement {
+    let text: SharedString = if is_compact {
+        navo_l10n::tr("terminal-sync-short").into()
+    } else {
+        navo_l10n::t!("terminal-sync-to", folder = folder_name.as_ref()).into()
+    };
     div()
-        .flex()
-        .items_center()
-        .gap(t.spacing.xxs)
         .min_w_0()
         .whitespace_nowrap()
-        .child(prefix)
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(folder_name),
-        )
+        .truncate()
+        .child(text)
         .into_any_element()
 }
 
 fn render_waiting_reason(reason: &SyncWait, is_compact: bool, t: &Theme) -> AnyElement {
     let spoken = waiting_reason_text(reason, is_compact);
-    let row = div()
+    div()
         .id("terminal-sync-reason")
         .role(Role::Status)
         .aria_label(spoken.clone())
         .test_support()
         .flex()
         .items_center()
-        .gap(t.spacing.xxs)
         .min_w_0()
         .overflow_hidden()
         .whitespace_nowrap()
         .text_size(t.typography.small)
-        .text_color(t.colors.muted);
-
-    if let SyncWait::Running(cmd) = reason
-        && !cmd.is_empty()
-    {
-        let prefix = (!is_compact).then(|| navo_l10n::tr("terminal-sync-wait-running-prefix"));
-        let suffix = navo_l10n::tr("terminal-sync-wait-running-suffix");
-        return row
-            .when_some(prefix, |d, text| d.child(text))
-            .child(
-                div()
-                    .font_family(t.typography.mono_font.clone())
-                    .text_color(t.colors.text)
-                    .truncate()
-                    .child(cmd.clone()),
-            )
-            .child(suffix)
-            .into_any_element();
-    }
-
-    row.child(div().truncate().child(spoken)).into_any_element()
+        .text_color(t.colors.muted)
+        .child(div().truncate().child(spoken))
+        .into_any_element()
 }
 
 fn waiting_reason_text(reason: &SyncWait, is_compact: bool) -> SharedString {

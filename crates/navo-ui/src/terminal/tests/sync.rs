@@ -515,7 +515,8 @@ fn ctrl_shift_h_syncs_when_ready_and_writes_nothing_while_running(cx: &mut TestA
     handle.emit(&osc_command_running("cargo build"));
     cx.run_until_parked();
 
-    // Ctrl+Shift+H while a command is running writes nothing.
+    // Ctrl+Shift+H while a command is running follows the same policy as the disabled Sync button:
+    // it writes nothing and does not silently queue a sync for the next prompt.
     cx.simulate_keystrokes(window, "ctrl-shift-h");
     cx.run_until_parked();
     assert!(
@@ -523,8 +524,17 @@ fn ctrl_shift_h_syncs_when_ready_and_writes_nothing_while_running(cx: &mut TestA
         "Ctrl+Shift+H while running must write nothing"
     );
 
-    // Return to a clean trusted prompt (clearing pending sync from the running attempt).
+    // Returning to a clean trusted prompt must still have written nothing.
+    handle.emit(&osc_command_done(0));
     handle.emit(&osc_prompt_ready());
+    cx.run_until_parked();
+    assert!(
+        handle.written().is_empty(),
+        "Ctrl+Shift+H while waiting must not silently queue a delayed sync"
+    );
+
+    // Once ready at a trusted prompt, Ctrl+Shift+H writes the sync command immediately.
+    cx.simulate_keystrokes(window, "ctrl-shift-h");
     cx.run_until_parked();
     let expected = format!(
         "Set-Location -LiteralPath '{}'\r",
@@ -533,7 +543,7 @@ fn ctrl_shift_h_syncs_when_ready_and_writes_nothing_while_running(cx: &mut TestA
     assert_eq!(
         String::from_utf8(handle.written()).expect("utf8"),
         expected,
-        "queued sync from Ctrl+Shift+H must flush once at the next trusted prompt"
+        "Ctrl+Shift+H at a ready trusted prompt must sync immediately"
     );
 }
 

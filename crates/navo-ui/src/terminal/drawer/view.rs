@@ -267,8 +267,10 @@ impl TerminalDrawer {
         };
         self.dragged = true;
         let cell = pixel_to_cell(event.position, layout);
-        active.update(cx, |session, cx| session.update_selection(cell, cx));
-        cx.notify();
+        let changed = active.update(cx, |session, cx| session.update_selection(cell, cx));
+        if changed {
+            cx.notify();
+        }
     }
 
     fn on_grid_left_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -279,6 +281,7 @@ impl TerminalDrawer {
         let Some(active) = self.active_session() else {
             return;
         };
+        active.update(cx, |session, _| session.end_selection());
         if !self.dragged && self.selection_mode == SelectionMode::Simple {
             active.update(cx, |session, cx| {
                 session.clear_selection(cx);
@@ -299,6 +302,9 @@ impl TerminalDrawer {
         cx: &mut Context<Self>,
     ) {
         self.selecting = false;
+        if let Some(active) = self.active_session() {
+            active.update(cx, |session, _| session.end_selection());
+        }
         window.focus(&self.focus, cx);
         self.context_menu_pos = event.position;
         popup_menu::open(&self.context_menu, window, cx);

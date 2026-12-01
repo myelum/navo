@@ -592,3 +592,76 @@ fn bare_osc133_d_clears_stale_exit_code() {
     handle.emit(b"\x1b]133;D\x1b\\");
     assert_eq!(session.last_exit_code(), None);
 }
+
+#[test]
+fn type_ahead_before_osc133_c_never_flushes_queued_sync_on_next_prompt() {
+    let (mut session, handle, _) = wired(ShellKind::Bash, Some(TEST_NONCE));
+    handle.emit(&osc_a_st(TEST_NONCE));
+
+    // Enter locally enters Running, then user types ahead BEFORE the shell's 133;C arrives.
+    session.write(b"cargo build\r").unwrap();
+    session.write(b"ls").unwrap();
+    handle.emit(b"\x1b]133;C;cargo build\x1b\\");
+
+    // Sync requested after 133;C must not flush onto the buffered "ls" when 133;A arrives.
+    assert_eq!(
+        session.sync_cwd(Path::new("/tmp/next")).unwrap(),
+        Some(SyncWait::Running(String::from("cargo build")))
+    );
+    handle.emit(b"\x1b]133;D;0\x1b\\");
+    handle.emit(&osc_a_st(TEST_NONCE));
+
+    assert_eq!(
+        handle.written(),
+        b"cargo build\rls",
+        "type-ahead before 133;C must survive 133;C and prevent any sync bytes at 133;A"
+    );
+    assert_eq!(session.prompt(), PromptState::AtPrompt { typed: true });
+}
+
+#[test]
+fn startup_type_ahead_while_unknown_marks_first_prompt_typed() {
+    let (mut session, handle, _) = wired(ShellKind::Bash, Some(TEST_NONCE));
+    assert_eq!(session.prompt(), PromptState::Unknown);
+
+    session.write(b"echo early").unwrap();
+    handle.emit(&osc_a_st(TEST_NONCE));
+
+    assert_eq!(
+        session.prompt(),
+        PromptState::AtPrompt { typed: true },
+        "type-ahead while Unknown must fail closed as typed on the first trusted prompt"
+    );
+}
+
+#[test]
+fn bare_osc133_d_without_exit_code_does_not_mark_in_sync() {
+    let (session, handle, _) = wired(ShellKind::Bash, Some(TEST_NONCE));
+    handle.emit(&osc_a_st(TEST_NONCE));
+    assert_eq!(session.sync_cwd(Path::new("/tmp/target")).unwrap(), None);
+
+    // Bare 133;D (exit_code = None) must NOT affirmatively mark In sync.
+    handle.emit(b"\x1b]133;D\x1b\\");
+    handle.emit(&osc_a_st(TEST_NONCE));
+
+    assert!(
+        !session.is_synced_to(Path::new("/tmp/target")),
+        "missing exit code must not mark folder as In sync"
+    );
+}
+
+#[test]
+fn posix_same_folder_preserves_trailing_backslash() {
+    let (session, handle, _) = wired(ShellKind::Bash, Some(TEST_NONCE));
+    handle.emit(&osc_a_st(TEST_NONCE));
+    assert_eq!(session.sync_cwd(Path::new("/tmp/work")).unwrap(), None);
+    handle.emit(b"\x1b]133;D;0\x1b\\");
+    handle.emit(&osc_a_st(TEST_NONCE));
+
+    assert!(session.is_synced_to(Path::new("/tmp/work")));
+    assert!(session.is_synced_to(Path::new("/tmp/work/")));
+    assert!(
+        !session.is_synced_to(Path::new(r"/tmp/work\")),
+        "trailing backslash is a distinct POSIX directory name"
+    );
+}

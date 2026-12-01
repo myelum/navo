@@ -95,7 +95,7 @@ pub struct TerminalDrawer {
     _context_menu_sub: Subscription,
     focus: FocusHandle,
     prefs: TerminalPrefs,
-    on_bell_sound: Rc<dyn Fn()>,
+    on_bell_sound: Rc<dyn Fn() -> bool>,
     last_bell_sound: Option<Instant>,
     grid_layout: Rc<Cell<Option<GridLayout>>>,
     selecting: bool,
@@ -224,7 +224,10 @@ impl TerminalDrawer {
     /// Overrides the bell sound callback (used in headless tests to assert sound-mode triggers).
     #[cfg(test)]
     pub(crate) fn set_bell_sound_hook(&mut self, hook: Rc<dyn Fn()>) {
-        self.on_bell_sound = hook;
+        self.on_bell_sound = Rc::new(move || {
+            hook();
+            true
+        });
     }
 
     /// Currently tracked active pane folder targeted by the Sync button, if local.
@@ -249,11 +252,17 @@ impl TerminalDrawer {
         self.sync_active_to(&folder, window, cx);
     }
 
-    /// Syncs the active session to `folder` via `navo-term`'s serialized sync API.
+    /// Syncs the active session to `folder` via `navo-term`'s serialized sync API when ready.
+    /// Follows the same policy as the Sync button: never silently queues while waiting.
     pub fn sync_active_to(&mut self, folder: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let Some(active) = self.active_session() else {
             return;
         };
+        if active.read(cx).sync_reason(folder).is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return;
+        }
         if let Err(error) = active.update(cx, |session, cx| session.sync_to(folder, cx)) {
             tracing::warn!(%error, folder = %folder.display(), "terminal folder sync failed");
         }

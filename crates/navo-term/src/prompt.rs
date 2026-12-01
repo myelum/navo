@@ -98,13 +98,12 @@ impl WriterInner {
         // Update prompt state before bytes reach the PTY so sync never races typed input.
         match self.state {
             PromptState::AtPrompt { .. } => self.advance_state_on_user_bytes(bytes),
-            PromptState::Running { .. } => {
-                // User typed ahead while a command is running: drop any queued sync so it can
-                // never glue onto buffered input at the next prompt.
+            PromptState::Running { .. } | PromptState::Unknown => {
+                // User typed ahead while a command is running or before the first prompt:
+                // drop any queued sync so it can never glue onto buffered input at 133;A.
                 self.typed_while_running = true;
                 self.pending_sync = None;
             }
-            PromptState::Unknown => {}
         }
         self.backend.write(bytes)
     }
@@ -123,7 +122,9 @@ impl WriterInner {
             self.clear_typed_preview();
             self.known_cwd = None;
             self.in_flight_sync = None;
-            self.typed_while_running = false;
+            self.typed_while_running = bytes
+                .get(enter_at + 1..)
+                .is_some_and(|rest| rest.iter().any(|&b| b != b'\r' && b != b'\n'));
             self.state = PromptState::Running {
                 command,
                 started_at: Instant::now(),
@@ -209,6 +210,7 @@ impl WriterInner {
                 self.clear_typed_preview();
                 self.known_cwd = None;
                 self.in_flight_sync = Some(target.to_path_buf());
+                self.last_exit_code = None;
                 self.typed_while_running = false;
                 let display = command.trim_end_matches(['\r', '\n']).to_owned();
                 self.state = PromptState::Running {
@@ -275,7 +277,7 @@ impl WriterInner {
         self.record_mark(MarkKind::PromptStart, line, at);
         self.clear_typed_preview();
         if let Some(synced) = self.in_flight_sync.take()
-            && self.last_exit_code.is_none_or(|code| code == 0)
+            && self.last_exit_code == Some(0)
         {
             self.known_cwd = Some(synced);
         }
@@ -302,7 +304,6 @@ impl WriterInner {
         if self.in_flight_sync.is_none() {
             self.known_cwd = None;
         }
-        self.typed_while_running = false;
         self.record_mark(
             MarkKind::CommandExecuted {
                 command: command.clone(),
@@ -461,8 +462,16 @@ impl PtyWriter {
     }
 }
 
-fn trim_trailing_sep(s: &str) -> &str {
-    let trimmed = s.trim_end_matches(['/', '\\']);
+fn is_windows_path(s: &str) -> bool {
+    s.as_bytes().get(1) == Some(&b':') || s.starts_with(r"\\")
+}
+
+fn trim_trailing_sep(s: &str, windows: bool) -> &str {
+    let trimmed = if windows {
+        s.trim_end_matches(['/', '\\'])
+    } else {
+        s.trim_end_matches('/')
+    };
     if trimmed.is_empty() { s } else { trimmed }
 }
 
@@ -473,9 +482,9 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     let (Some(a), Some(b)) = (a.to_str(), b.to_str()) else {
         return false;
     };
-    let (a, b) = (trim_trailing_sep(a), trim_trailing_sep(b));
-    let is_windows_path = a.as_bytes().get(1) == Some(&b':') || b.as_bytes().get(1) == Some(&b':');
-    if is_windows_path {
+    let windows = is_windows_path(a) || is_windows_path(b);
+    let (a, b) = (trim_trailing_sep(a, windows), trim_trailing_sep(b, windows));
+    if windows {
         a.replace('/', "\\")
             .eq_ignore_ascii_case(&b.replace('/', "\\"))
     } else {

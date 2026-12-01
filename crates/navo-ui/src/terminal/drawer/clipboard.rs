@@ -73,13 +73,13 @@ impl TerminalDrawer {
                         .update(cx, |session, cx| session.set_bell_marked(true, cx));
                 }
                 TerminalBell::Tab => {}
-                TerminalBell::Sound => self.ring_bell_sound(),
+                TerminalBell::Sound => self.ring_bell_sound(idx, cx),
             }
         }
         cx.notify();
     }
 
-    fn ring_bell_sound(&mut self) {
+    fn ring_bell_sound(&mut self, idx: usize, cx: &mut Context<Self>) {
         let now = Instant::now();
         if self
             .last_bell_sound
@@ -88,7 +88,12 @@ impl TerminalDrawer {
             return;
         }
         self.last_bell_sound = Some(now);
-        (self.on_bell_sound)();
+        if !(self.on_bell_sound)() && idx != self.active {
+            // Sound suppressed (e.g., Windows SoundSentry enabled): fall back to static tab mark.
+            self.sessions[idx]
+                .entity
+                .update(cx, |session, cx| session.set_bell_marked(true, cx));
+        }
     }
 
     pub(super) fn handle_running_key(

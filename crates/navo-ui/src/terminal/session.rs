@@ -53,6 +53,7 @@ pub struct TerminalSession {
     snapshot_rendered: AtomicBool,
     seen_bell_count: u64,
     bell_marked: bool,
+    last_drag_anchor: Option<(usize, usize, Side)>,
     _wake_task: Task<()>,
 }
 
@@ -223,6 +224,7 @@ impl TerminalSession {
             snapshot_rendered: AtomicBool::new(false),
             seen_bell_count,
             bell_marked: false,
+            last_drag_anchor: None,
             _wake_task: wake_task,
         }
     }
@@ -359,24 +361,38 @@ impl TerminalSession {
         mode: SelectionMode,
         cx: &mut Context<Self>,
     ) {
+        self.last_drag_anchor = Some((row, col, side));
         self.grid.start_selection(row, col, side, mode);
         self.refresh_snapshot();
         cx.notify();
     }
 
     /// Extends the active pointer selection to visible cell `(row, col)` and `side`.
+    /// Returns `false` (skipping redundant grid/snapshot work) when the anchor did not change.
     pub fn update_selection(
         &mut self,
         (row, col, side): (usize, usize, Side),
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        let anchor = (row, col, side);
+        if self.last_drag_anchor == Some(anchor) {
+            return false;
+        }
+        self.last_drag_anchor = Some(anchor);
         self.grid.update_selection(row, col, side);
         self.refresh_snapshot();
         cx.notify();
+        true
+    }
+
+    /// Finishes an active pointer drag so the next drag starts with a fresh anchor cache.
+    pub fn end_selection(&mut self) {
+        self.last_drag_anchor = None;
     }
 
     /// Clears any active selection and repaints affected rows.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        self.last_drag_anchor = None;
         let had = self.grid.clear_selection();
         if had {
             self.refresh_snapshot();
@@ -387,6 +403,7 @@ impl TerminalSession {
 
     /// Selects all non-empty scrollback and screen content.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.last_drag_anchor = None;
         self.grid.select_all();
         self.refresh_snapshot();
         cx.notify();
@@ -404,6 +421,7 @@ impl TerminalSession {
 
     /// Clears the visible screen, scrollback history, and any selection.
     pub fn clear_screen(&mut self, cx: &mut Context<Self>) {
+        self.last_drag_anchor = None;
         self.grid.clear();
         self.refresh_snapshot();
         cx.notify();

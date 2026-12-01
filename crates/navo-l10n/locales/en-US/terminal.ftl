@@ -37,14 +37,11 @@ settings-terminal-shell = Default shell
 settings-terminal-shell-help = Shell started for new built-in terminal sessions (blank uses the first detected shell)
 
 terminal-sync-short = Sync
-terminal-sync-prefix = Sync to
 terminal-sync-to = Sync to { $folder }
 terminal-sync-in-sync = In sync
 terminal-sync-tip = Sync terminal to { $path } (Ctrl+Shift+H)
 terminal-sync-in-sync-tip = Terminal is already in { $path }
 terminal-sync-wait-running = Waits for the prompt: { $command } is running
-terminal-sync-wait-running-prefix = Waits for the prompt:
-terminal-sync-wait-running-suffix = is running
 terminal-sync-wait-running-short = { $command } is running
 terminal-sync-wait-running-generic = Waits for the prompt: a command is running
 terminal-sync-wait-running-generic-short = Command is running
