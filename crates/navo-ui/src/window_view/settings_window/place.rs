@@ -107,9 +107,7 @@ impl NavoWindow {
         if !self.settings.host.is_open() {
             return;
         }
-        if self.record_settings_shown(shown, cx) {
-            cx.notify();
-        }
+        let _ = self.record_settings_shown(shown, cx);
     }
 
     /// Closes a hidden Settings window when its bounds touch no current work area so the caller

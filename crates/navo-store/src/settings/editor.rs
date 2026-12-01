@@ -34,7 +34,11 @@ const MAX_EXTENSION_LEN: usize = 32;
 pub struct LspServerConfig {
     pub enabled: bool,
     pub command: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_args"
+    )]
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language_id: Option<String>,

@@ -171,7 +171,7 @@ impl XlsxPageBuilder {
             set_cell(&mut self.header_cells, col, format_data_ref(value));
             return true;
         }
-        let Some(data_row_u32) = row_u32.checked_sub(header_idx + 1) else {
+        let Some(data_row_u32) = row_u32.checked_sub(header_idx.saturating_add(1)) else {
             return true;
         };
         let data_row = data_row_u32 as usize;

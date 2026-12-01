@@ -99,7 +99,7 @@ pub(super) fn clamped_timeout(timeout_ms: Option<u64>) -> Duration {
 /// Returns `true` when `edited_file`'s canonical parent folder lies inside any absolute,
 /// existing, canonical directory listed in `trusted_folders`. Fails closed with
 /// `FolderUnresolved` when `edited_file`'s folder cannot be canonicalised.
-pub(super) fn is_trusted_folder(
+pub(crate) fn is_trusted_folder(
     edited_file: &Path,
     trusted_folders: &[String],
 ) -> Result<bool, ToolError> {

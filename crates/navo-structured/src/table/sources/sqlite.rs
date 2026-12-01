@@ -29,6 +29,15 @@ const PROGRESS_STEP_INTERVAL: i32 = 10_000;
 /// Maximum progress ticks per operation (5,000,000 VM steps).
 const MAX_PROGRESS_TICKS: u32 = 500;
 
+/// Maximum byte length of a single SQLite string/BLOB allocation (16 MiB).
+const MAX_SQLITE_LENGTH: i32 = 16 * 1024 * 1024;
+
+/// Maximum byte length of a single SQL statement (1 MiB).
+const MAX_SQLITE_SQL_LENGTH: i32 = 1024 * 1024;
+
+/// Maximum expression tree depth in a SQL statement.
+const MAX_SQLITE_EXPR_DEPTH: i32 = 256;
+
 /// Quotes a SQLite identifier with double quotes, doubling embedded `"` characters.
 #[must_use]
 pub fn quote_identifier(name: &str) -> String {
@@ -207,6 +216,13 @@ fn open_immutable_uri(uri: &str) -> Result<SqliteTableSource, rusqlite::Error> {
 /// Applies read-only limits, `PRAGMA query_only`, progress budget, authorizer, and loads sheets.
 fn configure_and_load(mut conn: Connection) -> Result<SqliteTableSource, rusqlite::Error> {
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
+    conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_SQLITE_LENGTH)?;
+    conn.set_limit(
+        Limit::SQLITE_LIMIT_COLUMN,
+        i32::try_from(MAX_COLUMNS).unwrap_or(i32::MAX),
+    )?;
+    conn.set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQLITE_SQL_LENGTH)?;
+    conn.set_limit(Limit::SQLITE_LIMIT_EXPR_DEPTH, MAX_SQLITE_EXPR_DEPTH)?;
     conn.execute_batch("PRAGMA query_only = ON;")?;
     let progress_ticks = install_progress_handler(&mut conn)?;
     install_read_only_authorizer(&mut conn)?;

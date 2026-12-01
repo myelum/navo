@@ -193,8 +193,95 @@ fn opt_in_lsp_sends_did_change_and_drops_session_on_viewer_close(cx: &mut TestAp
     press(cx, rig.window, &rig.view, "escape");
     press(cx, rig.window, &rig.view, "escape");
     settle(cx, &rig.view);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !rig.dropped.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
     assert!(
         rig.dropped.load(Ordering::SeqCst),
         "LSP session outlived its viewer"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_viewer_drops_slow_lsp_session_off_the_ui_thread(cx: &mut TestAppContext) {
+    struct SlowDropSession {
+        gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        drop_thread: Arc<Mutex<Option<std::thread::ThreadId>>>,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Drop for SlowDropSession {
+        fn drop(&mut self) {
+            *self.drop_thread.lock().unwrap() = Some(std::thread::current().id());
+            if let Some(rx) = self.gate.lock().unwrap().take() {
+                let _ = rx.recv_timeout(Duration::from_secs(2));
+            }
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    impl LspSession for SlowDropSession {
+        fn did_change(&self, _: i32, _: String) {}
+        fn hover(&self, _: LspPosition) -> Result<Option<LspHover>, String> {
+            Ok(None)
+        }
+        fn definition(&self, _: LspPosition) -> Result<Vec<LspLocation>, String> {
+            Ok(Vec::new())
+        }
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let rx_slot = Arc::new(Mutex::new(Some(rx)));
+    let drop_thread = Arc::new(Mutex::new(None));
+    let drop_thread_hook = Arc::clone(&drop_thread);
+    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped_hook = Arc::clone(&dropped);
+
+    let source = b"fn main() {}\n".to_vec();
+    let fs = fake_with("main.rs", source.len() as u64);
+    let log = Log::default();
+    let files = FileHooks {
+        lsp: Arc::new(move |_| {
+            let rx = rx_slot.lock().unwrap().take();
+            Ok(Some(Arc::new(SlowDropSession {
+                gate: Mutex::new(rx),
+                drop_thread: Arc::clone(&drop_thread_hook),
+                dropped: Arc::clone(&dropped_hook),
+            }) as Arc<dyn LspSession>))
+        }),
+        ..hooks(Setup::new(source), &log)
+    };
+    let (window, view) = window_with(cx, fs, files, super::super::Kinds::builtin());
+    press(cx, window, &view, "down");
+    press(cx, window, &view, "f3");
+    settle(cx, &view);
+    redraw(cx, window);
+
+    let ui_thread = std::thread::current().id();
+    let started = std::time::Instant::now();
+    press(cx, window, &view, "escape");
+    let elapsed = started.elapsed();
+    assert!(
+        !dropped.load(Ordering::SeqCst),
+        "UI thread must return before gated LSP drop completes"
+    );
+    let _ = tx.send(());
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "closing viewer blocked UI thread for {elapsed:?} waiting on LSP drop"
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !dropped.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert!(
+        dropped.load(Ordering::SeqCst),
+        "slow LSP session was never dropped off-thread"
+    );
+    assert_ne!(
+        *drop_thread.lock().unwrap(),
+        Some(ui_thread),
+        "LSP session must drop on a background thread, not the UI thread"
     );
 }

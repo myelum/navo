@@ -61,19 +61,22 @@ impl LspProcess {
             return;
         }
         let deadline = Instant::now() + grace;
+        let mut exited = false;
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => {
-                    self.reaped = true;
-                    return;
+                    exited = true;
+                    break;
                 }
                 Ok(None) if Instant::now() < deadline => thread::sleep(EXIT_POLL),
                 _ => break,
             }
         }
         kill_tree(self);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if !exited {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
         self.reaped = true;
     }
 }

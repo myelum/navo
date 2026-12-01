@@ -113,6 +113,29 @@ impl NavoWindow {
     }
 
     pub(super) fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_undo(None, window, cx);
+    }
+
+    /// Undoes the file operation represented by `id` when it is still the latest undoable row.
+    /// Refuses stale rows and never falls back to workspace undo.
+    pub(super) fn undo_activity(
+        &mut self,
+        id: crate::activity::ActivityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(expected_items) = self.job_ui.activity.latest_undoable_batch(id) else {
+            return;
+        };
+        self.start_undo(Some((id, expected_items)), window, cx);
+    }
+
+    fn start_undo(
+        &mut self,
+        target: Option<(crate::activity::ActivityId, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let generation = self.browser.invalidate_undo();
         let is_busy = self.prompt.is_some()
             || self.browser.pending().is_some()
@@ -121,12 +144,16 @@ impl NavoWindow {
             return;
         }
         let hooks = self.browser.rename_hooks().cloned();
-        let after = self.workspace_undo_after();
+        let after = if target.is_some() {
+            None
+        } else {
+            self.workspace_undo_after()
+        };
         self.run_off_thread(
             Box::new(move || {
                 let result = query(hooks, after);
                 Box::new(move |view, window, cx| {
-                    view.undo_queried((generation, result), window, cx);
+                    view.undo_queried((generation, target, result), window, cx);
                 })
             }),
             window,
@@ -136,7 +163,11 @@ impl NavoWindow {
 
     fn undo_queried(
         &mut self,
-        (generation, result): (u64, UndoQuery),
+        (generation, target, result): (
+            u64,
+            Option<(crate::activity::ActivityId, usize)>,
+            UndoQuery,
+        ),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -148,6 +179,9 @@ impl NavoWindow {
             return;
         }
         if matches!(result, UndoQuery::Workspace) {
+            if target.is_some() {
+                return;
+            }
             return self.restore_workspace(window, cx);
         }
         if self.job_ui.is_restoring {
@@ -161,6 +195,15 @@ impl NavoWindow {
             Ok(None) => return self.tell_undo(tr("undo-nothing"), cx),
             Err(reason) => return self.tell_undo(t!("undo-read-failed", reason = reason), cx),
         };
+        if let Some((target_id, expected_items)) = target {
+            let matches_row = self.job_ui.activity.latest_undoable_batch(target_id)
+                == Some(expected_items)
+                && offer.items() == expected_items
+                && matches!(offer.plan.kind, OpKind::Rename | OpKind::Save);
+            if !matches_row {
+                return;
+            }
+        }
         self.apply_undo_offer(offer, retire, cx);
     }
 

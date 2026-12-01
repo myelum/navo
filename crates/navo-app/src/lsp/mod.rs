@@ -44,9 +44,10 @@ impl LiveLsp {
         let editor = Arc::clone(&self.editor);
         Arc::new(move |open: LspOpen| {
             let ext = file_extension(open.location.as_str());
-            let config = {
+            let (config, trusted_folders) = {
                 let guard = editor.read().unwrap_or_else(PoisonError::into_inner);
-                ext.and_then(|ext| guard.lsp_for_extension(ext).cloned())
+                let config = ext.and_then(|ext| guard.lsp_for_extension(ext).cloned());
+                (config, guard.trusted_folders.clone())
             };
             let Some(config) = config else {
                 return Ok(None);
@@ -60,6 +61,12 @@ impl LiveLsp {
                 &file_path,
             )
             .map_err(|error| LspError::Guard(error).to_string())?;
+            let trusted =
+                crate::editor_tools::guard::is_trusted_folder(&file_path, &trusted_folders)
+                    .map_err(|error| LspError::Guard(error).to_string())?;
+            if !trusted {
+                return Ok(None);
+            }
             let root = crate::editor_tools::guard::repo_root(&file_path)
                 .map_err(|error| LspError::Guard(error).to_string())?;
             let language_id = ext

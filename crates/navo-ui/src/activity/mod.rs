@@ -219,13 +219,24 @@ impl Activity {
     }
 
     fn note_batch(&mut self, job: &JobInfo) {
-        if job.kind == OpKind::Rename && !job.rename.undo {
+        if matches!(job.kind, OpKind::Rename | OpKind::Save) && !job.rename.undo {
             self.batches.push((ActivityId::Job(job.id), job.items));
         }
     }
 
     pub fn set_undo_key(&mut self, key: Option<SharedString>) {
         self.undo_key = key;
+    }
+
+    /// Returns the item count when `id` is the single latest undoable Done activity item.
+    #[must_use]
+    pub fn latest_undoable_batch(&self, id: ActivityId) -> Option<usize> {
+        let &(top, count) = self.batches.last()?;
+        let visible = self
+            .entries
+            .iter()
+            .any(|entry| entry.item.id == id && entry.item.kind == ActivityKind::Done);
+        (top == id && visible).then_some(count)
     }
 
     pub fn shows_batch(&self, items: usize) -> bool {
@@ -246,6 +257,7 @@ impl Activity {
             && let Some((id, _)) = self.batches.pop()
         {
             self.dismiss(id);
+            self.sync_undoable();
         }
     }
 
@@ -253,6 +265,7 @@ impl Activity {
         self.entries
             .retain(|entry| !matches!(entry.life, Life::Until(at) if at <= now));
         self.unpin_ended();
+        self.sync_undoable();
     }
 
     pub fn next_expiry(&self) -> Option<Instant> {
@@ -399,11 +412,23 @@ impl Activity {
             });
         }
         self.unpin_ended();
+        self.sync_undoable();
     }
 
     fn remove(&mut self, id: ActivityId) {
         self.entries.retain(|entry| entry.item.id != id);
         self.unpin_ended();
+        self.sync_undoable();
+    }
+
+    /// Ensures only the single latest undoable Done entry advertises an Undo action.
+    fn sync_undoable(&mut self) {
+        let top = self.batches.last().map(|&(id, _)| id);
+        for entry in &mut self.entries {
+            if entry.item.kind == ActivityKind::Done {
+                entry.item.can_undo = top == Some(entry.item.id);
+            }
+        }
     }
 
     fn unpin_ended(&mut self) {

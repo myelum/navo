@@ -642,3 +642,67 @@ fn clicking_dismiss_on_an_undo_toast_clears_the_strip_and_next_ctrl_z_asks(
     rig.press(cx, &["ctrl-z"]);
     assert!(rig.is_asking(cx));
 }
+
+#[gpui_kit::test]
+fn activity_undo_only_targets_latest_undoable_row_and_never_undoes_workspace(
+    cx: &mut TestAppContext,
+) {
+    use crate::activity::ActivityId;
+    use crate::activity_strip::{Act, Stop};
+
+    // Part A: two undoable renames (A then B) -> older row must NOT expose Undo and invoking
+    // Undo for the older row must NOT revert rename B.
+    let journal = Journal::default();
+    let rig = open(cx, files(), &journal);
+    rig.rename_first(cx);
+    assert!(rig.listing(cx).contains(&"renamed.txt".to_owned()));
+    rig.press(cx, &["home", "down", "f2", "ctrl-a"]);
+    rig.type_text(cx, "b1.txt");
+    rig.press(cx, &["enter"]);
+    rig.wait(cx, Duration::from_millis(200));
+    assert!(rig.listing(cx).contains(&"b1.txt".to_owned()));
+
+    let done_ids: Vec<(ActivityId, bool)> = rig.view.read_with(cx, |view, _| {
+        view.job_ui
+            .strip
+            .items
+            .iter()
+            .filter(|item| item.kind == ActivityKind::Done)
+            .map(|item| (item.id, item.can_undo))
+            .collect()
+    });
+    assert_eq!(done_ids.len(), 2, "expected two Done rows: {done_ids:?}");
+    let (newest_id, newest_can_undo) = done_ids[0];
+    let (older_id, older_can_undo) = done_ids[1];
+    assert!(newest_can_undo, "newest Done row should be undoable");
+    assert!(!older_can_undo, "older Done row must not be undoable");
+
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.view.update(cx, |view, cx| {
+            view.run_stop(Stop::Button(older_id, Act::Undo), window, cx);
+        });
+    })
+    .expect("window");
+    rig.wait(cx, Duration::from_millis(200));
+    assert!(
+        rig.listing(cx).contains(&"b1.txt".to_owned()),
+        "older row Undo must never revert newer rename B"
+    );
+
+    // Part B: deleting a workspace after the latest rename -> clicking Undo on the file activity
+    // row must never execute UndoQuery::Workspace.
+    rig.add_and_delete_workspace(cx);
+    assert_eq!(rig.workspaces(cx), 1);
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.view.update(cx, |view, cx| {
+            view.run_stop(Stop::Button(newest_id, Act::Undo), window, cx);
+        });
+    })
+    .expect("window");
+    rig.wait(cx, Duration::from_millis(200));
+    assert_eq!(
+        rig.workspaces(cx),
+        1,
+        "file activity Undo must never restore a deleted workspace"
+    );
+}

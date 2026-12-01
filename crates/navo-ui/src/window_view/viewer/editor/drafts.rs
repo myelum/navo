@@ -1,6 +1,9 @@
 //! Crash-safe editor drafts in the F3 editor (E7b): debounced background autosave via
 //! `FileHooks`, deletion on clean save or explicit discard, and a calm restore banner on reopen.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::base::input::Rope;
 use gpui_kit::{Focusable, Role, Stateful, Task};
@@ -29,6 +32,7 @@ pub(super) struct EditorDrafts {
     loading: Option<Task<()>>,
     autosave: Option<Task<()>>,
     has_saved_draft: bool,
+    generation: Arc<AtomicU64>,
 }
 
 struct AutosaveJob {
@@ -36,6 +40,8 @@ struct AutosaveJob {
     location: Location,
     rope: Rope,
     stamp: Option<FileStamp>,
+    generation: Arc<AtomicU64>,
+    expected_generation: u64,
 }
 
 fn stamp_differs(draft: Option<DraftFileStamp>, current: Option<FileStamp>) -> bool {
@@ -95,21 +101,39 @@ impl EditorView {
         }
         self.drafts.pending = None;
         let revision = self.revision;
+        let expected_generation = self.drafts.generation.load(Ordering::SeqCst);
         self.drafts.autosave = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(DRAFT_DEBOUNCE_DELAY).await;
-            let Ok(Some(job)) = this.update(cx, |view, cx| view.autosave_job(revision, cx)) else {
+            let Ok(Some(job)) = this.update(cx, |view, cx| {
+                view.autosave_job(revision, expected_generation, cx)
+            }) else {
                 return;
             };
             let outcome = cx.background_spawn(async move { run_autosave(job) }).await;
-            let saved = matches!(outcome, Ok(DraftSaveOutcome::Saved { .. }));
+            let saved = matches!(outcome, Some(Ok(DraftSaveOutcome::Saved { .. })));
             let _ = this.update(cx, |view, _cx| {
-                view.drafts.has_saved_draft |= saved;
+                view.record_autosave(expected_generation, saved);
             });
         }));
     }
 
-    fn autosave_job(&self, revision: u64, cx: &App) -> Option<AutosaveJob> {
-        if !self.dirty || !self.edited || self.revision != revision {
+    fn record_autosave(&mut self, expected_generation: u64, saved: bool) {
+        if self.drafts.generation.load(Ordering::SeqCst) == expected_generation {
+            self.drafts.has_saved_draft |= saved;
+        }
+    }
+
+    fn autosave_job(
+        &self,
+        revision: u64,
+        expected_generation: u64,
+        cx: &App,
+    ) -> Option<AutosaveJob> {
+        if !self.dirty
+            || !self.edited
+            || self.revision != revision
+            || self.drafts.generation.load(Ordering::SeqCst) != expected_generation
+        {
             return None;
         }
         Some(AutosaveJob {
@@ -117,11 +141,14 @@ impl EditorView {
             location: self.host.location.clone(),
             rope: self.editor.read(cx).text().clone(),
             stamp: self.stamp,
+            generation: Arc::clone(&self.drafts.generation),
+            expected_generation,
         })
     }
 
     /// Cancels any pending autosave and deletes the file's draft in the background.
     pub(super) fn delete_draft(&mut self, cx: &mut Context<Self>) {
+        self.drafts.generation.fetch_add(1, Ordering::SeqCst);
         self.drafts.autosave = None;
         self.drafts.pending = None;
         self.drafts.has_saved_draft = false;
@@ -229,14 +256,25 @@ impl EditorView {
     }
 }
 
-fn run_autosave(job: AutosaveJob) -> Result<DraftSaveOutcome, String> {
+fn run_autosave(job: AutosaveJob) -> Option<Result<DraftSaveOutcome, String>> {
+    if job.generation.load(Ordering::SeqCst) != job.expected_generation {
+        return None;
+    }
     if job.rope.len() > MAX_DRAFT_BYTES {
         (job.hooks.delete_draft)(&job.location);
-        return Ok(DraftSaveOutcome::SkippedTooLarge {
+        return Some(Ok(DraftSaveOutcome::SkippedTooLarge {
             size: job.rope.len(),
             limit: MAX_DRAFT_BYTES,
-        });
+        }));
     }
     let text = job.rope.to_string();
-    (job.hooks.save_draft)(&job.location, text.as_bytes(), job.stamp)
+    if job.generation.load(Ordering::SeqCst) != job.expected_generation {
+        return None;
+    }
+    let outcome = (job.hooks.save_draft)(&job.location, text.as_bytes(), job.stamp);
+    if job.generation.load(Ordering::SeqCst) != job.expected_generation {
+        (job.hooks.delete_draft)(&job.location);
+        return None;
+    }
+    Some(outcome)
 }

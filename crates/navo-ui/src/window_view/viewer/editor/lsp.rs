@@ -40,12 +40,22 @@ pub(super) struct EditorLsp {
     change_task: Option<Task<()>>,
 }
 
+/// Drops an [`LspSession`] on a short-lived background thread so synchronous server shutdown
+/// or process-tree reaping can never stall the GPUI frame budget.
+fn drop_session_off_thread(session: Arc<dyn LspSession>) {
+    let _ = std::thread::Builder::new()
+        .name("navo-lsp-drop".to_owned())
+        .spawn(move || drop(session));
+}
+
 impl Drop for EditorLsp {
     fn drop(&mut self) {
         self.start_task = None;
         self.diagnostics_task = None;
         self.change_task = None;
-        self.session = None;
+        if let Some(session) = self.session.take() {
+            drop_session_off_thread(session);
+        }
     }
 }
 
@@ -277,13 +287,17 @@ impl EditorView {
         let rope = state.text().clone();
         let (on_diagnostics, slot, wake_rx) = diagnostics_channel();
         self.lsp.start_task = Some(cx.spawn(async move |this, cx| {
-            let req = LspOpen {
-                location,
-                language_id,
-                text: rope.to_string(),
-                on_diagnostics,
-            };
-            let started = cx.background_spawn(async move { open(req) }).await;
+            let started = cx
+                .background_spawn(async move {
+                    let req = LspOpen {
+                        location,
+                        language_id,
+                        text: rope.to_string(),
+                        on_diagnostics,
+                    };
+                    open(req)
+                })
+                .await;
             let session = match started {
                 Ok(Some(session)) => session,
                 Ok(None) => return,
@@ -292,8 +306,26 @@ impl EditorView {
                     return;
                 }
             };
-            let _ = this.update(cx, |view, cx| view.attach_lsp(session, slot, wake_rx, cx));
+            let mut pending = Some(session);
+            let _ = this.update(cx, |view, cx| {
+                view.attach_pending_lsp(&mut pending, slot, wake_rx, cx);
+            });
+            if let Some(session) = pending {
+                drop_session_off_thread(session);
+            }
         }));
+    }
+
+    fn attach_pending_lsp(
+        &mut self,
+        pending: &mut Option<Arc<dyn LspSession>>,
+        slot: DiagnosticsSlot,
+        wake_rx: mpsc::Receiver<()>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = pending.take() {
+            self.attach_lsp(session, slot, wake_rx, cx);
+        }
     }
 
     /// Attaches an initialized LSP session to the editor widget and begins receiving diagnostics.

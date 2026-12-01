@@ -253,15 +253,15 @@ impl NavoWindow {
         }
     }
 
-    fn run_stop(&mut self, stop: Stop, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_stop(&mut self, stop: Stop, window: &mut Window, cx: &mut Context<Self>) {
         match stop {
             Stop::Button(_, Act::Show) => {
                 self.leave_strip(window, cx);
                 self.show_job_card(cx);
             }
-            Stop::Button(_, Act::Undo) => {
+            Stop::Button(id, Act::Undo) => {
                 self.leave_strip(window, cx);
-                self.undo_last(window, cx);
+                self.undo_activity(id, window, cx);
             }
             Stop::Button(id, act) => self.run_act(id, act, cx),
             Stop::Chip(id) => {

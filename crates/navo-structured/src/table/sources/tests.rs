@@ -406,3 +406,20 @@ fn checkpointed_wal_database_in_writable_dir_leaves_no_shm_sidecar_and_accepts_s
     assert!(!dir.path().join("wal_writable.sqlite-wal").exists());
     assert!(!dir.path().join("wal_writable.sqlite-shm").exists());
 }
+
+#[test]
+fn huge_zeroblob_view_is_rejected_by_sqlite_length_limit() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("huge_blob.sqlite");
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch("CREATE VIEW a AS SELECT zeroblob(64 * 1024 * 1024) AS c1;")
+        .unwrap();
+    drop(conn);
+
+    let source = SqliteTableSource::open(&db_path).unwrap();
+    let result = source.read_page("a", 0, 10);
+    assert!(
+        result.is_err(),
+        "64 MiB zeroblob view must be rejected by SQLITE_LIMIT_LENGTH, got {result:?}"
+    );
+}

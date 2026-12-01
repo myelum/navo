@@ -3,8 +3,8 @@ use std::sync::Arc;
 use navo_l10n::tr;
 use navo_structured::SMALL_LIMIT;
 use navo_structured::table::{
-    SpreadsheetTableSource, SqliteTableSource, Table, TablePage, first_record, header_of,
-    parse_table, sniff as dialect_of,
+    SheetKind, SpreadsheetTableSource, SqliteTableSource, Table, TablePage, first_record,
+    header_of, parse_table, sniff as dialect_of,
 };
 
 use super::{Load, Loaded, Slot, Sniff, ViewerKind, named};
@@ -36,7 +36,11 @@ fn load_sqlite(load: Load<'_>) -> Result<Loaded, String> {
     load.ensure_open()?;
     let source = SqliteTableSource::open(&path).map_err(|err| err.to_string())?;
     let sheets = source.sheets().to_vec();
-    let active_sheet = sheets.first().map(|info| info.name.clone());
+    let active_sheet = sheets
+        .iter()
+        .find(|info| info.kind == SheetKind::Table)
+        .or_else(|| sheets.first())
+        .map(|info| info.name.clone());
     let page = match active_sheet.as_deref() {
         Some(sheet) => source
             .read_page(sheet, 0, SOURCE_ROW_CAP)
@@ -62,7 +66,11 @@ fn load_spreadsheet(load: Load<'_>) -> Result<Loaded, String> {
     let mut source = SpreadsheetTableSource::open(&path).map_err(|err| err.to_string())?;
     let format = source.format();
     let sheets = source.sheets().to_vec();
-    let active_sheet = sheets.first().map(|info| info.name.clone());
+    let active_sheet = sheets
+        .iter()
+        .find(|info| info.kind == SheetKind::Table)
+        .or_else(|| sheets.first())
+        .map(|info| info.name.clone());
     let page = match active_sheet.as_deref() {
         Some(sheet) => source
             .read_page(sheet, 0, SOURCE_ROW_CAP)

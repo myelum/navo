@@ -675,6 +675,9 @@ fn live_lsp_kills_unresponsive_server_when_initialize_times_out() {
     let (exe, args) = sleeper_cmd();
 
     let mut editor = EditorSettings::default();
+    editor
+        .trusted_folders
+        .push(dir.path().to_str().unwrap().to_owned());
     editor.lsp.insert(
         "rs".to_owned(),
         LspServerConfig {
@@ -750,4 +753,101 @@ fn lsp_client_spawn_records_child_pid_and_kills_on_drop() {
     assert!(is_process_gone(pid), "LSP child {pid} outlived client drop");
     let _ = pid;
     let _ = server.join();
+}
+
+#[cfg(unix)]
+#[test]
+fn lsp_process_terminate_kills_grandchildren_after_clean_leader_exit() {
+    struct KillGroupGuard(u32);
+    impl Drop for KillGroupGuard {
+        fn drop(&mut self) {
+            if let Ok(pid) = libc::pid_t::try_from(self.0) {
+                // SAFETY: negative pid sends SIGKILL to the test process group on cleanup.
+                unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut process, stdin, mut stdout) = LspProcess::spawn(
+        Path::new("/bin/sh"),
+        &["-c".to_owned(), "sleep 30 & exit 0".to_owned()],
+        dir.path(),
+    )
+    .unwrap();
+    let _cleanup = KillGroupGuard(process.id());
+    drop(stdin);
+
+    process.terminate(Duration::from_millis(200));
+
+    let (tx, rx) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        let mut buf = [0_u8; 1];
+        let _ = tx.send(stdout.read(&mut buf));
+    });
+    let read_result = rx.recv_timeout(Duration::from_millis(400));
+    if read_result.is_err() {
+        drop(_cleanup);
+        let _ = reader.join();
+        panic!("grandchild kept stdout open after clean leader exit and terminate");
+    }
+    assert_eq!(read_result.unwrap().unwrap(), 0);
+    let _ = reader.join();
+}
+
+#[test]
+fn live_lsp_skips_untrusted_folder_and_spawns_only_in_trusted_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.rs");
+    std::fs::write(&file, "fn main() {}\n").unwrap();
+    let loc = Location::new(file.to_str().unwrap()).unwrap();
+    let (exe, args) = sleeper_cmd();
+
+    let mut editor = EditorSettings::default();
+    editor.lsp.insert(
+        "rs".to_owned(),
+        LspServerConfig {
+            enabled: true,
+            command: exe.to_str().unwrap().to_owned(),
+            args,
+            language_id: None,
+        },
+    );
+    let live = LiveLsp::default();
+    live.apply(&editor);
+
+    let timeouts = LspTimeouts {
+        initialize: Duration::from_millis(120),
+        request: Duration::from_millis(120),
+        shutdown: Duration::from_millis(80),
+        exit_grace: Duration::from_millis(40),
+    };
+    let hook = live.open_hook_with_timeouts(timeouts);
+
+    let untrusted = hook(LspOpen {
+        location: loc.clone(),
+        language_id: "rust".to_owned(),
+        text: "fn main() {}\n".to_owned(),
+        on_diagnostics: Arc::new(|_| {}),
+    });
+    assert!(
+        matches!(untrusted, Ok(None)),
+        "enabled LSP must not spawn outside trusted_folders, got {:?}",
+        untrusted.as_ref().map(|s| s.is_some())
+    );
+
+    editor
+        .trusted_folders
+        .push(dir.path().to_str().unwrap().to_owned());
+    live.apply(&editor);
+    let trusted = hook(LspOpen {
+        location: loc,
+        language_id: "rust".to_owned(),
+        text: "fn main() {}\n".to_owned(),
+        on_diagnostics: Arc::new(|_| {}),
+    });
+    assert!(
+        trusted.is_err(),
+        "trusted folder should proceed to spawn and hit handshake timeout"
+    );
 }

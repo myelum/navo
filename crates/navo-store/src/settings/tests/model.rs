@@ -174,6 +174,19 @@ fn editor_lsp_is_off_by_default_and_round_trips_per_extension() {
 }
 
 #[test]
+fn editor_lsp_rejects_nul_and_overlong_args() {
+    let nul =
+        "[editor.lsp.rs]\nenabled = true\ncommand = \"/usr/bin/ra\"\nargs = [\"bad\\u0000arg\"]\n";
+    assert!(crate::parse_settings(nul).is_err());
+
+    let long = "a".repeat(crate::MAX_TOOL_ARG_LEN + 1);
+    let overlong = format!(
+        "[editor.lsp.rs]\nenabled = true\ncommand = \"/usr/bin/ra\"\nargs = [\"{long}\"]\n"
+    );
+    assert!(crate::parse_settings(&overlong).is_err());
+}
+
+#[test]
 fn the_automotive_view_starts_simple_with_every_rich_part_off() {
     let view = Settings::default().automotive.view;
     assert_eq!(view.preset, crate::ViewPreset::Simple);
