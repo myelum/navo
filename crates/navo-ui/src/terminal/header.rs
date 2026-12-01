@@ -26,6 +26,9 @@ pub const HEADER_WRAP_WIDTH: Pixels = px(760.0);
 const NEW_BTN_WIDTH: f32 = 28.0;
 const PICKER_BTN_WIDTH: f32 = 22.0;
 const NEW_GROUP_WIDTH: f32 = NEW_BTN_WIDTH + PICKER_BTN_WIDTH + 4.0;
+/// Guaranteed floor for the session tab strip in single-row mode so long Sync waiting text never
+/// crushes or hides the active session tab pill.
+const MIN_TABS_STRIP_WIDTH: f32 = 220.0;
 const PICKER_MENU_WIDTH: f32 = 232.0;
 const PICKER_ROW_HEIGHT: f32 = 30.0;
 const ICON_SIZE: f32 = 14.0;
@@ -104,13 +107,22 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
             .gap(t.spacing.sm)
             .h(px(tokens::HEADER_HEIGHT))
             .px(t.spacing.sm)
-            .child(tabs_strip)
             .child(
                 div()
                     .flex()
+                    .flex_1()
+                    .min_w(px(MIN_TABS_STRIP_WIDTH))
+                    .overflow_hidden()
+                    .child(tabs_strip),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink(1.)
                     .items_center()
                     .gap(t.spacing.sm)
                     .min_w_0()
+                    .overflow_hidden()
                     .children(sync_bar)
                     .child(tools),
             )
@@ -127,7 +139,7 @@ fn render_two_row_header(
     t: &Theme,
 ) -> AnyElement {
     let left_slot = match sync_bar {
-        Some(bar) => div().flex().flex_1().min_w_0().child(bar),
+        Some(bar) => div().flex().flex_1().min_w_0().overflow_hidden().child(bar),
         None => div()
             .flex_1()
             .min_w_0()

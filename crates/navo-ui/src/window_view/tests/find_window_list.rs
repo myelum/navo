@@ -570,3 +570,56 @@ fn long_densely_matched_line_caps_window_before_collecting_spans() {
         assert_eq!(&shown_far[range.clone()], "needle");
     }
 }
+
+#[gpui_kit::test]
+fn scrollable_list_keeps_hit_counts_clear_of_scrollbar(cx: &mut TestAppContext) {
+    use gpui_kit::base::Scrollbar;
+
+    let rig = rig(cx);
+    let id = rig.add_tab(cx, "NAVO_BULK_HIT");
+    let files: Vec<FoundFile> = (1..=50)
+        .map(|i| {
+            let mut file = make_file(
+                &format!("chunk_{i:03}.txt"),
+                4096,
+                Some(1_700_000_000_000),
+                &["NAVO_BULK_HIT line"],
+            );
+            file.hits.total = 600;
+            file
+        })
+        .collect();
+    rig.push_files(cx, id, files);
+    let find = rig.open_find(cx);
+
+    for width in [477.0_f32, 640.0_f32] {
+        cx.simulate_window_resize(find, size(px(width), px(420.)));
+        cx.run_until_parked();
+        cx.update_window(find, |_, window, cx| window.render_frame(cx))
+            .expect("measure viewport");
+        cx.run_until_parked();
+        cx.update_window(find, |_, window, cx| {
+            window.render_frame(cx);
+            let list = window.find("find-results-list").bounds();
+            let safe_right = list.right() - Scrollbar::width();
+            let folder_hits = window.find(("find-folder-hits", 0usize)).bounds();
+            assert!(
+                folder_hits.right() <= safe_right,
+                "folder hit count collides with scrollbar at {width}px: hits={folder_hits:?} safe_right={safe_right:?} list={list:?}"
+            );
+            let file_hits = window.find(("find-file-hits", 0usize)).bounds();
+            assert!(
+                file_hits.right() <= safe_right,
+                "file hit count collides with scrollbar at {width}px: hits={file_hits:?} safe_right={safe_right:?} list={list:?}"
+            );
+            if width >= 560.0 {
+                let modified = window.find(("find-file-modified", 0usize)).bounds();
+                assert!(
+                    modified.right() <= safe_right,
+                    "modified column collides with scrollbar at {width}px: modified={modified:?} safe_right={safe_right:?}"
+                );
+            }
+        })
+        .expect("find window");
+    }
+}

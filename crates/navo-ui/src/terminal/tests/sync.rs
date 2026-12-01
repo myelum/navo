@@ -618,3 +618,117 @@ fn non_local_pane_hides_terminal_syncs_here_chip(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn long_running_command_waiting_reason_preserves_session_tab_visibility(cx: &mut TestAppContext) {
+    let long_cmd = "1..15000 | ForEach-Object { \"BURST_$_ 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\" }";
+    for width in [800.0_f32, 960.0_f32] {
+        let (window, _drawer, handle) = open_drawer_for_sync(
+            cx,
+            px(width),
+            pwsh_shell(),
+            PathBuf::from("/navo-test/rootA"),
+            PathBuf::from("/navo-test/rootB"),
+        );
+
+        handle.emit(&osc_prompt_ready());
+        handle.emit(&osc_command_running(long_cmd));
+        cx.run_until_parked();
+
+        // Two frames so measured width and Tabs Fit settle.
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let header = window.find("terminal-drawer-header").bounds();
+            let tab = window.within("terminal-tabs").find(0usize);
+            let reason = window.find("terminal-sync-reason");
+            let tools = window.find("terminal-header-tools");
+
+            assert!(tab.visible(), "session tab must stay visible at {width}px");
+            assert!(
+                tab.bounds().size.width >= px(80.0),
+                "session tab was squeezed too narrow at {width}px: tab={:?} header={:?}",
+                tab.bounds(),
+                header
+            );
+            assert!(
+                tab.bounds().left() >= header.left() && tab.bounds().right() <= header.right(),
+                "session tab must stay inside header at {width}px: tab={:?} header={:?}",
+                tab.bounds(),
+                header
+            );
+            assert!(
+                reason.bounds().right() <= tools.bounds().left(),
+                "waiting reason must stay left of tools at {width}px: reason={:?} tools={:?}",
+                reason.bounds(),
+                tools.bounds()
+            );
+            assert!(
+                tools.bounds().right() <= header.right(),
+                "header tools must stay inside header at {width}px: tools={:?} header={:?}",
+                tools.bounds(),
+                header
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn sync_completion_updates_session_tab_folder_label(cx: &mut TestAppContext) {
+    let target = PathBuf::from("/navo-test/rootB");
+    let (window, _drawer, handle) = open_drawer_for_sync(
+        cx,
+        px(900.0),
+        pwsh_shell(),
+        PathBuf::from("/navo-test/rootA"),
+        target,
+    );
+
+    handle.emit(&osc_prompt_ready());
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let tab = window.within("terminal-tabs").find(0usize);
+        assert_eq!(tab.label(), Some("PowerShell · rootA"));
+        window.click("terminal-sync-button", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    handle.emit(&osc_command_done(0));
+    handle.emit(&osc_prompt_ready());
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let tab = window.within("terminal-tabs").find(0usize);
+        assert_eq!(
+            tab.label(),
+            Some("PowerShell · rootB"),
+            "tab label must reflect the synced folder after Sync completes"
+        );
+    })
+    .unwrap();
+
+    // Running a subsequent regular command must not revert the tab label back to rootA.
+    handle.emit(&osc_command_running("echo ok"));
+    handle.emit(b"ok\r\n");
+    handle.emit(&osc_command_done(0));
+    handle.emit(&osc_prompt_ready());
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let tab = window.within("terminal-tabs").find(0usize);
+        assert_eq!(
+            tab.label(),
+            Some("PowerShell · rootB"),
+            "tab label must keep the last synced folder across subsequent commands"
+        );
+    })
+    .unwrap();
+}

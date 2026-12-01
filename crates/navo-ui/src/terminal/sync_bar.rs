@@ -20,6 +20,8 @@ pub const SYNC_COMPACT_WIDTH: Pixels = px(520.0);
 
 const SYNC_BTN_HEIGHT: f32 = 28.0;
 const SYNC_ICON_SIZE: f32 = 14.0;
+/// Upper width bound for inline waiting-reason copy before ellipsis truncation kicks in.
+const MAX_WAITING_REASON_WIDTH: f32 = 280.0;
 
 type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -103,9 +105,11 @@ pub(crate) fn render_sync_bar(
             .id("terminal-sync")
             .test_support()
             .flex()
+            .flex_shrink(1.)
             .items_center()
             .gap(t.spacing.sm)
             .min_w_0()
+            .overflow_hidden()
             .children(content)
             .into_any_element(),
     )
@@ -247,14 +251,14 @@ fn render_waiting_reason(reason: &SyncWait, is_compact: bool, t: &Theme) -> AnyE
         .role(Role::Status)
         .aria_label(spoken.clone())
         .test_support()
-        .flex()
-        .items_center()
+        .flex_shrink(1.)
         .min_w_0()
+        .max_w(px(MAX_WAITING_REASON_WIDTH))
         .overflow_hidden()
-        .whitespace_nowrap()
+        .truncate()
         .text_size(t.typography.small)
         .text_color(t.colors.muted)
-        .child(div().truncate().child(spoken))
+        .child(spoken)
         .into_any_element()
 }
 

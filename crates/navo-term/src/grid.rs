@@ -364,6 +364,8 @@ impl Grid {
     }
 
     /// Resizes the grid; the caller resizes the PTY to the same size.
+    /// Column reflow bumps the epoch to drop prior block anchors rather than remapping, because
+    /// ConPTY redraws the viewport asynchronously and invalidates local row predictions.
     pub fn resize(&self, size: Size) {
         let mut state = self.lock();
         let State { term, origin, .. } = &mut *state;

@@ -115,6 +115,7 @@ fn tab_strip(tabs: Vec<TabItem>, ctx: StripContext, cx: &App) -> impl IntoElemen
         .child(
             div()
                 .flex()
+                .flex_shrink(1.)
                 .min_w_0()
                 .overflow_hidden()
                 .items_center()

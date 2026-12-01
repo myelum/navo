@@ -240,3 +240,57 @@ fn extraction_joins_soft_wraps_keeps_combining_marks_and_caps_bytes() {
     assert!(capped.truncated);
     assert_eq!(term.grid.text_in(7, 0..3, usize::MAX), None);
 }
+
+#[test]
+fn column_reflow_drops_prior_blocks_on_epoch_bump() {
+    let term = Term::new(80, 12, 100);
+    term.run("before-ok", 2);
+    term.prompt();
+    term.enter("before-fail");
+    term.mark("C;before-fail");
+    term.out("boom\r\n");
+    term.mark("D;7");
+    term.prompt();
+
+    let before_epoch = term.grid.metrics().epoch;
+    assert_eq!(term.writer.blocks().epoch, before_epoch);
+    assert!(
+        term.blocks()
+            .iter()
+            .any(|b| &*b.command == "before-fail" && b.state == CommandBlockState::Failed(7))
+    );
+
+    // Height-only resize keeps the epoch and existing blocks intact.
+    term.grid.resize(Size { cols: 80, rows: 16 });
+    assert_eq!(term.grid.metrics().epoch, before_epoch);
+    assert_eq!(
+        term.output_of(&term.blocks()[0]).as_deref(),
+        Some("before-ok-1\nbefore-ok-2")
+    );
+
+    // Column reflow bumps the epoch so stale blocks are invalidated rather than remapped.
+    term.grid.resize(Size { cols: 25, rows: 16 });
+    let after_epoch = term.grid.metrics().epoch;
+    assert_ne!(after_epoch, before_epoch);
+    assert_ne!(term.writer.blocks().epoch, after_epoch);
+    assert_eq!(term.output_of(&term.blocks()[0]), None);
+
+    // Next mark in the new epoch clears all prior blocks cleanly and tracks only new commands.
+    term.run("after-reflow", 1);
+    term.prompt();
+    let after_set = term.writer.blocks();
+    assert_eq!(after_set.epoch, after_epoch);
+    let commands: Vec<_> = after_set.blocks.iter().map(|b| &*b.command).collect();
+    assert!(commands.contains(&"after-reflow"), "{commands:?}");
+    assert!(!commands.contains(&"before-ok"), "{commands:?}");
+    assert!(!commands.contains(&"before-fail"), "{commands:?}");
+    let after_block = after_set
+        .blocks
+        .iter()
+        .find(|b| &*b.command == "after-reflow")
+        .expect("after-reflow block");
+    assert_eq!(
+        term.output_of(after_block).as_deref(),
+        Some("after-reflow-1")
+    );
+}

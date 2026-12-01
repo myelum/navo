@@ -454,7 +454,7 @@ impl FindWindow {
             .flex()
             .items_center()
             .pl(px(LINE_NUM_COL) + ctx.t.spacing.lg)
-            .pr(ctx.t.spacing.sm)
+            .pr(ctx.t.spacing.sm + Scrollbar::width())
             .text_size(ctx.t.typography.tiny)
             .text_color(ctx.t.colors.accent_text)
             .cursor_pointer()

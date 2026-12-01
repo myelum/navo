@@ -83,7 +83,8 @@ impl Origin {
         }
     }
 
-    /// Resizes `term`. A column change reflows every line, so earlier numbers are dropped.
+    /// Resizes `term`. A column change reflows every line, so earlier block anchors are dropped
+    /// via an epoch bump rather than remapped (ConPTY async redraws invalidate local row predictions).
     pub(super) fn resize<T: EventListener>(&mut self, term: &mut Term<T>, size: Size) {
         let reflows = usize::from(size.cols) != term.columns();
         let shrunk = term.screen_lines().saturating_sub(usize::from(size.rows));
@@ -100,7 +101,8 @@ impl Origin {
         }
     }
 
-    /// Drops trust in every earlier line number.
+    /// Drops trust in every earlier line number so stale block anchors are discarded cleanly
+    /// instead of drifting after async PTY redraws or scrollback clears.
     pub(super) fn invalidate<T>(&mut self, term: &Term<T>) {
         self.epoch = self.epoch.wrapping_add(1);
         self.search_screen = false;

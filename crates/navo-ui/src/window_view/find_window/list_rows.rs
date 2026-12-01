@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use gpui_kit::base::TestSupportExt;
+use gpui_kit::base::{Scrollbar, TestSupportExt};
 use gpui_kit::{HighlightStyle, Role, StyledText};
 use navo_core::find::Compiled;
 use navo_l10n::t;
@@ -46,6 +46,20 @@ pub(super) struct RowCtx<'a> {
     pub(super) compiled: Option<&'a Compiled>,
 }
 
+/// Right padding reserving the overlay vertical scrollbar track plus inset.
+fn row_right_pad(t: &Theme) -> Pixels {
+    t.spacing.sm + Scrollbar::width()
+}
+
+/// Inputs for rendering a folder header row or sticky band.
+struct FolderRow<'a> {
+    id: u32,
+    name: &'a str,
+    hits: u32,
+    max_hits: u32,
+    is_sticky: bool,
+}
+
 /// Renders one folder header row with its proportional hit bar.
 pub(super) fn render_folder(
     tab: &FindTab,
@@ -56,7 +70,14 @@ pub(super) fn render_folder(
         return (SharedString::default(), div().into_any_element(), None);
     };
     let name = folder_label(tab, folder_id);
-    let el = folder_contents(folder_id, &name, folder.hits, ctx.max_folder_hits, ctx.t);
+    let row = FolderRow {
+        id: folder_id,
+        name: &name,
+        hits: folder.hits,
+        max_hits: ctx.max_folder_hits,
+        is_sticky: false,
+    };
+    let el = folder_contents(row, ctx.t);
     (name.into(), el.into_any_element(), None)
 }
 
@@ -108,7 +129,7 @@ pub(super) fn render_not_stored(
         .flex()
         .items_center()
         .pl(px(LINE_NUM_COL) + t.spacing.lg)
-        .pr(t.spacing.sm)
+        .pr(row_right_pad(t))
         .text_size(t.typography.tiny)
         .text_color(t.colors.muted)
         .child(label.clone())
@@ -136,24 +157,33 @@ fn sticky_band(
         .bg(t.colors.surface)
         .border_b_1()
         .border_color(t.colors.line)
-        .child(folder_contents(folder_id, &name, hits, max_hits, t))
+        .child(folder_contents(
+            FolderRow {
+                id: folder_id,
+                name: &name,
+                hits,
+                max_hits,
+                is_sticky: true,
+            },
+            t,
+        ))
 }
 
-fn folder_contents(
-    folder_id: u32,
-    name: &str,
-    hits: u32,
-    max_hits: u32,
-    t: &Theme,
-) -> impl IntoElement + use<> {
-    let ratio = (hits as f32 / max_hits.max(1) as f32).clamp(0.0, 1.0);
+fn folder_contents(row: FolderRow<'_>, t: &Theme) -> impl IntoElement + use<> {
+    let ratio = (row.hits as f32 / row.max_hits.max(1) as f32).clamp(0.0, 1.0);
+    let hits_id = if row.is_sticky {
+        ("find-sticky-hits", row.id as usize)
+    } else {
+        ("find-folder-hits", row.id as usize)
+    };
     div()
         .w_full()
         .h_full()
         .flex()
         .items_center()
         .gap(t.spacing.sm)
-        .px(t.spacing.sm)
+        .pl(t.spacing.sm)
+        .pr(row_right_pad(t))
         .bg(t.colors.surface)
         .child(icon(IconName::Folder, t.spacing.icon, t.colors.folder))
         .child(
@@ -164,7 +194,7 @@ fn folder_contents(
                 .text_size(t.typography.small)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(t.colors.text)
-                .child(name.to_owned()),
+                .child(row.name.to_owned()),
         )
         .child(
             div()
@@ -176,7 +206,7 @@ fn folder_contents(
                 .bg(t.surfaces.progress_track)
                 .child(
                     div()
-                        .id(("find-folder-bar", folder_id as usize))
+                        .id(("find-folder-bar", row.id as usize))
                         .test_support()
                         .h_full()
                         .w(relative(ratio))
@@ -185,6 +215,8 @@ fn folder_contents(
         )
         .child(
             div()
+                .id(hits_id)
+                .test_support()
                 .w(px(HITS_COL))
                 .flex_none()
                 .flex()
@@ -192,7 +224,7 @@ fn folder_contents(
                 .font_family(t.typography.numbers_font.clone())
                 .text_size(t.typography.tiny)
                 .text_color(t.colors.muted)
-                .child(hits.to_string()),
+                .child(row.hits.to_string()),
         )
 }
 
@@ -226,7 +258,7 @@ pub(super) fn render_file(
         .items_center()
         .gap(t.spacing.sm)
         .pl(t.spacing.lg)
-        .pr(t.spacing.sm)
+        .pr(row_right_pad(t))
         .when(marked, |el| el.border_l_2().border_color(t.colors.accent))
         .child(file_name_cell(
             NameCell {
@@ -373,7 +405,7 @@ pub(super) fn render_line(
         .items_center()
         .gap(t.spacing.sm)
         .pl(t.spacing.lg)
-        .pr(t.spacing.sm)
+        .pr(row_right_pad(t))
         .font_family(t.typography.mono_font.clone())
         .text_size(t.typography.tiny)
         .child(

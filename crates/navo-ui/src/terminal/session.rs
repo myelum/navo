@@ -243,8 +243,22 @@ impl TerminalSession {
     }
 
     fn on_wake(&mut self, cx: &mut Context<Self>) {
-        if self.grid.is_dirty() {
+        let cwd_changed = self
+            .session
+            .as_ref()
+            .and_then(Session::synced_cwd)
+            .is_some_and(|cwd| {
+                let changed = self.cwd != cwd;
+                if changed {
+                    self.cwd = cwd;
+                }
+                changed
+            });
+        let dirty = self.grid.is_dirty();
+        if dirty {
             self.refresh_snapshot();
+        }
+        if dirty || cwd_changed {
             cx.notify();
         }
     }
@@ -348,7 +362,8 @@ impl TerminalSession {
 
     /// Compact tab title combining shell label and working folder leaf name.
     pub fn tab_label(&self) -> SharedString {
-        let folder = folder_leaf(&self.cwd);
+        let synced = self.session.as_ref().and_then(Session::synced_cwd);
+        let folder = folder_leaf(synced.as_deref().unwrap_or(&self.cwd));
         match folder {
             Some(leaf) if !leaf.is_empty() => format!("{} · {leaf}", self.label).into(),
             _ => self.label.clone(),

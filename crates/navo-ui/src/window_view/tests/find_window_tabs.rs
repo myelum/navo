@@ -585,3 +585,70 @@ fn tab_shortcuts_cycle_create_in_edit_mode_and_close_hiding_on_last(cx: &mut Tes
     assert_eq!(rig.shown_calls(), vec![(find_tag, false)]);
     assert!(rig.view.read_with(cx, |view, _| view.find.is_hidden()));
 }
+
+fn assert_narrow_titlebar_fit(window: &gpui_kit::Window, full_width: f32, first: u64, second: u64) {
+    let bar = window.find("title-bar").bounds();
+    let add = window.find("find-tab-add");
+    let pin = window.find("find-window-pin");
+    let minimize = window.find("title-bar-minimize");
+    let tab_a = window.find(("find-tab", first));
+    let tab_b = window.find(("find-tab", second));
+
+    assert!(add.visible(), "add button hidden at {full_width}px");
+    assert!(pin.visible(), "pin button hidden at {full_width}px");
+    assert!(
+        minimize.visible(),
+        "minimize button hidden at {full_width}px"
+    );
+    assert!(add.bounds().right() <= bar.right(), "add overflows bar");
+    assert!(pin.bounds().right() <= bar.right(), "pin overflows bar");
+    assert!(
+        minimize.bounds().right() <= bar.right(),
+        "minimize overflows bar"
+    );
+    assert!(
+        add.bounds().right() <= pin.bounds().left(),
+        "add/pin overlap"
+    );
+    assert!(
+        pin.bounds().right() <= minimize.bounds().left(),
+        "pin/min overlap"
+    );
+    assert!(
+        tab_a.bounds().size.width > px(0.) && tab_b.bounds().size.width > px(0.),
+        "both tabs must remain visible at {full_width}px"
+    );
+    assert!(
+        tab_b.bounds().right() <= add.bounds().left(),
+        "tabs must stay left of add button at {full_width}px"
+    );
+}
+
+#[gpui_kit::test]
+fn narrow_titlebar_keeps_add_and_pin_visible_with_two_long_tabs(cx: &mut TestAppContext) {
+    // Linux tests draw no native caption buttons, so subtract 102 px to match Windows captions.
+    const WIN_CAPTIONS: f32 = 102.0;
+
+    let rig = rig(cx);
+    let first = rig.add_tab(cx, "NAVO_NEEDLE_LONG_QUERY_ONE");
+    let second = rig.add_tab(cx, "NAVO_DOCX_HIT_LONG_QUERY_TWO");
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            fill_hits(book, first, 6);
+            fill_hits(book, second, 1);
+            cx.notify();
+        });
+    });
+    let find = rig.open_find(cx);
+
+    for full_width in [420.0_f32, 477.0_f32] {
+        let content_width = full_width - WIN_CAPTIONS;
+        cx.simulate_window_resize(find, size(px(content_width), px(420.)));
+        cx.run_until_parked();
+        cx.update_window(find, |_, window, cx| {
+            window.render_frame(cx);
+            assert_narrow_titlebar_fit(window, full_width, first, second);
+        })
+        .expect("find window");
+    }
+}

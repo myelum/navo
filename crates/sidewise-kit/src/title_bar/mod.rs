@@ -180,6 +180,22 @@ fn held(item: AnyElement) -> impl IntoElement {
     div().flex().min_w_0().occlude().child(item)
 }
 
+fn held_fixed(item: AnyElement) -> impl IntoElement {
+    div().flex().flex_none().occlude().child(item)
+}
+
+/// Wraps inline title-bar content in one shrinking row (`w_0 + flex_grow(1)`) so `gpui-component`'s
+/// `flex_shrink_0` `TitleBar` never pushes trailing or caption buttons off narrow windows.
+fn shrinking_row() -> gpui_kit::Div {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .w_0()
+        .h_full()
+        .overflow_hidden()
+        .items_center()
+}
+
 fn centre_area(t: &Theme, item: AnyElement, inset: Pixels) -> impl IntoElement {
     div()
         .id("title-bar-header")
@@ -206,7 +222,7 @@ fn inline_header_area(t: &Theme, item: AnyElement) -> impl IntoElement {
         .min_w_0()
         .overflow_hidden()
         .items_center()
-        .mx(t.spacing.md)
+        .mx(t.spacing.sm)
         .child(item)
 }
 
@@ -215,6 +231,7 @@ fn header_area(
     items: impl Iterator<Item = AnyElement>,
     expand: bool,
 ) -> impl IntoElement {
+    let trailing_gap = if expand { t.spacing.md } else { t.spacing.xs };
     div()
         .flex()
         .when(expand, |area| area.flex_1().min_w_0())
@@ -222,8 +239,14 @@ fn header_area(
         .justify_end()
         .items_center()
         .gap(t.spacing.md)
-        .mr(t.spacing.md)
+        .mr(trailing_gap)
         .children(items.map(held))
+}
+
+fn minimize_button(label: SharedString, handler: WindowHandler) -> AnyElement {
+    IconButton::new("title-bar-minimize", IconName::WindowMinimize, label)
+        .on_click(move |_, window, cx| handler(window, cx))
+        .into_any_element()
 }
 
 impl RenderOnce for NavoTitleBar {
@@ -232,7 +255,17 @@ impl RenderOnce for NavoTitleBar {
         let has_inline = self.inline_header.is_some();
         let mut items = self.header.into_iter();
         let centre = (!has_inline).then(|| items.next()).flatten();
-        TitleBar::new()
+        let brand = brand::brand(
+            t,
+            brand::Brand {
+                title: self.title,
+                mark: self.mark,
+                menu_arrow: self.menu_arrow,
+            },
+            window.scale_factor(),
+            self.app_button,
+        );
+        let bar = TitleBar::new()
             .h(self.height.unwrap_or(t.spacing.header_height))
             .pl(t.spacing.md)
             .bg(t.colors.background)
@@ -244,31 +277,30 @@ impl RenderOnce for NavoTitleBar {
                 bar.bg(transparent_black())
                     .border_color(transparent_black())
             })
-            .relative()
-            .child(brand::brand(
-                t,
-                brand::Brand {
-                    title: self.title,
-                    mark: self.mark,
-                    menu_arrow: self.menu_arrow,
-                },
-                window.scale_factor(),
-                self.app_button,
-            ))
-            .children(self.inline_header.map(|item| inline_header_area(t, item)))
-            .children(centre.map(|item| centre_area(t, item, self.header_inset)))
-            .child(header_area(t, items.chain(self.trailing), !has_inline))
-            .when_some(self.on_minimize, |bar, (label, handler)| {
-                bar.child(held(
-                    IconButton::new("title-bar-minimize", IconName::WindowMinimize, label)
-                        .on_click(move |_, window, cx| handler(window, cx))
-                        .into_any_element(),
-                ))
+            .relative();
+        let trailing = items.chain(self.trailing);
+        let bar = match self.inline_header {
+            Some(inline) => bar.child(
+                shrinking_row()
+                    .child(brand)
+                    .child(inline_header_area(t, inline))
+                    .child(header_area(t, trailing, false))
+                    .when_some(self.on_minimize, |row, (label, handler)| {
+                        row.child(held_fixed(minimize_button(label, handler)))
+                    }),
+            ),
+            None => bar
+                .child(brand)
+                .children(centre.map(|item| centre_area(t, item, self.header_inset)))
+                .child(header_area(t, trailing, true))
+                .when_some(self.on_minimize, |bar, (label, handler)| {
+                    bar.child(held(minimize_button(label, handler)))
+                }),
+        };
+        bar.when_some(self.on_close, |bar, handler| {
+            bar.on_close_window(move |_, window, cx| {
+                handler(window, cx);
             })
-            .when_some(self.on_close, |bar, handler| {
-                bar.on_close_window(move |_, window, cx| {
-                    handler(window, cx);
-                })
-            })
+        })
     }
 }
