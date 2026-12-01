@@ -431,6 +431,3 @@ fn watch_classic_inputs(
         })
         .collect()
 }
-
-// Pins the entry point until the Alt+F7 route calls it directly.
-const _: fn(&mut NavoWindow, &mut Window, &mut Context<NavoWindow>) = NavoWindow::open_classic_find;

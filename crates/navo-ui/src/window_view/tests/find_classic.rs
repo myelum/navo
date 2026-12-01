@@ -14,6 +14,7 @@ use super::super::{
 };
 use super::{fake, open_options, options_for, settle, two_panes};
 use crate::command_center::ContentSource;
+use crate::settings::{Change, Field, Value};
 
 struct Rig {
     window: AnyWindowHandle,
@@ -441,4 +442,97 @@ fn classic_saved_tab_loads_deletes_and_saves_via_background_hooks(cx: &mut TestA
     assert_eq!(items[1].name, "My Saved");
     assert!(items[1].query.contains("TODO"));
     assert!(items[1].query.contains("ext:rs"));
+}
+
+#[gpui_kit::test]
+fn alt_f7_with_palette_setting_opens_command_center_content_mode(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    assert_eq!(
+        rig.view.read_with(cx, |view, _| view
+            .values
+            .get(Field::SearchAltF7Opens)
+            .clone()),
+        Value::Pick(0)
+    );
+
+    rig.press(cx, "alt-f7");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("find-classic-dialog").is_none(),
+            "Pick(0) must not open Classic Find"
+        );
+        assert!(
+            window.find("command-center").visible(),
+            "Pick(0) must open Command Center"
+        );
+        assert!(
+            window.find("command-center-scope").visible(),
+            "Pick(0) must open Command Center in Content mode"
+        );
+    })
+    .expect("navo window");
+}
+
+#[gpui_kit::test]
+fn alt_f7_with_classic_setting_opens_classic_prefilled_and_ctrl_k_stays_palette(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx);
+    let expected_folder = rig.view.read_with(cx, |view, _| {
+        view.browser
+            .state()
+            .active_tab()
+            .base_or_location()
+            .as_str()
+            .to_owned()
+    });
+    rig.view.update(cx, |view, _| {
+        view.values = view.values.with(&Change {
+            field: Field::SearchAltF7Opens,
+            value: Value::Pick(1),
+        });
+    });
+
+    rig.press(cx, "alt-f7");
+    cx.executor().advance_clock(Duration::from_millis(120));
+    cx.run_until_parked();
+
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("find-classic-dialog").visible(),
+            "Pick(1) must open Classic Find overlay"
+        );
+        assert!(
+            window.try_find("command-center").is_none(),
+            "Pick(1) must not open Command Center"
+        );
+        let label = window
+            .find("find-classic-token-preview")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            label.contains(&expected_folder),
+            "Classic Find must pre-populate active pane folder ({expected_folder}), got: {label}"
+        );
+    })
+    .expect("navo window");
+
+    // Closing Classic Find and pressing Ctrl+K must still open the Command Center palette.
+    rig.press(cx, "escape");
+    rig.press(cx, "ctrl-k");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("find-classic-dialog").is_none());
+        assert!(window.find("command-center").visible());
+    })
+    .expect("navo window");
 }

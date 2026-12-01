@@ -8,6 +8,7 @@ use crate::command_center::{
     Up,
 };
 use crate::prelude::*;
+use crate::settings::{Field, Value};
 
 const PAGE: isize = 12;
 
@@ -63,7 +64,11 @@ impl NavoWindow {
     fn command_center_navigation(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.children(self.command_center_view())
             .on_action(cx.listener(|view, _: &FindContent, window, cx| {
-                view.open_content(window, cx);
+                if view.values.get(Field::SearchAltF7Opens) == &Value::Pick(1) {
+                    view.open_classic_find(window, cx);
+                } else {
+                    view.open_content(window, cx);
+                }
             }))
             .on_action(cx.listener(|view, _: &Toggle, window, cx| {
                 view.toggle_command_center(window, cx);
