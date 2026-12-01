@@ -66,11 +66,7 @@ fn load_spreadsheet(load: Load<'_>) -> Result<Loaded, String> {
     let mut source = SpreadsheetTableSource::open(&path).map_err(|err| err.to_string())?;
     let format = source.format();
     let sheets = source.sheets().to_vec();
-    let active_sheet = sheets
-        .iter()
-        .find(|info| info.kind == SheetKind::Table)
-        .or_else(|| sheets.first())
-        .map(|info| info.name.clone());
+    let active_sheet = sheets.first().map(|info| info.name.clone());
     let page = match active_sheet.as_deref() {
         Some(sheet) => source
             .read_page(sheet, 0, SOURCE_ROW_CAP)

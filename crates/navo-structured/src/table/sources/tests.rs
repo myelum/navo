@@ -423,3 +423,41 @@ fn huge_zeroblob_view_is_rejected_by_sqlite_length_limit() {
         "64 MiB zeroblob view must be rejected by SQLITE_LIMIT_LENGTH, got {result:?}"
     );
 }
+
+#[test]
+fn generated_column_amplification_is_bounded_by_per_row_length_budget() {
+    use std::fmt::Write as _;
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("gen_cols.sqlite");
+    let conn = Connection::open(&db_path).unwrap();
+    let mut ddl = String::from("CREATE TABLE t(a INTEGER");
+    for i in 0..64 {
+        let _ = write!(
+            ddl,
+            ", g{i} TEXT AS (printf('%.*c', 16000000, 'x')) VIRTUAL"
+        );
+    }
+    ddl.push_str("); INSERT INTO t(a) VALUES (1);");
+    conn.execute_batch(&ddl).unwrap();
+    drop(conn);
+
+    let source = SqliteTableSource::open(&db_path).unwrap();
+    let page = source.read_page("t", 0, 10);
+    assert!(
+        page.is_err(),
+        "64x16MB generated columns in read_page must fail with SQLITE_TOOBIG, got Ok with {} rows",
+        page.as_ref().map_or(0, |p| p.rows.len())
+    );
+    let query = source.query_read_only("SELECT * FROM t", 10);
+    assert!(
+        query.is_err(),
+        "64x16MB generated columns in query_read_only must fail with SQLITE_TOOBIG, got Ok with {} rows",
+        query.as_ref().map_or(0, |q| q.rows.len())
+    );
+    // Default 16 MiB limit must be restored after the wide query errors.
+    let narrow = source
+        .query_read_only("SELECT length(zeroblob(2 * 1024 * 1024)) AS n", 10)
+        .expect("default 16 MiB limit must be restored after wide query");
+    assert_eq!(narrow.rows, vec![vec!["2097152"]]);
+}

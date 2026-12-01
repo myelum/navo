@@ -32,11 +32,40 @@ const MAX_PROGRESS_TICKS: u32 = 500;
 /// Maximum byte length of a single SQLite string/BLOB allocation (16 MiB).
 const MAX_SQLITE_LENGTH: i32 = 16 * 1024 * 1024;
 
+/// Minimum per-column SQLite value limit when dividing [`ROW_LENGTH_BUDGET`] across columns.
+const MIN_SQLITE_COLUMN_LENGTH: usize = 64 * 1024;
+
+/// Total per-row SQLite value budget (64 MiB), divided across statement columns to bound
+/// generated-column amplification.
+const ROW_LENGTH_BUDGET: usize = 64 * 1024 * 1024;
+
+/// Maximum number of columns accepted by SQLite (matching SQLite's compile-time ceiling).
+const MAX_SQLITE_COLUMNS: i32 = 2000;
+
 /// Maximum byte length of a single SQL statement (1 MiB).
 const MAX_SQLITE_SQL_LENGTH: i32 = 1024 * 1024;
 
 /// Maximum expression tree depth in a SQL statement.
 const MAX_SQLITE_EXPR_DEPTH: i32 = 256;
+
+/// Divides [`ROW_LENGTH_BUDGET`] across `column_count` so one row cannot amplify memory.
+fn per_column_length_limit(column_count: usize) -> i32 {
+    let max_len = usize::try_from(MAX_SQLITE_LENGTH).unwrap_or(16 * 1024 * 1024);
+    let per_col =
+        (ROW_LENGTH_BUDGET / column_count.max(1)).clamp(MIN_SQLITE_COLUMN_LENGTH, max_len);
+    i32::try_from(per_col).unwrap_or(MAX_SQLITE_LENGTH)
+}
+
+/// Restores the connection's default `SQLITE_LIMIT_LENGTH` when a statement finishes or errors.
+struct LengthLimitGuard<'a>(&'a Connection);
+
+impl Drop for LengthLimitGuard<'_> {
+    fn drop(&mut self) {
+        let _ = self
+            .0
+            .set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_SQLITE_LENGTH);
+    }
+}
 
 /// Quotes a SQLite identifier with double quotes, doubling embedded `"` characters.
 #[must_use]
@@ -130,6 +159,7 @@ impl SqliteTableSource {
             quote_identifier(sheet)
         );
         let mut stmt = self.conn.prepare(&sql).map_err(classify_sqlite_error)?;
+        let _limit = self.limit_for_columns(stmt.column_count())?;
         let columns = statement_columns(&stmt);
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         let offset_i64 = i64::try_from(offset).unwrap_or(i64::MAX);
@@ -155,6 +185,7 @@ impl SqliteTableSource {
                 message: "statement is not read-only".to_owned(),
             });
         }
+        let _limit = self.limit_for_columns(stmt.column_count())?;
         let columns = statement_columns(&stmt);
         let mut rows = stmt.query([]).map_err(classify_sqlite_error)?;
         let (collected, budget_cut) = collect_rows(&mut rows, columns.len(), max_rows)?;
@@ -172,6 +203,16 @@ impl SqliteTableSource {
 
     fn reset_progress_budget(&self) {
         self.progress_ticks.store(0, Ordering::Relaxed);
+    }
+
+    fn limit_for_columns(&self, column_count: usize) -> Result<LengthLimitGuard<'_>, SourceError> {
+        self.conn
+            .set_limit(
+                Limit::SQLITE_LIMIT_LENGTH,
+                per_column_length_limit(column_count),
+            )
+            .map_err(classify_sqlite_error)?;
+        Ok(LengthLimitGuard(&self.conn))
     }
 
     fn ensure_sheet(&self, sheet: &str) -> Result<(), SourceError> {
@@ -217,10 +258,7 @@ fn open_immutable_uri(uri: &str) -> Result<SqliteTableSource, rusqlite::Error> {
 fn configure_and_load(mut conn: Connection) -> Result<SqliteTableSource, rusqlite::Error> {
     conn.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0)?;
     conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_SQLITE_LENGTH)?;
-    conn.set_limit(
-        Limit::SQLITE_LIMIT_COLUMN,
-        i32::try_from(MAX_COLUMNS).unwrap_or(i32::MAX),
-    )?;
+    conn.set_limit(Limit::SQLITE_LIMIT_COLUMN, MAX_SQLITE_COLUMNS)?;
     conn.set_limit(Limit::SQLITE_LIMIT_SQL_LENGTH, MAX_SQLITE_SQL_LENGTH)?;
     conn.set_limit(Limit::SQLITE_LIMIT_EXPR_DEPTH, MAX_SQLITE_EXPR_DEPTH)?;
     conn.execute_batch("PRAGMA query_only = ON;")?;
