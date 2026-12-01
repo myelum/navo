@@ -10,7 +10,7 @@ use regex::{Regex, RegexBuilder};
 use sidewise_kit::languages::lines::{LogLevel, detect_log_level};
 
 use super::lines::{Screen, TextLine, starts_line};
-use super::moves::{Frame, Move};
+use super::moves::{Frame, Move, line_top};
 
 /// Compiled regex and DFA memory cap (1 MiB, matching editor regex find).
 const REGEX_SIZE_LIMIT: usize = 1024 * 1024;
@@ -211,6 +211,22 @@ fn prev_match<S: ByteSource + ?Sized>(
     Ok(None)
 }
 
+/// Returns `(matched, row_bytes)` for the row at `at`, or `(false, 0)` at/past EOF.
+fn test_row_at<S: ByteSource + ?Sized>(
+    src: &S,
+    at: u64,
+    len: u64,
+    filter: &LogFilter,
+) -> Result<(bool, u64), String> {
+    if at >= len {
+        return Ok((false, 0));
+    }
+    let row = row_at(src, at)?;
+    let (_, text) = decode_row(src, row)?;
+    let bytes = row.next.saturating_sub(row.start).max(1);
+    Ok((filter.matches(&text), bytes))
+}
+
 /// Returns the top offset showing the last `count` matching rows before EOF.
 fn filtered_end_top<S: ByteSource + ?Sized>(
     src: &S,
@@ -227,18 +243,15 @@ fn filtered_end_top<S: ByteSource + ?Sized>(
     let mut scanned = 0u64;
     let mut at = row_start_at(src, len)?;
     loop {
-        if at < len {
-            let row = row_at(src, at)?;
-            let (_, text) = decode_row(src, row)?;
-            if filter.matches(&text) {
-                top = row.start;
-                found += 1;
-                if found >= want {
-                    return Ok(top);
-                }
+        let (matched, bytes) = test_row_at(src, at, len, filter)?;
+        if matched {
+            top = at;
+            found += 1;
+            if found >= want {
+                return Ok(top);
             }
-            scanned = scanned.saturating_add(row.next.saturating_sub(row.start).max(1));
         }
+        scanned = scanned.saturating_add(bytes);
         if at == 0 || scanned >= SCAN_BUDGET_BYTES {
             break;
         }
@@ -316,16 +329,8 @@ fn apply_one<S: ByteSource + ?Sized>(
         Move::Offset(offset) => snap_to_match(src, offset, filter),
         Move::Realign => snap_to_match(src, top, filter),
         Move::Line(line) => {
-            let Some(index) = frame.index else {
-                return Err("Not indexed yet.".to_owned());
-            };
-            match index.line_start(src, line)? {
-                Some(start) => snap_to_match(src, start, filter),
-                None if index.is_done() && index.scanned() >= src.len() => {
-                    Err(format!("There is no line {line}."))
-                }
-                None => Err("Not indexed yet.".to_owned()),
-            }
+            let start = line_top(frame, line)?;
+            snap_to_match(src, start, filter)
         }
     }
 }

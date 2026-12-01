@@ -8,6 +8,7 @@ use navo_l10n::tr;
 use sidewise_kit::languages::lines::{format_log_delta, line_deltas};
 
 use super::PagedView;
+use super::jsonl::{JsonlLook, jsonl_none_banner, jsonl_table};
 use super::lines::TextLine;
 use super::moves::Move;
 use super::row_view::{
@@ -204,6 +205,26 @@ impl PagedView {
                     .p(t.spacing.xxl)
                     .text_color(t.colors.muted)
                     .child(SharedString::from(message))
+                    .into_any_element()
+            }
+            Shown::Text(lines) if self.log_tools.jsonl_columns && !lines.is_empty() => {
+                let (delta_width, deltas) = visible_deltas(lines, self.log_tools.show_deltas);
+                let look = JsonlLook {
+                    t,
+                    row_height: self.row_height,
+                    numbers: self.line_numbers,
+                    digits: self.digits(),
+                    delta_width,
+                    deltas: &deltas,
+                };
+                if let Some(table) = jsonl_table(&look, lines) {
+                    return table;
+                }
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(jsonl_none_banner(t))
+                    .children(self.rows(t, screen, drawn))
                     .into_any_element()
             }
             _ => div()

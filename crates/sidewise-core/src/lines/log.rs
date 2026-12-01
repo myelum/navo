@@ -83,41 +83,65 @@ pub fn detect_log_level(line: &str) -> Option<LogLevel> {
     while at < bytes.len() {
         let byte = bytes[at];
         if byte == b'"' {
-            let (word, after) = scan_quoted(slice, at);
-            if expect_value {
-                expect_value = false;
-                if let Some(found) = level_kind(word, None, true) {
-                    return Some(found);
-                }
-            } else if is_level_key(word) && has_kv_sep(bytes, after) {
-                expect_value = true;
+            let (found, next_at) = step_quoted(slice, bytes, at, &mut expect_value);
+            if found.is_some() {
+                return found;
             }
-            at = after;
-            continue;
-        }
-        if is_word(byte) {
-            let run = run_end(bytes, at);
-            let word_stop = word_end(bytes, run);
-            let word = &slice[at..word_stop];
-            if expect_value {
-                expect_value = false;
-                if let Some(found) = level_kind(word, bytes.get(word_stop).copied(), true) {
-                    return Some(found);
-                }
-            } else if is_level_key(word) && bytes.get(word_stop) == Some(&b'=') {
-                expect_value = true;
-            } else if let Some(found) = level_kind(word, bytes.get(word_stop).copied(), false) {
-                return Some(found);
+            at = next_at;
+        } else if is_word(byte) {
+            let (found, next_at) = step_word(slice, bytes, at, &mut expect_value);
+            if found.is_some() {
+                return found;
             }
-            at = word_stop;
-            continue;
+            at = next_at;
+        } else {
+            if expect_value && !matches!(byte, b':' | b'=' | b' ' | b'\t') {
+                expect_value = false;
+            }
+            at += 1;
         }
-        if expect_value && !matches!(byte, b':' | b'=' | b' ' | b'\t') {
-            expect_value = false;
-        }
-        at += 1;
     }
     None
+}
+
+/// Processes one quoted token at `at`, updating `expect_value` and returning any detected level.
+fn step_quoted(
+    slice: &str,
+    bytes: &[u8],
+    at: usize,
+    expect_value: &mut bool,
+) -> (Option<LogLevel>, usize) {
+    let (word, after) = scan_quoted(slice, at);
+    if *expect_value {
+        *expect_value = false;
+        return (level_kind(word, None, true), after);
+    }
+    if is_level_key(word) && has_kv_sep(bytes, after) {
+        *expect_value = true;
+    }
+    (None, after)
+}
+
+/// Processes one unquoted word at `at`, updating `expect_value` and returning any detected level.
+fn step_word(
+    slice: &str,
+    bytes: &[u8],
+    at: usize,
+    expect_value: &mut bool,
+) -> (Option<LogLevel>, usize) {
+    let run = run_end(bytes, at);
+    let stop = word_end(bytes, run);
+    let word = &slice[at..stop];
+    let next = bytes.get(stop).copied();
+    if *expect_value {
+        *expect_value = false;
+        return (level_kind(word, next, true), stop);
+    }
+    if is_level_key(word) && next == Some(b'=') {
+        *expect_value = true;
+        return (None, stop);
+    }
+    (level_kind(word, next, false), stop)
 }
 
 /// Reads the unescaped content of a double-quoted token starting at `open` and the index past it.

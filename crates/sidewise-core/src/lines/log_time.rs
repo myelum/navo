@@ -244,6 +244,14 @@ fn scan_numeric_epoch(bytes: &[u8]) -> Option<LogTimestamp> {
     None
 }
 
+/// Skips ASCII spaces and tabs starting at `at`.
+fn skip_ws(bytes: &[u8], mut at: usize) -> usize {
+    while bytes.get(at).is_some_and(|&b| b == b' ' || b == b'\t') {
+        at += 1;
+    }
+    at
+}
+
 /// Finds the start of the value immediately following `key` + `:` or `=` (optionally quoted).
 fn find_key_value_start(bytes: &[u8], key: &[u8]) -> Option<usize> {
     let mut at = 0;
@@ -254,15 +262,9 @@ fn find_key_value_start(bytes: &[u8], key: &[u8]) -> Option<usize> {
             if bytes.get(cursor) == Some(&b'"') {
                 cursor += 1;
             }
-            while bytes.get(cursor).is_some_and(|&b| b == b' ' || b == b'\t') {
-                cursor += 1;
-            }
+            cursor = skip_ws(bytes, cursor);
             if matches!(bytes.get(cursor), Some(b':' | b'=')) {
-                cursor += 1;
-                while bytes.get(cursor).is_some_and(|&b| b == b' ' || b == b'\t') {
-                    cursor += 1;
-                }
-                return Some(cursor);
+                return Some(skip_ws(bytes, cursor + 1));
             }
         }
         at += 1;

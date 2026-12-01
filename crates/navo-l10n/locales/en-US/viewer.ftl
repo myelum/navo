@@ -435,3 +435,6 @@ log-tools-regex-too-complex = Filter pattern is too complex
 log-tools-empty = No lines match the current filter.
 log-tools-delta = Δt
 log-tools-delta-tooltip = Show time delta between visible lines
+log-tools-jsonl = JSONL
+log-tools-jsonl-tooltip = Show JSONL keys as structured columns
+log-tools-jsonl-none = No JSON objects on this page.

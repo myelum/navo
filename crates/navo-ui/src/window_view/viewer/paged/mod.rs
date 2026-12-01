@@ -9,6 +9,7 @@ pub(in crate::window_view::viewer) mod inspect;
 mod inspect_scan;
 mod inspector;
 mod jobs;
+mod jsonl;
 use sidewise_ui::window_view::viewer::paged::lines;
 mod log_bar;
 mod log_filter;

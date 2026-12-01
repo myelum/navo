@@ -42,6 +42,7 @@ pub(super) struct LogToolsState {
     pub open: bool,
     pub levels: u8,
     pub show_deltas: bool,
+    pub jsonl_columns: bool,
     include_input: Option<Entity<TextFieldState>>,
     exclude_input: Option<Entity<TextFieldState>>,
     _subs: Vec<Subscription>,
@@ -59,6 +60,7 @@ impl Default for LogToolsState {
             open: false,
             levels: LogLevel::ALL_MASK,
             show_deltas: false,
+            jsonl_columns: false,
             include_input: None,
             exclude_input: None,
             _subs: Vec::new(),
@@ -296,6 +298,12 @@ impl PagedView {
         cx.notify();
     }
 
+    /// Toggles structured JSONL column rendering on visible log rows.
+    pub(super) fn toggle_jsonl_columns(&mut self, cx: &mut Context<Self>) {
+        self.log_tools.jsonl_columns = !self.log_tools.jsonl_columns;
+        cx.notify();
+    }
+
     /// Resets all level chips and clears include/exclude regex filters.
     pub(super) fn clear_log_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.log_tools.levels = LogLevel::ALL_MASK;
@@ -380,6 +388,39 @@ impl PagedView {
         cx.notify();
     }
 
+    /// Builds the `Δt` and `JSONL` view-mode toggle buttons for the log bar.
+    fn log_mode_buttons(&self, cx: &mut Context<Self>) -> [Button; 2] {
+        let variant = |on| {
+            if on {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Ghost
+            }
+        };
+        [
+            Button::new("log-delta-toggle", tr("log-tools-delta"))
+                .variant(variant(self.log_tools.show_deltas))
+                .tooltip(tr("log-tools-delta-tooltip"))
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_log_deltas(cx))),
+            Button::new("log-jsonl-toggle", tr("log-tools-jsonl"))
+                .variant(variant(self.log_tools.jsonl_columns))
+                .tooltip(tr("log-tools-jsonl-tooltip"))
+                .on_click(cx.listener(|view, _, _, cx| view.toggle_jsonl_columns(cx))),
+        ]
+    }
+
+    /// Builds a compact labelled regex input box for include or exclude filtering.
+    fn filter_input_box(
+        id: &'static str,
+        label_key: &'static str,
+        input: &Entity<TextFieldState>,
+    ) -> Div {
+        div()
+            .w(px(FILTER_INPUT_WIDTH))
+            .min_w(px(FILTER_INPUT_MIN))
+            .child(TextField::new(id, input, tr(label_key)))
+    }
+
     /// Builds the secondary Log tools bar below the header when open in Text mode.
     pub(super) fn log_bar(
         &self,
@@ -399,11 +440,6 @@ impl PagedView {
             )
         });
         let has_active = self.log_tools.is_filtered() || self.log_tools.error.is_some();
-        let delta_variant = if self.log_tools.show_deltas {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Ghost
-        };
         let row = div()
             .id("paged-log-bar")
             .test_support()
@@ -417,62 +453,38 @@ impl PagedView {
             .border_color(t.colors.line)
             .bg(t.colors.rail)
             .children(chips)
-            .child(
-                Button::new("log-delta-toggle", tr("log-tools-delta"))
-                    .variant(delta_variant)
-                    .tooltip(tr("log-tools-delta-tooltip"))
-                    .on_click(cx.listener(|view, _, _, cx| view.toggle_log_deltas(cx))),
-            )
+            .children(self.log_mode_buttons(cx))
             .when_some(self.log_tools.include_input.as_ref(), |row, input| {
-                row.child(
-                    div()
-                        .w(px(FILTER_INPUT_WIDTH))
-                        .min_w(px(FILTER_INPUT_MIN))
-                        .child(TextField::new(
-                            "log-include-input",
-                            input,
-                            tr("log-tools-include-label"),
-                        )),
-                )
+                row.child(Self::filter_input_box(
+                    "log-include-input",
+                    "log-tools-include-label",
+                    input,
+                ))
             })
             .when_some(self.log_tools.exclude_input.as_ref(), |row, input| {
-                row.child(
-                    div()
-                        .w(px(FILTER_INPUT_WIDTH))
-                        .min_w(px(FILTER_INPUT_MIN))
-                        .child(TextField::new(
-                            "log-exclude-input",
-                            input,
-                            tr("log-tools-exclude-label"),
-                        )),
-                )
+                row.child(Self::filter_input_box(
+                    "log-exclude-input",
+                    "log-tools-exclude-label",
+                    input,
+                ))
             })
             .when_some(self.log_tools.count, |row, count| {
-                let text = count_status_text(count);
-                row.child(
-                    div()
-                        .id("log-filter-count")
-                        .role(Role::Status)
-                        .aria_label(text.clone())
-                        .test_support()
-                        .flex_none()
-                        .text_size(t.typography.small)
-                        .text_color(t.colors.muted)
-                        .child(text),
-                )
+                row.child(status_badge(
+                    t,
+                    "log-filter-count",
+                    Role::Status,
+                    t.colors.muted,
+                    count_status_text(count),
+                ))
             })
             .when_some(self.log_tools.error.clone(), |row, error| {
-                row.child(
-                    div()
-                        .id("log-filter-error")
-                        .role(Role::Alert)
-                        .aria_label(error.clone())
-                        .test_support()
-                        .flex_none()
-                        .text_size(t.typography.small)
-                        .text_color(t.colors.mark)
-                        .child(error),
-                )
+                row.child(status_badge(
+                    t,
+                    "log-filter-error",
+                    Role::Alert,
+                    t.colors.mark,
+                    error,
+                ))
             })
             .when(has_active, |row| {
                 row.child(
@@ -485,4 +497,23 @@ impl PagedView {
             });
         Some(row)
     }
+}
+
+/// Builds a compact status or alert text badge inside the log bar.
+fn status_badge(
+    t: &Theme,
+    id: &'static str,
+    role: Role,
+    color: Hsla,
+    text: SharedString,
+) -> ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .role(role)
+        .aria_label(text.clone())
+        .test_support()
+        .flex_none()
+        .text_size(t.typography.small)
+        .text_color(color)
+        .child(text)
 }

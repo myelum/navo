@@ -19,7 +19,10 @@ pub(super) struct Frame<'a, S: ?Sized> {
     pub index: Option<&'a LineIndex>,
 }
 
-fn line_top<S: ByteSource + ?Sized>(frame: &Frame<'_, S>, line: u64) -> Result<u64, String> {
+pub(super) fn line_top<S: ByteSource + ?Sized>(
+    frame: &Frame<'_, S>,
+    line: u64,
+) -> Result<u64, String> {
     let Some(index) = frame.index else {
         return Err("Not indexed yet.".to_owned());
     };

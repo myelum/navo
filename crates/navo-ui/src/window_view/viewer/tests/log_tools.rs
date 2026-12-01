@@ -183,3 +183,66 @@ fn time_delta_column_annotates_visible_rows_and_recomputes_when_filtered(cx: &mu
     click(cx, window, &view, "log-delta-toggle");
     assert!(!has_delta(cx, window, 0));
 }
+
+const SAMPLE_JSONL: &str = "\
+{\"msg\":\"started\",\"service\":\"auth\",\"ts\":\"2026-12-01T10:00:00.000Z\",\"level\":\"info\",\"code\":200}\n\
+{\"ts\":\"2026-12-01T10:00:00.500Z\",\"level\":\"warn\",\"service\":\"db\",\"msg\":\"slow query\",\"code\":200}\n\
+{\"ts\":\"2026-12-01T10:00:02.000Z\",\"level\":\"error\",\"service\":\"auth\",\"msg\":\"token expired\",\"code\":401}\n";
+
+#[gpui_kit::test]
+fn jsonl_columns_view_renders_headers_cells_and_combines_with_filters_and_deltas(
+    cx: &mut TestAppContext,
+) {
+    let (window, view) = paged_window(cx, Setup::huge(SAMPLE_JSONL.as_bytes().to_vec()));
+    click(cx, window, &view, "paged-log-tools");
+    click(cx, window, &view, "log-jsonl-toggle");
+
+    assert!(visible(cx, window, "jsonl-header"));
+    assert_eq!(label(cx, window, ("jsonl-col", 0)), "ts");
+    assert_eq!(label(cx, window, ("jsonl-col", 1)), "level");
+    assert_eq!(label(cx, window, ("jsonl-col", 2)), "service");
+    assert_eq!(label(cx, window, ("jsonl-col", 3)), "code");
+    assert_eq!(label(cx, window, ("jsonl-col", 4)), "msg");
+
+    // Row 0 cells: ts, level, service, code, msg.
+    assert_eq!(
+        label(cx, window, ("jsonl-cell", 0)),
+        "2026-12-01T10:00:00.000Z"
+    );
+    assert_eq!(label(cx, window, ("jsonl-cell", 1)), "info");
+    assert_eq!(label(cx, window, ("jsonl-cell", 2)), "auth");
+    assert_eq!(label(cx, window, ("jsonl-cell", 3)), "200");
+    assert_eq!(label(cx, window, ("jsonl-cell", 4)), "started");
+
+    // Enable time delta alongside JSONL columns.
+    click(cx, window, &view, "log-delta-toggle");
+    assert_eq!(label(cx, window, ("paged-delta", 1)), "+500ms");
+    assert_eq!(label(cx, window, ("paged-delta", 2)), "+1.50s");
+
+    // Filter to ERROR only while in JSONL columns mode.
+    for chip in [
+        "log-level-warn",
+        "log-level-info",
+        "log-level-debug",
+        "log-level-trace",
+    ] {
+        click(cx, window, &view, chip);
+    }
+    assert_eq!(label(cx, window, ("paged-line", 0)), "3");
+    assert_eq!(label(cx, window, ("jsonl-cell", 1)), "error");
+    assert_eq!(label(cx, window, ("jsonl-cell", 4)), "token expired");
+
+    // Toggling off hides the JSONL header cleanly.
+    click(cx, window, &view, "log-jsonl-toggle");
+    assert!(!visible(cx, window, "jsonl-header"));
+}
+
+#[gpui_kit::test]
+fn jsonl_columns_on_non_json_log_shows_calm_notice_and_keeps_raw_rows(cx: &mut TestAppContext) {
+    let (window, view) = paged_window(cx, Setup::huge(SAMPLE_LOG.as_bytes().to_vec()));
+    click(cx, window, &view, "paged-log-tools");
+    click(cx, window, &view, "log-jsonl-toggle");
+    assert!(visible(cx, window, "jsonl-empty"));
+    assert!(!visible(cx, window, "jsonl-header"));
+    assert_eq!(visible_rows(cx, window).len(), 6);
+}
