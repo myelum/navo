@@ -3,6 +3,7 @@
 //! a text over 1 MiB is filtered on the background executor. The menu lives in `filter_menu.rs`.
 
 use gpui_kit::ClipboardItem;
+use gpui_kit::base::input::Rope;
 use navo_l10n::{t, tr};
 use regex::Regex;
 
@@ -58,54 +59,117 @@ fn body(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
 }
 
-/// The lines of `text` with their endings, each with its start offset in bytes.
-fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.split_inclusive('\n').scan(0, |at, line| {
-        let start = *at;
-        *at += line.len();
-        Some((start, line))
-    })
+/// Visits every line of `rope` with its trailing `\n` (matching `str::split_inclusive('\n')`)
+/// and byte start offset, borrowing from rope chunks without copying the whole file.
+fn for_each_line(rope: &Rope, mut visit: impl FnMut(usize, &str)) {
+    let mut start = 0usize;
+    let mut scratch = String::new();
+    for chunk in rope.chunks() {
+        let mut rest = chunk;
+        while let Some(nl) = rest.find('\n') {
+            let (head, tail) = rest.split_at(nl + 1);
+            if scratch.is_empty() {
+                visit(start, head);
+                start += head.len();
+            } else {
+                scratch.push_str(head);
+                visit(start, &scratch);
+                start += scratch.len();
+                scratch.clear();
+            }
+            rest = tail;
+        }
+        if !rest.is_empty() {
+            scratch.push_str(rest);
+        }
+    }
+    if !scratch.is_empty() {
+        visit(start, &scratch);
+    }
 }
 
-/// `text` with only the lines that match (`keep`) or only those that do not, each line keeping
+/// True when `rope` ends with `\n`, checked without allocating.
+fn rope_ends_with_newline(rope: &Rope) -> bool {
+    rope.len() > 0 && rope.slice(rope.len() - 1..).chunks().next() == Some("\n")
+}
+
+/// True when `rope` holds the exact same UTF-8 bytes as `other`, without allocating.
+fn rope_eq_str(rope: &Rope, other: &str) -> bool {
+    if rope.len() != other.len() {
+        return false;
+    }
+    let mut rest = other.as_bytes();
+    for chunk in rope.chunks() {
+        let bytes = chunk.as_bytes();
+        if !rest.starts_with(bytes) {
+            return false;
+        }
+        rest = &rest[bytes.len()..];
+    }
+    rest.is_empty()
+}
+
+/// `rope` with only the lines that match (`keep`) or only those that do not, each line keeping
 /// its own ending; a text that ended without a line break still does. Also the match count.
-fn filtered(text: &str, regex: &Regex, keep: bool) -> (String, usize) {
-    let mut next = String::with_capacity(text.len());
+fn filtered(rope: &Rope, regex: &Regex, keep: bool) -> (String, usize) {
+    let mut next = String::with_capacity(rope.len());
     let mut matched = 0;
-    for (_, line) in lines(text) {
+    for_each_line(rope, |_, line| {
         let is_match = regex.is_match(body(line));
         matched += usize::from(is_match);
         if is_match == keep {
             next.push_str(line);
         }
-    }
-    if !text.ends_with('\n') && next.ends_with('\n') {
+    });
+    if !rope_ends_with_newline(rope) && next.ends_with('\n') {
         next.truncate(body(&next).len());
     }
     (next, matched)
 }
 
-/// Runs `action` over `text`; `ending` joins copied lines.
-fn outcome(action: FilterAction, regex: &Regex, text: &str, ending: &str) -> Outcome {
-    let matching = || lines(text).filter(|(_, line)| regex.is_match(body(line)));
+/// Copies matching line bodies from `rope`, joined by `ending`, and returns `(text, count)`.
+fn copied_lines(rope: &Rope, regex: &Regex, ending: &str) -> (String, usize) {
+    let mut text = String::new();
+    let mut lines = 0;
+    for_each_line(rope, |_, line| {
+        let stripped = body(line);
+        if !regex.is_match(stripped) {
+            return;
+        }
+        if lines > 0 {
+            text.push_str(ending);
+        }
+        text.push_str(stripped);
+        lines += 1;
+    });
+    (text, lines)
+}
+
+/// Runs `action` over a `Rope` snapshot; `ending` joins copied lines.
+fn outcome(action: FilterAction, regex: &Regex, rope: &Rope, ending: &str) -> Outcome {
     match action {
         FilterAction::Keep | FilterAction::Remove => {
-            let (next, matched) = filtered(text, regex, action == FilterAction::Keep);
+            let (next, matched) = filtered(rope, regex, action == FilterAction::Keep);
             Outcome::Text { next, matched }
         }
         FilterAction::Copy => {
-            let bodies: Vec<&str> = matching().map(|(_, line)| body(line)).collect();
-            Outcome::Copied {
-                lines: bodies.len(),
-                text: bodies.join(ending),
-            }
+            let (text, lines) = copied_lines(rope, regex, ending);
+            Outcome::Copied { text, lines }
         }
-        FilterAction::Bookmark => Outcome::Starts(matching().map(|(at, _)| at as u64).collect()),
+        FilterAction::Bookmark => {
+            let mut starts = Vec::new();
+            for_each_line(rope, |at, line| {
+                if regex.is_match(body(line)) {
+                    starts.push(at as u64);
+                }
+            });
+            Outcome::Starts(starts)
+        }
     }
 }
 
 impl EditorView {
-    /// Runs `action` with the find bar's pattern (or the last one) over the live text; shows
+    /// Runs `action` with the find bar's pattern (or the last one) over a `Rope` snapshot; shows
     /// why nothing happened when no pattern is typed, it does not compile or the view reads only.
     pub(in super::super) fn filter_lines(
         &mut self,
@@ -119,17 +183,16 @@ impl EditorView {
         let Some(regex) = self.filter_regex(cx) else {
             return;
         };
-        let text = self.editor.read(cx).value();
+        let rope = self.editor.read(cx).text().clone();
         let ending = if self.crlf { "\r\n" } else { "\n" };
-        if text.len() <= BACKGROUND_FROM {
-            let done = outcome(action, &regex, &text, ending);
+        if rope.len() <= BACKGROUND_FROM {
+            let done = outcome(action, &regex, &rope, ending);
             return self.apply_filter(done, window, cx);
         }
         let revision = self.revision;
         self.find.filtering = Some(cx.spawn_in(window, async move |this, cx| {
             let done = cx
-                .background_executor()
-                .spawn(async move { outcome(action, &regex, &text, ending) })
+                .background_spawn(async move { outcome(action, &regex, &rope, ending) })
                 .await;
             let _ = this.update_in(cx, |view, window, cx| {
                 view.finish_filter((revision, done), window, cx);
@@ -145,7 +208,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.find.filtering = None;
-        if self.revision == revision {
+        if self.revision == revision && (self.editing || !matches!(done, Outcome::Text { .. })) {
             self.apply_filter(done, window, cx);
         }
     }
@@ -184,7 +247,7 @@ impl EditorView {
         }
         match done {
             Outcome::Text { next, .. } => {
-                if *self.editor.read(cx).value() != *next {
+                if !rope_eq_str(self.editor.read(cx).text(), &next) {
                     self.editor
                         .update(cx, |state, cx| state.replace_all(next, window, cx));
                 }

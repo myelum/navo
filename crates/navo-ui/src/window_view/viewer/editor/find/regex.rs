@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::Task;
+use gpui_kit::base::input::Rope;
 use navo_core::paging::{Counted, ordinal};
 use navo_l10n::{t, tr};
 use regex::{Regex, RegexBuilder};
@@ -20,6 +21,9 @@ const TYPING_PAUSE: Duration = Duration::from_millis(150);
 
 /// The most memory, in bytes, a compiled pattern and its lazy DFA may use.
 const SIZE_LIMIT: usize = 1 << 20;
+
+/// Texts longer than this, in bytes, run regex search and single-match checks off the UI thread.
+const BACKGROUND_FROM: usize = 1 << 20;
 
 /// The most match starts a count keeps; past it the label shows the total with a `+`.
 const MAX_STARTS: usize = 100_000;
@@ -130,6 +134,47 @@ fn count(regex: &Regex, text: &str) -> (Counted, bool) {
     (counted, capped)
 }
 
+/// Finds the next or previous match of `regex` relative to `from` in a `Rope` snapshot.
+fn search_rope(
+    regex: &Regex,
+    rope: &Rope,
+    from: Range<usize>,
+    backward: bool,
+) -> Option<Range<usize>> {
+    let text = rope.to_string();
+    if backward {
+        previous_match(regex, &text, from)
+    } else {
+        next_match(regex, &text, from)
+    }
+}
+
+/// Expands `with` when `selected` is an exact match of `regex` in `rope`.
+fn expand_selection(
+    regex: &Regex,
+    rope: &Rope,
+    selected: &Range<usize>,
+    with: &str,
+) -> Option<String> {
+    let text = rope.to_string();
+    let caps = regex.captures_at(&text, selected.start)?;
+    if caps.get(0).map(|whole| whole.range()) != Some(selected.clone()) {
+        return None;
+    }
+    let mut expanded = String::new();
+    caps.expand(with, &mut expanded);
+    Some(expanded)
+}
+
+/// Rewrites every match of `regex` in `rope` with `with`; returns `None` when nothing matched.
+fn replace_all_in_rope(regex: &Regex, rope: &Rope, with: &str) -> Option<String> {
+    let text = rope.to_string();
+    match regex.replace_all(&text, with) {
+        std::borrow::Cow::Owned(next) => Some(next),
+        std::borrow::Cow::Borrowed(_) => None,
+    }
+}
+
 /// Recounts the typed pattern once typing pauses for `TYPING_PAUSE`.
 pub(super) fn recount_after_pause(cx: &mut Context<EditorView>) -> Task<()> {
     cx.spawn(async move |this, cx| {
@@ -191,19 +236,21 @@ impl EditorView {
         compiled.ok()
     }
 
-    /// Counts `regex` over the live text on the background executor, unless a count for
+    /// Counts `regex` over a `Rope` snapshot on the background executor, unless a count for
     /// the same pattern, Match case and text revision is already shown or running.
     fn count_in_background(&mut self, pattern: &str, regex: Regex, cx: &mut Context<Self>) {
         let key = (pattern.to_owned(), self.find.match_case, self.revision);
         if self.find.regex_count.key.as_ref() == Some(&key) {
             return;
         }
-        let text = self.editor.read(cx).value();
+        let rope = self.editor.read(cx).text().clone();
         let wanted = key.clone();
         let job = cx.spawn(async move |this, cx| {
             let counted = cx
-                .background_executor()
-                .spawn(async move { count(&regex, &text) })
+                .background_spawn(async move {
+                    let text = rope.to_string();
+                    count(&regex, &text)
+                })
                 .await;
             let _ = this.update(cx, |view, cx| view.show_regex_count(&wanted, counted, cx));
         });
@@ -230,26 +277,57 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Selects the next (or previous) regex match in the live text; shows why when none.
+    /// Selects the next (or previous) regex match in the live text; texts past 1 MiB search off
+    /// the UI thread on a `Rope` snapshot and drop stale results if the text changes.
     pub(super) fn regex_search(&mut self, pattern: &str, backward: bool, cx: &mut Context<Self>) {
+        self.find.regex_search = None;
+        self.find.regex_search_gen = self.find.regex_search_gen.wrapping_add(1);
         let Some(regex) = self.live_regex(pattern, cx) else {
             self.find.hit = None;
             return;
         };
         self.count_in_background(pattern, regex.clone(), cx);
-        let hit = self.editor.update(cx, |state, cx| {
-            let text = state.value();
-            let from = state.selected_range();
-            let hit = if backward {
-                previous_match(&regex, &text, from)
-            } else {
-                next_match(&regex, &text, from)
-            };
-            if let Some(range) = &hit {
-                state.set_selected_range(range.clone(), cx);
-            }
-            hit
-        });
+        let (rope, from) = {
+            let state = self.editor.read(cx);
+            (state.text().clone(), state.selected_range())
+        };
+        if rope.len() <= BACKGROUND_FROM {
+            let hit = search_rope(&regex, &rope, from, backward);
+            return self.apply_regex_hit(hit, cx);
+        }
+        let revision = self.revision;
+        let generation = self.find.regex_search_gen;
+        self.find.regex_search = Some(cx.spawn(async move |this, cx| {
+            let hit = cx
+                .background_spawn(async move { search_rope(&regex, &rope, from, backward) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.finish_regex_search((revision, generation, hit), cx);
+            });
+        }));
+    }
+
+    /// Applies a background regex search result unless superseded or stale after an edit.
+    fn finish_regex_search(
+        &mut self,
+        (revision, generation, hit): (u64, u64, Option<Range<usize>>),
+        cx: &mut Context<Self>,
+    ) {
+        if self.find.regex_search_gen != generation {
+            return;
+        }
+        self.find.regex_search = None;
+        if self.revision == revision {
+            self.apply_regex_hit(hit, cx);
+        }
+    }
+
+    /// Selects `hit` in the editor and updates the find-bar hit offset and "Not found." error.
+    fn apply_regex_hit(&mut self, hit: Option<Range<usize>>, cx: &mut Context<Self>) {
+        if let Some(range) = &hit {
+            self.editor
+                .update(cx, |state, cx| state.set_selected_range(range.clone(), cx));
+        }
         self.find.hit = hit.as_ref().map(|range| range.start as u64);
         self.set_find_error(hit.is_none().then_some(super::NOT_FOUND), cx);
     }
@@ -262,43 +340,117 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.find.regex_replace = None;
+        self.find.regex_replace_gen = self.find.regex_replace_gen.wrapping_add(1);
         let Some(regex) = self.live_regex(pattern, cx) else {
             return;
         };
-        self.editor.update(cx, |state, cx| {
-            let text = state.value();
-            let selected = state.selected_range();
-            let Some(caps) = regex.captures_at(&text, selected.start) else {
-                return;
-            };
-            if caps.get(0).map(|whole| whole.range()) == Some(selected) {
-                let mut expanded = String::new();
-                caps.expand(with, &mut expanded);
-                state.replace(expanded, window, cx);
+        let (rope, selected) = {
+            let state = self.editor.read(cx);
+            (state.text().clone(), state.selected_range())
+        };
+        if rope.len() <= BACKGROUND_FROM {
+            if let Some(expanded) = expand_selection(&regex, &rope, &selected, with) {
+                self.editor
+                    .update(cx, |state, cx| state.replace(expanded, window, cx));
             }
-        });
-        self.regex_search(pattern, false, cx);
+            return self.regex_search(pattern, false, cx);
+        }
+        let revision = self.revision;
+        let generation = self.find.regex_replace_gen;
+        let (pattern, with) = (pattern.to_owned(), with.to_owned());
+        self.find.regex_replace = Some(cx.spawn_in(window, async move |this, cx| {
+            let check = selected.clone();
+            let expanded = cx
+                .background_spawn(async move { expand_selection(&regex, &rope, &check, &with) })
+                .await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.finish_regex_replace_one(
+                    (revision, generation, selected, pattern, expanded),
+                    window,
+                    cx,
+                );
+            });
+        }));
     }
 
-    /// Rewrites every match of `pattern` in the live text with `with` (groups expanded) as
-    /// one whole-text replace, so one undo restores it; shows "Not found." when none.
+    /// Applies an off-UI single-match regex replacement unless stale or superseded.
+    fn finish_regex_replace_one(
+        &mut self,
+        (revision, generation, selected, pattern, expanded): (
+            u64,
+            u64,
+            Range<usize>,
+            String,
+            Option<String>,
+        ),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.find.regex_replace_gen != generation {
+            return;
+        }
+        self.find.regex_replace = None;
+        if self.revision != revision || !self.editing {
+            return;
+        }
+        if let Some(expanded) = expanded
+            && self.editor.read(cx).selected_range() == selected
+        {
+            self.editor
+                .update(cx, |state, cx| state.replace(expanded, window, cx));
+        }
+        self.regex_search(&pattern, false, cx);
+    }
+
+    /// Rewrites every match of `pattern` in a `Rope` snapshot off the UI thread and applies it
+    /// as one whole-text replace (one undo step) unless the text changed meanwhile.
     pub(super) fn regex_replace_all(
         &mut self,
         (pattern, with): (&str, &str),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.find.regex_replace = None;
+        self.find.regex_replace_gen = self.find.regex_replace_gen.wrapping_add(1);
         let Some(regex) = self.live_regex(pattern, cx) else {
             return;
         };
-        let changed = self.editor.update(cx, |state, cx| {
-            let text = state.value();
-            let std::borrow::Cow::Owned(next) = regex.replace_all(&text, with) else {
-                return false;
-            };
-            state.replace_all(next, window, cx);
+        let rope = self.editor.read(cx).text().clone();
+        let revision = self.revision;
+        let generation = self.find.regex_replace_gen;
+        let with = with.to_owned();
+        self.find.regex_replace = Some(cx.spawn_in(window, async move |this, cx| {
+            let next = cx
+                .background_spawn(async move { replace_all_in_rope(&regex, &rope, &with) })
+                .await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.finish_regex_replace_all((revision, generation, next), window, cx);
+            });
+        }));
+    }
+
+    /// Applies a finished off-UI replace-all unless superseded or stale after an edit.
+    fn finish_regex_replace_all(
+        &mut self,
+        (revision, generation, next): (u64, u64, Option<String>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.find.regex_replace_gen != generation {
+            return;
+        }
+        self.find.regex_replace = None;
+        if self.revision != revision || !self.editing {
+            return;
+        }
+        let changed = if let Some(next) = next {
+            self.editor
+                .update(cx, |state, cx| state.replace_all(next, window, cx));
             true
-        });
+        } else {
+            false
+        };
         self.sync_live_source(cx);
         self.set_find_error((!changed).then_some(super::NOT_FOUND), cx);
     }

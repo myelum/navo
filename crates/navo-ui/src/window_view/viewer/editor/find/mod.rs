@@ -45,6 +45,14 @@ pub(super) struct EditorFind {
     counting: Option<Task<()>>,
     /// A Filter Lines run over a text past 1 MiB; dropping it cancels the run.
     filtering: Option<Task<()>>,
+    /// An in-flight regex search over a text past 1 MiB; dropping it cancels the run.
+    regex_search: Option<Task<()>>,
+    /// Generation counter so a stale regex search result cannot overwrite a newer one.
+    regex_search_gen: u64,
+    /// An in-flight regex replace run; dropping it cancels the run.
+    regex_replace: Option<Task<()>>,
+    /// Generation counter so a stale regex replace result cannot overwrite a newer one.
+    regex_replace_gen: u64,
 }
 
 impl EditorView {
