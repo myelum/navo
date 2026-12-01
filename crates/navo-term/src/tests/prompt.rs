@@ -550,3 +550,45 @@ fn prompt_writer_fault_injection_fails_closed() {
         PromptState::AtPrompt { typed: false }
     );
 }
+
+#[test]
+fn type_ahead_while_running_cancels_queued_sync_on_next_prompt() {
+    let (mut session, handle, _) = wired(ShellKind::Bash, Some(TEST_NONCE));
+    handle.emit(&osc_a_st(TEST_NONCE));
+    handle.emit(b"\x1b]133;C;cargo build\x1b\\");
+
+    // Queue a sync while a command is running, then user types ahead ("ls").
+    assert_eq!(
+        session.sync_cwd(Path::new("/tmp/next")).unwrap(),
+        Some(SyncWait::Running(String::from("cargo build")))
+    );
+    session.write(b"ls").unwrap();
+    let written_before_prompt = handle.written();
+    assert_eq!(written_before_prompt, b"ls");
+
+    // When the next trusted 133;A arrives, the queued sync must NOT glue onto "ls".
+    handle.emit(&osc_a_st(TEST_NONCE));
+    assert_eq!(
+        handle.written(),
+        b"ls",
+        "type-ahead while running must cancel any queued sync"
+    );
+    assert_eq!(
+        session.prompt(),
+        PromptState::AtPrompt { typed: true },
+        "prompt after type-ahead must fail closed as typed"
+    );
+}
+
+#[test]
+fn bare_osc133_d_clears_stale_exit_code() {
+    let (session, handle, _) = wired(ShellKind::Bash, Some(TEST_NONCE));
+    handle.emit(&osc_a_st(TEST_NONCE));
+    handle.emit(b"\x1b]133;D;1\x1b\\");
+    assert_eq!(session.last_exit_code(), Some(1));
+
+    // A later bare 133;D with no exit code must clear the stale 1.
+    handle.emit(&osc_a_st(TEST_NONCE));
+    handle.emit(b"\x1b]133;D\x1b\\");
+    assert_eq!(session.last_exit_code(), None);
+}

@@ -19,7 +19,7 @@ const BAD_NAMES: &[&str] = &[
 
 #[test]
 fn posix_shells_quote_with_single_quotes_and_reject_controls() {
-    for kind in [ShellKind::Bash, ShellKind::Zsh, ShellKind::Fish] {
+    for kind in [ShellKind::Bash, ShellKind::Zsh] {
         assert_eq!(
             quote_sync_command(kind, Path::new("it's here")),
             Ok(String::from("cd -- 'it'\\''s here'\r")),
@@ -114,6 +114,36 @@ fn wsl_sync_uses_wslpath_with_posix_quoting() {
             quote_sync_command(ShellKind::Wsl, Path::new(bad)),
             Err(SyncWait::UnusualName),
             "expected UnusualName for {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn fish_escapes_backslashes_and_apostrophes_for_sync_and_insert() {
+    let tricky = Path::new(r"/tmp/a\b'c");
+    assert_eq!(
+        quote_sync_command(ShellKind::Fish, tricky),
+        Ok(String::from(r"cd -- '/tmp/a\\b\'c'").to_owned() + "\r")
+    );
+    assert_eq!(
+        quote_insert_path(ShellKind::Fish, tricky),
+        Ok(String::from(r"'/tmp/a\\b\'c'"))
+    );
+    assert_eq!(
+        quote_insert_paths(
+            ShellKind::Fish,
+            &[Path::new(r"/tmp/dir\one"), Path::new("/tmp/it's here")]
+        ),
+        Ok(String::from(r"'/tmp/dir\\one' '/tmp/it\'s here'"))
+    );
+    for bad in BAD_NAMES {
+        assert_eq!(
+            quote_sync_command(ShellKind::Fish, Path::new(bad)),
+            Err(SyncWait::UnusualName)
+        );
+        assert_eq!(
+            quote_insert_path(ShellKind::Fish, Path::new(bad)),
+            Err(SyncWait::UnusualName)
         );
     }
 }

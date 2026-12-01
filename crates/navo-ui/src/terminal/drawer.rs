@@ -254,7 +254,9 @@ impl TerminalDrawer {
         let Some(active) = self.active_session() else {
             return;
         };
-        let _ = active.update(cx, |session, cx| session.sync_to(folder, cx));
+        if let Err(error) = active.update(cx, |session, cx| session.sync_to(folder, cx)) {
+            tracing::warn!(%error, folder = %folder.display(), "terminal folder sync failed");
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -264,7 +266,9 @@ impl TerminalDrawer {
         let Some(active) = self.active_session() else {
             return;
         };
-        let _ = active.update(cx, |session, cx| session.insert_paths(paths, cx));
+        if let Err(error) = active.update(cx, |session, cx| session.insert_paths(paths, cx)) {
+            tracing::warn!(%error, count = paths.len(), "terminal insert selected paths failed");
+        }
         cx.notify();
     }
 

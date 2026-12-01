@@ -83,6 +83,7 @@ struct WriterInner {
     pending_sync: Option<PathBuf>,
     typed_line: String,
     typed_line_dirty: bool,
+    typed_while_running: bool,
     marks: VecDeque<PromptMark>,
     last_exit_code: Option<i32>,
     /// Temp shell init files; dropped (and deleted) on the first trusted `133;A`.
@@ -95,8 +96,15 @@ impl WriterInner {
             return Ok(());
         }
         // Update prompt state before bytes reach the PTY so sync never races typed input.
-        if matches!(self.state, PromptState::AtPrompt { .. }) {
-            self.advance_state_on_user_bytes(bytes);
+        match self.state {
+            PromptState::AtPrompt { .. } => self.advance_state_on_user_bytes(bytes),
+            PromptState::Running { .. } => {
+                // User typed ahead while a command is running: drop any queued sync so it can
+                // never glue onto buffered input at the next prompt.
+                self.typed_while_running = true;
+                self.pending_sync = None;
+            }
+            PromptState::Unknown => {}
         }
         self.backend.write(bytes)
     }
@@ -115,6 +123,7 @@ impl WriterInner {
             self.clear_typed_preview();
             self.known_cwd = None;
             self.in_flight_sync = None;
+            self.typed_while_running = false;
             self.state = PromptState::Running {
                 command,
                 started_at: Instant::now(),
@@ -200,6 +209,7 @@ impl WriterInner {
                 self.clear_typed_preview();
                 self.known_cwd = None;
                 self.in_flight_sync = Some(target.to_path_buf());
+                self.typed_while_running = false;
                 let display = command.trim_end_matches(['\r', '\n']).to_owned();
                 self.state = PromptState::Running {
                     command: display,
@@ -269,6 +279,12 @@ impl WriterInner {
         {
             self.known_cwd = Some(synced);
         }
+        if std::mem::take(&mut self.typed_while_running) {
+            // Fail closed: keys typed while running may still sit in the shell's input buffer.
+            self.pending_sync = None;
+            self.state = PromptState::AtPrompt { typed: true };
+            return;
+        }
         self.state = PromptState::AtPrompt { typed: false };
         // Flush pending folder while still holding the writer lock so no keystroke can interleave.
         if let Some(target) = self.pending_sync.take()
@@ -286,6 +302,7 @@ impl WriterInner {
         if self.in_flight_sync.is_none() {
             self.known_cwd = None;
         }
+        self.typed_while_running = false;
         self.record_mark(
             MarkKind::CommandExecuted {
                 command: command.clone(),
@@ -309,9 +326,7 @@ impl WriterInner {
         if matches!(self.state, PromptState::Unknown) {
             return;
         }
-        if exit_code.is_some() {
-            self.last_exit_code = exit_code;
-        }
+        self.last_exit_code = exit_code;
         self.record_mark(MarkKind::CommandFinished { exit_code }, line, at);
         if !matches!(self.state, PromptState::Running { .. }) {
             self.clear_typed_preview();
@@ -360,6 +375,7 @@ impl PtyWriter {
                 pending_sync: None,
                 typed_line: String::new(),
                 typed_line_dirty: false,
+                typed_while_running: false,
                 marks: VecDeque::new(),
                 last_exit_code: None,
                 init: None,
@@ -441,6 +457,7 @@ impl PtyWriter {
         let mut inner = self.inner.lock();
         inner.pending_sync = None;
         inner.in_flight_sync = None;
+        inner.typed_while_running = false;
     }
 }
 

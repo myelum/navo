@@ -90,7 +90,8 @@ pub fn quote_sync_command(kind: ShellKind, folder: &Path) -> Result<String, Sync
     match kind {
         ShellKind::Pwsh | ShellKind::WindowsPowerShell => quote_powershell(folder),
         ShellKind::Cmd => quote_cmd(folder),
-        ShellKind::Bash | ShellKind::Zsh | ShellKind::Fish => posix::quote_posix(folder),
+        ShellKind::Bash | ShellKind::Zsh => posix::quote_posix(folder),
+        ShellKind::Fish => posix::quote_fish(folder),
         ShellKind::GitBash => posix::quote_git_bash(folder),
         ShellKind::Wsl => posix::quote_wsl(folder),
         ShellKind::Other => Err(SyncWait::NeedsIntegration),
@@ -103,9 +104,8 @@ pub fn quote_insert_path(kind: ShellKind, path: &Path) -> Result<String, SyncWai
     match kind {
         ShellKind::Pwsh | ShellKind::WindowsPowerShell => quote_powershell_arg(path),
         ShellKind::Cmd => quote_cmd_arg(path),
-        ShellKind::Bash | ShellKind::Zsh | ShellKind::Fish | ShellKind::Other => {
-            posix::quote_posix_arg(path)
-        }
+        ShellKind::Bash | ShellKind::Zsh | ShellKind::Other => posix::quote_posix_arg(path),
+        ShellKind::Fish => posix::quote_fish_arg(path),
         ShellKind::GitBash => posix::quote_git_bash_arg(path),
         ShellKind::Wsl => posix::quote_wsl_arg(path),
     }

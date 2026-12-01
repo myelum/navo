@@ -78,7 +78,7 @@ pub(crate) fn render_sync_bar(
     let t = tokens::current(cx);
     let content = match status {
         SyncStatus::Hidden => return None,
-        SyncStatus::InSync { folder_path } => vec![render_in_sync_button(folder_path, t)],
+        SyncStatus::InSync { folder_path } => vec![render_in_sync_button(folder_path, on_sync, t)],
         SyncStatus::Ready {
             folder_name,
             folder_path,
@@ -111,14 +111,14 @@ pub(crate) fn render_sync_bar(
     )
 }
 
-fn render_in_sync_button(folder_path: SharedString, t: &Theme) -> AnyElement {
+fn render_in_sync_button(folder_path: SharedString, on_sync: Callback, t: &Theme) -> AnyElement {
     let label = SharedString::from(navo_l10n::tr("terminal-sync-in-sync"));
     let tip = SharedString::from(navo_l10n::t!(
         "terminal-sync-in-sync-tip",
         path = folder_path.as_ref()
     ));
+    let hover_bg = t.colors.hover;
     BaseButton::new("terminal-sync-button")
-        .disabled(true)
         .focusable(false)
         .accessibility_label(label.clone())
         .flex()
@@ -130,7 +130,10 @@ fn render_in_sync_button(folder_path: SharedString, t: &Theme) -> AnyElement {
         .rounded(t.radii.md)
         .text_size(t.typography.small)
         .text_color(t.colors.muted)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(move |_, window, cx| on_sync(window, cx))
         .child(icon(IconName::Check, px(SYNC_ICON_SIZE), t.colors.ok))
         .child(div().whitespace_nowrap().child(label))
         .into_any_element()

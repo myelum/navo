@@ -536,3 +536,75 @@ fn ctrl_shift_h_syncs_when_ready_and_writes_nothing_while_running(cx: &mut TestA
         "queued sync from Ctrl+Shift+H must flush once at the next trusted prompt"
     );
 }
+
+#[gpui_kit::test]
+fn in_sync_button_stays_clickable_to_resync(cx: &mut TestAppContext) {
+    let target = PathBuf::from(r"C:\Projects\crates");
+    let (window, _drawer, handle) = open_drawer_for_sync(
+        cx,
+        px(900.0),
+        pwsh_shell(),
+        PathBuf::from(r"C:\Projects"),
+        target,
+    );
+
+    handle.emit(&osc_prompt_ready());
+    cx.run_until_parked();
+
+    // First sync -> complete -> In sync.
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("terminal-sync-button", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    handle.emit(&osc_command_done(0));
+    handle.emit(&osc_prompt_ready());
+    cx.run_until_parked();
+
+    // Clicking the In sync button must still re-sync (mouse parity with Ctrl+Shift+H).
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let btn = window.find("terminal-sync-button");
+        assert!(btn.label().is_some_and(|l| l.contains("In sync")));
+        assert_ne!(
+            btn.disabled(),
+            Some(true),
+            "In sync button must stay clickable for mouse parity"
+        );
+        window.click("terminal-sync-button", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    let expected = "Set-Location -LiteralPath 'C:\\Projects\\crates'\r";
+    assert_eq!(
+        String::from_utf8(handle.written()).expect("utf8"),
+        format!("{expected}{expected}"),
+        "clicking In sync must re-send the sync command"
+    );
+}
+
+#[gpui_kit::test]
+fn non_local_pane_hides_terminal_syncs_here_chip(cx: &mut TestAppContext) {
+    let fs = crate::window_view::tests::fake();
+    let state = crate::window_view::tests::two_panes(&fs);
+    let mut options = crate::window_view::tests::options_for(fs, state);
+    options.settings.values = Values::default().with(&Change {
+        field: Field::ModuleTerminal,
+        value: Value::Flag(true),
+    });
+    let (window, view) = crate::window_view::tests::open_options(cx, options);
+    crate::window_view::tests::settle(cx, &view);
+
+    cx.simulate_keystrokes(window, "ctrl-`");
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("terminal-syncs-here").is_none(),
+            "non-local panes must never show the Terminal syncs here chip"
+        );
+    })
+    .unwrap();
+}

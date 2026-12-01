@@ -94,7 +94,7 @@ pub(super) fn fish_hook(shell: &ShellSpec, nonce: &Nonce) -> Option<ShellHook> {
     Some(ShellHook {
         extra_args: vec![
             String::from("--init-command"),
-            format!("source '{}'", posix_escape(file)),
+            format!("source '{}'", fish_escape(file)),
         ],
         extra_env: vec![(String::from("__NAVO_INIT"), file.to_owned())],
         replace_args: false,
@@ -133,6 +133,12 @@ pub(super) fn quote_posix(folder: &Path) -> Result<String, SyncWait> {
     Ok(format!("cd -- {quoted}\r"))
 }
 
+/// Fish `cd` with Fish single quotes (`\` -> `\\`, `'` -> `\'`).
+pub(super) fn quote_fish(folder: &Path) -> Result<String, SyncWait> {
+    let quoted = quote_fish_arg(folder)?;
+    Ok(format!("cd -- {quoted}\r"))
+}
+
 /// Git Bash: convert a local Windows path to `/c/...`, then quote POSIX-style.
 pub(super) fn quote_git_bash(folder: &Path) -> Result<String, SyncWait> {
     let quoted = quote_git_bash_arg(folder)?;
@@ -152,6 +158,12 @@ pub(super) fn quote_wsl(folder: &Path) -> Result<String, SyncWait> {
 pub(super) fn quote_posix_arg(path: &Path) -> Result<String, SyncWait> {
     let text = valid_utf8_path(path)?;
     Ok(format!("'{}'", posix_escape(text)))
+}
+
+/// Single-quoted Fish path argument without trailing newline (`\` -> `\\`, `'` -> `\'`).
+pub(super) fn quote_fish_arg(path: &Path) -> Result<String, SyncWait> {
+    let text = valid_utf8_path(path)?;
+    Ok(format!("'{}'", fish_escape(text)))
 }
 
 /// Git Bash path argument: converts a Windows drive path to `/c/...` and POSIX-quotes it.
@@ -176,6 +188,11 @@ pub(super) fn quote_wsl_arg(path: &Path) -> Result<String, SyncWait> {
 /// Escapes `'` for a POSIX single-quoted string: `it's` -> `it'\''s`.
 pub(super) fn posix_escape(text: &str) -> String {
     text.replace('\'', "'\\''")
+}
+
+/// Escapes `\` and `'` for a Fish single-quoted string (`\` -> `\\`, `'` -> `\'`).
+pub(super) fn fish_escape(text: &str) -> String {
+    text.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
 /// `C:\Users\a b` -> `/mnt/c/Users/a b`, `C:\` -> `/mnt/c`.

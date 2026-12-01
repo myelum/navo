@@ -336,9 +336,13 @@ impl NavoWindow {
 
     /// Returns whether `pane`'s path bar should display the `"Terminal syncs here"` chip.
     pub(super) fn shows_terminal_sync_chip(&self, pane: PaneId) -> bool {
+        let state = self.browser.state();
         self.values.terminal_module_on()
             && self.terminal_host.is_open
-            && self.browser.state().focused_pane() == pane
+            && state.focused_pane() == pane
+            && state
+                .pane(pane)
+                .is_some_and(|p| p.active().location().is_local())
     }
 
     /// Keeps the open terminal drawer's Sync target aligned with the active pane's local folder.
