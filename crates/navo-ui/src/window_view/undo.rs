@@ -112,7 +112,7 @@ impl NavoWindow {
         cx.notify();
     }
 
-    fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let generation = self.browser.invalidate_undo();
         let is_busy = self.prompt.is_some()
             || self.browser.pending().is_some()

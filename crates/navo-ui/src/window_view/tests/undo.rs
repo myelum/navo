@@ -590,3 +590,55 @@ fn ctrl_z_undoes_a_rename_made_after_a_workspace_delete_first(cx: &mut TestAppCo
     rig.undo(cx);
     assert_eq!(rig.workspaces(cx), 2);
 }
+
+#[gpui_kit::test]
+fn clicking_undo_in_the_activity_strip_restores_the_renamed_files_at_once(cx: &mut TestAppContext) {
+    let journal = Journal::default();
+    let rig = open(cx, files(), &journal);
+    rig.rename_three(cx);
+    assert_eq!(rig.listing(cx), names(&RENAMED));
+    let undo_label = cx
+        .update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(("activity-detail", 1u64)).is_none());
+            assert!(window.try_find(("activity-dismiss", 1u64)).is_some());
+            let label = window
+                .find(("activity-undo", 1u64))
+                .label()
+                .unwrap_or_default()
+                .to_owned();
+            window.click(("activity-undo", 1u64), cx);
+            label
+        })
+        .expect("window");
+    assert!(undo_label.contains("Undo"), "{undo_label}");
+    assert!(undo_label.contains('Z'), "{undo_label}");
+    rig.wait(cx, Duration::from_millis(200));
+    assert!(!rig.is_asking(cx));
+    assert_eq!(rig.listing(cx), names(&ORIGINAL));
+    assert_eq!(journal.state(), Some(State::Undone));
+}
+
+#[gpui_kit::test]
+fn clicking_dismiss_on_an_undo_toast_clears_the_strip_and_next_ctrl_z_asks(
+    cx: &mut TestAppContext,
+) {
+    let journal = Journal::default();
+    let rig = open(cx, files(), &journal);
+    rig.rename_three(cx);
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("activity-dismiss", 1u64), cx);
+    })
+    .expect("window");
+    rig.wait(cx, Duration::from_millis(200));
+    let has_strip = cx
+        .update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("activity-strip").is_some()
+        })
+        .expect("window");
+    assert!(!has_strip);
+    rig.press(cx, &["ctrl-z"]);
+    assert!(rig.is_asking(cx));
+}

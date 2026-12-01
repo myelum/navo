@@ -6,11 +6,11 @@ use navo_l10n::{t, tr};
 
 use super::button;
 use super::stops::{Stop, acts_of};
-use super::{FILL_ALPHA, StopHandler, fade_in, fill_color, glyph, key_of};
+use super::{FILL_ALPHA, StopHandler, badge, fade_in, fill_color, key_of};
 use crate::activity::{ActivityItem, ActivityKind, percent};
 use crate::format;
 use crate::prelude::*;
-use crate::primitives::{Kbd, icon};
+use crate::primitives::Kbd;
 use crate::tokens::{self, Theme};
 
 const BAR_HEIGHT: f32 = 4.;
@@ -21,6 +21,7 @@ const PERCENT_WIDTH: f32 = 44.;
 pub struct ActivityDrawer {
     items: Vec<ActivityItem>,
     selected: Option<Stop>,
+    undo_key: Option<SharedString>,
     is_focused: bool,
     scroll: Option<ScrollHandle>,
     on_stop: Option<StopHandler>,
@@ -32,6 +33,7 @@ impl ActivityDrawer {
         Self {
             items,
             selected: None,
+            undo_key: None,
             is_focused: false,
             scroll: None,
             on_stop: None,
@@ -41,6 +43,13 @@ impl ActivityDrawer {
     #[must_use]
     pub fn selected(mut self, stop: Option<Stop>) -> Self {
         self.selected = stop;
+        self
+    }
+
+    /// Shortcut key shown inside the Undo button on undoable completion items.
+    #[must_use]
+    pub fn undo_key(mut self, key: Option<&str>) -> Self {
+        self.undo_key = key.map(|key| key.to_owned().into());
         self
     }
 
@@ -130,7 +139,6 @@ impl ActivityDrawer {
 
     fn row(&self, t: &Theme, item: &ActivityItem) -> impl IntoElement + use<> {
         let key = key_of(item.id);
-        let (name, color) = glyph(t, item);
         let is_selected = self.selected == Some(Stop::Row(item.id));
         let percent = item
             .progress
@@ -145,7 +153,12 @@ impl ActivityDrawer {
                     .child(percent(progress))
             });
         let buttons = acts_of(item).into_iter().map(|act| {
-            let face = button::act_button(item, act, self.selected, self.is_focused);
+            let face = button::act_button(
+                item,
+                act,
+                (self.selected, self.is_focused),
+                self.undo_key.as_ref(),
+            );
             button::render(t, face, Stop::Button(item.id, act), self.on_stop.as_ref())
         });
         let tint = match item.kind {
@@ -169,7 +182,7 @@ impl ActivityDrawer {
             .border_1()
             .border_color(t.surfaces.card_edge)
             .bg(tint)
-            .child(icon(name, t.spacing.icon, color))
+            .child(badge(t, item))
             .child(Self::texts(t, item))
             .children(percent)
             .children(buttons);

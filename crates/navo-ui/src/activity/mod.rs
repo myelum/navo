@@ -48,6 +48,7 @@ pub struct ActivityItem {
     pub can_cancel: bool,
     pub can_open: bool,
     pub can_retry: bool,
+    pub can_undo: bool,
 }
 
 impl ActivityItem {
@@ -67,6 +68,7 @@ impl ActivityItem {
             can_cancel: false,
             can_open: false,
             can_retry: false,
+            can_undo: false,
         }
     }
 
@@ -121,10 +123,12 @@ impl ActivityItem {
     }
 
     fn done(job: &JobInfo, undo_key: Option<&SharedString>) -> Self {
+        let can_undo = matches!(job.kind, OpKind::Rename | OpKind::Save) && !job.rename.undo;
         Self {
             op: Some(job.kind),
             chip: text::done_chip(job).into(),
             detail: text::done_detail(job, undo_key).map(Into::into),
+            can_undo,
             ..Self::new(
                 ActivityId::Job(job.id),
                 ActivityKind::Done,

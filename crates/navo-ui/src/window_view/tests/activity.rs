@@ -129,12 +129,20 @@ fn a_running_copy_shows_its_line_with_pause_and_cancel(cx: &mut TestAppContext) 
 fn the_row_fills_as_the_job_progresses(cx: &mut TestAppContext) {
     let (window, view) = open_plain(cx);
     add(cx, &view, running(1, 100 * MB));
-    let (fill, row) = find(cx, window, |window, _| {
+    let (fill, bar, row) = find(cx, window, |window, _| {
         let row = window.find("activity-strip").bounds();
-        (window.find("activity-fill").bounds(), row)
+        (
+            window.find("activity-fill").bounds(),
+            window.find("activity-progress-bar").bounds(),
+            row,
+        )
     });
     let share = fill.size.width / (row.size.width - px(16.));
     assert!((share - 0.25).abs() < 0.02, "{share}");
+    assert!(
+        (bar.size.width - fill.size.width).abs() < px(1.),
+        "{bar:?} {fill:?}"
+    );
 }
 
 #[gpui_kit::test]

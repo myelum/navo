@@ -209,6 +209,7 @@ activity-dismiss = Dismiss
 activity-stop = Stop
 activity-open-folder = Open folder
 activity-retry = Retry
+activity-undo = Undo
 perf-recording = Recording performance · { $time }
 perf-saved = Performance recording saved
 perf-not-saved = Performance recording not saved
@@ -255,6 +256,9 @@ drag-drop-move = Move here
 drag-drop-link = Create shortcuts here
 drag-drop-cancel = Cancel
 
+path-bar-label = Path
+path-edit-label = Edit path
+path-edit-tip = Edit path ({ $keys })
 path-hidden-menu = Hidden folders
 path-hidden-show = Show hidden folders
 

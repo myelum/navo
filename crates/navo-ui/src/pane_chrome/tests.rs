@@ -512,3 +512,60 @@ fn target_keys_follow_the_keymap(cx: &mut TestAppContext) {
     );
     assert_eq!(keys(cx), None);
 }
+
+#[derive(Default)]
+struct EditablePath {
+    edits: Rc<RefCell<usize>>,
+    bare_with_sync: bool,
+}
+
+impl Render for EditablePath {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let edits = self.edits.clone();
+        let mut bar = PathBar::new("path", location("/home/admin/work"))
+            .active(!self.bare_with_sync)
+            .on_edit(move |_, _| *edits.borrow_mut() += 1);
+        if self.bare_with_sync {
+            bar = bar.bare().parents_only().terminal_syncs_here();
+        }
+        div().w(px(420.)).child(bar)
+    }
+}
+
+#[gpui_kit::test]
+fn an_edit_path_button_invokes_on_edit_when_wired(cx: &mut TestAppContext) {
+    let (plain, _) = open(cx, |_, _| Chrome::default());
+    cx.update_window(plain, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.within("path").try_find("path-edit-button").is_none());
+    })
+    .expect("window");
+
+    let (window, view) = open(cx, |_, _| EditablePath::default());
+    frames(cx, window);
+    cx.update_window(window, |_, window, cx| {
+        let btn = window.within("path").find("path-edit-button");
+        assert_eq!(btn.role(), Some(Role::Button));
+        window.within("path").click("path-edit-button", cx);
+    })
+    .expect("window");
+    let count = view.read_with(cx, |view, _| *view.edits.borrow());
+    assert_eq!(count, 1);
+}
+
+#[gpui_kit::test]
+fn a_bare_parents_only_path_bar_keeps_sync_chip_and_edit_button_together(cx: &mut TestAppContext) {
+    let (window, _) = open(cx, |_, _| EditablePath {
+        edits: Rc::default(),
+        bare_with_sync: true,
+    });
+    frames(cx, window);
+    cx.update_window(window, |_, window, _| {
+        let path = window.within("path");
+        assert!(path.try_find(("segment", 2usize)).is_some());
+        assert!(path.try_find(("segment", 3usize)).is_none());
+        assert!(path.try_find("path-edit-button").is_some());
+        assert!(path.try_find("terminal-syncs-here").is_some());
+    })
+    .expect("window");
+}

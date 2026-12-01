@@ -142,3 +142,39 @@ fn chips_that_do_not_fit_are_not_stops() {
     assert_eq!(shown_line_stops(&all, None), line_stops(&all));
     assert!(!shown_line_stops(&all, Some(0)).contains(&Stop::Chip(ids[1])));
 }
+
+#[test]
+fn an_undoable_done_item_offers_undo_then_dismiss() {
+    let renamed = JobInfo {
+        kind: OpKind::Rename,
+        ..job(1, JobRowState::Done)
+    };
+    let saved = JobInfo {
+        kind: OpKind::Save,
+        ..job(2, JobRowState::Done)
+    };
+    let undone = JobInfo {
+        kind: OpKind::Rename,
+        rename: RenameNote {
+            undo: true,
+            ..RenameNote::default()
+        },
+        ..job(3, JobRowState::Done)
+    };
+    assert_eq!(
+        line_stops(&items(&[renamed])),
+        [
+            Stop::Button(ONE, Act::Undo),
+            Stop::Button(ONE, Act::Dismiss),
+        ]
+    );
+    assert_eq!(
+        line_stops(&items(&[saved])),
+        [
+            Stop::Button(TWO, Act::Undo),
+            Stop::Button(TWO, Act::Dismiss),
+        ]
+    );
+    assert!(line_stops(&items(&[undone])).is_empty());
+    assert!(line_stops(&items(&[job(1, JobRowState::Done)])).is_empty());
+}

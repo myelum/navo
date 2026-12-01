@@ -103,7 +103,9 @@ impl NavoWindow {
         }
         let menu = self.chrome.get(pane).map(|chrome| chrome.path.clone());
         let shows_sync = self.shows_terminal_sync_chip(pane);
+        let is_active = state.focused_pane() == pane;
         let bar = Self::path_bar(pane, location, cx)
+            .active(is_active)
             .when_some(menu, |bar, menu| bar.menu(menu))
             .when(shows_sync, PathBar::terminal_syncs_here);
         Some(bar.into_any_element())

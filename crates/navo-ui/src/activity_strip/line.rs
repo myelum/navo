@@ -5,18 +5,19 @@ use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::{RenderOnce, Role, Stateful};
 use navo_l10n::{t, tr};
 
-use super::button::{self, Face};
+use super::button::{self, Face, Tone};
 use super::stops::{Stop, acts_of};
-use super::{FILL_ALPHA, HoverHandler, StopHandler, fade_away, fade_in, fill_color, glyph, key_of};
+use super::{FILL_ALPHA, HoverHandler, StopHandler, badge, fade_away, fade_in, fill_color, key_of};
 use crate::activity::{ActivityItem, ActivityKind, percent};
 use crate::prelude::*;
-use crate::primitives::icon;
+use crate::primitives::Kbd;
 use crate::tokens::{self, Theme};
 
 const DETAIL_SHRINK: f32 = 100.;
 const CHIPS_SHRINK: f32 = 1000.;
 const CHIPS_SHARE: f32 = 0.45;
 const MIN_CHIP: f32 = 40.;
+const PROGRESS_LINE: f32 = 2.;
 
 pub type ChipsShown = Rc<Cell<Option<usize>>>;
 
@@ -25,6 +26,7 @@ pub struct ActivityStrip {
     items: Vec<ActivityItem>,
     selected: Option<Stop>,
     all_key: Option<SharedString>,
+    undo_key: Option<SharedString>,
     is_leaving: bool,
     is_focused: bool,
     chips_shown: Option<ChipsShown>,
@@ -39,6 +41,7 @@ impl ActivityStrip {
             items,
             selected: None,
             all_key: None,
+            undo_key: None,
             is_leaving: false,
             is_focused: false,
             chips_shown: None,
@@ -56,6 +59,13 @@ impl ActivityStrip {
     #[must_use]
     pub fn all_key(mut self, key: Option<&str>) -> Self {
         self.all_key = key.map(|key| key.to_owned().into());
+        self
+    }
+
+    /// Shortcut key shown inside the Undo button on undoable completion items.
+    #[must_use]
+    pub fn undo_key(mut self, key: Option<&str>) -> Self {
+        self.undo_key = key.map(|key| key.to_owned().into());
         self
     }
 
@@ -116,10 +126,47 @@ pub(super) fn fill(t: &Theme, item: &ActivityItem) -> Option<impl IntoElement + 
     }
 }
 
+pub(super) fn progress_bar(t: &Theme, item: &ActivityItem) -> Option<impl IntoElement + use<>> {
+    let progress = item
+        .progress
+        .filter(|_| item.kind != ActivityKind::Failure)?;
+    let ink = if item.paused {
+        t.colors.faint
+    } else {
+        t.surfaces.progress_fill
+    };
+    Some(
+        div()
+            .id("activity-progress-bar")
+            .test_support()
+            .absolute()
+            .left_0()
+            .bottom_0()
+            .h(px(PROGRESS_LINE))
+            .w(relative(progress))
+            .bg(ink),
+    )
+}
+
+fn hides_undo_hint(item: &ActivityItem, undo_key: Option<&SharedString>) -> bool {
+    if !item.can_undo {
+        return false;
+    }
+    let Some(detail) = item.detail.as_deref() else {
+        return false;
+    };
+    let Some(key) = undo_key
+        .and_then(|key| Kbd::new("undo-check", key))
+        .map(|kbd| kbd.text())
+    else {
+        return false;
+    };
+    detail == t!("activity-undo-hint", key = key)
+}
+
 impl ActivityStrip {
     fn content(&self, t: &Theme, item: &ActivityItem) -> Div {
         let key = key_of(item.id);
-        let (name, color) = glyph(t, item);
         let percent = item
             .progress
             .filter(|_| item.kind != ActivityKind::Failure)
@@ -130,14 +177,24 @@ impl ActivityStrip {
                     .font_features(t.typography.numbers_font_features.clone())
                     .font_weight(FontWeight::SEMIBOLD)
             });
-        let detail = item.detail.clone().map(|detail| {
-            label(("activity-detail", key), detail)
-                .flex_shrink(DETAIL_SHRINK)
-                .text_size(t.typography.small)
-                .text_color(t.colors.muted)
-        });
+        let detail = item
+            .detail
+            .clone()
+            .filter(|_| !hides_undo_hint(item, self.undo_key.as_ref()))
+            .map(|detail| {
+                label(("activity-detail", key), detail)
+                    .flex_shrink(DETAIL_SHRINK)
+                    .font_features(t.typography.numbers_font_features.clone())
+                    .text_size(t.typography.small)
+                    .text_color(t.colors.muted)
+            });
         let buttons = acts_of(item).into_iter().map(|act| {
-            let face = button::act_button(item, act, self.selected, self.is_focused);
+            let face = button::act_button(
+                item,
+                act,
+                (self.selected, self.is_focused),
+                self.undo_key.as_ref(),
+            );
             button::render(t, face, Stop::Button(item.id, act), self.on_stop.as_ref())
         });
         div()
@@ -148,12 +205,13 @@ impl ActivityStrip {
             .min_w_0()
             .items_center()
             .gap(t.spacing.md)
-            .child(icon(name, t.spacing.icon, color))
+            .child(badge(t, item))
             .child(
                 label(("activity-title", key), item.title.clone()).font_weight(FontWeight::MEDIUM),
             )
             .children(percent)
             .children(detail)
+            .child(div().flex_1().min_w_0())
             .children(buttons)
     }
 
@@ -197,6 +255,7 @@ impl ActivityStrip {
                 key: self.all_key.clone(),
                 is_selected: self.selected == Some(Stop::All),
                 is_chip: false,
+                tone: Tone::Neutral,
             };
             button::render(t, face, Stop::All, self.on_stop.as_ref())
         })
@@ -237,6 +296,7 @@ impl ActivityStrip {
             .bg(t.surfaces.card)
             .overflow_hidden()
             .children(fill(t, primary))
+            .children(progress_bar(t, primary))
             .child(fade_in(content, ("activity-line", key_of(primary.id)), t))
             .child(self.chips(t))
             .children(self.all_button(t));

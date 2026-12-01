@@ -53,12 +53,14 @@ impl NavoWindow {
             .keys_of("activity.focus")
             .next()
             .map(str::to_owned);
+        let undo_key = active(cx).keys_of("files.undo").next().map(str::to_owned);
         let (on_stop, on_hover) = (cx.weak_entity(), cx.weak_entity());
         let line = ActivityStrip::new(strip.items.clone())
             .selected(selected)
             .focused(is_focused)
             .chips_shown(strip.chips_shown.clone())
             .all_key(key.as_deref())
+            .undo_key(undo_key.as_deref())
             .on_stop(move |stop, window, cx| {
                 let _ = on_stop.update(cx, |view, cx| view.click_stop(stop, window, cx));
             })
@@ -90,9 +92,11 @@ impl NavoWindow {
         let t = tokens::current(cx).clone();
         let is_focused = strip.drawer_focus.is_focused(window);
         let selected = settle(&self.stops(), strip.selected).filter(|_| is_focused);
+        let undo_key = active(cx).keys_of("files.undo").next().map(str::to_owned);
         let this = cx.weak_entity();
         let drawer = ActivityDrawer::new(strip.items.clone())
             .selected(selected)
+            .undo_key(undo_key.as_deref())
             .focused(is_focused)
             .scroll(&strip.drawer_scroll)
             .on_stop(move |stop, window, cx| {
@@ -255,6 +259,10 @@ impl NavoWindow {
                 self.leave_strip(window, cx);
                 self.show_job_card(cx);
             }
+            Stop::Button(_, Act::Undo) => {
+                self.leave_strip(window, cx);
+                self.undo_last(window, cx);
+            }
             Stop::Button(id, act) => self.run_act(id, act, cx),
             Stop::Chip(id) => {
                 self.job_ui.activity.pin(id);
@@ -289,7 +297,7 @@ impl NavoWindow {
                 Act::Stop => self.stop_recording(cx),
                 Act::OpenFolder => self.open_perf_folder(cx),
                 Act::Retry => self.retry_perf_save(cx),
-                Act::Pause | Act::Resume | Act::Cancel | Act::Show => {}
+                Act::Pause | Act::Resume | Act::Cancel | Act::Show | Act::Undo => {}
             }
             return;
         };
@@ -299,7 +307,7 @@ impl NavoWindow {
             Act::Cancel | Act::Stop => self.cancel_job(job, cx),
             Act::Show => self.show_job_card(cx),
             Act::Dismiss => self.dismiss_job(job, cx),
-            Act::OpenFolder | Act::Retry => {}
+            Act::OpenFolder | Act::Retry | Act::Undo => {}
         }
     }
 }

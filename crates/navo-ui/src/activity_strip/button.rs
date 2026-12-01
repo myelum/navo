@@ -5,13 +5,20 @@ use gpui_kit::base::TestSupportExt;
 use navo_l10n::tr;
 
 use super::stops::{Act, Stop};
-use super::{StopHandler, key_of};
+use super::{FILL_ALPHA, StopHandler, key_of};
 use crate::activity::ActivityItem;
 use crate::prelude::*;
 use crate::primitives::{IconName, Kbd, icon};
 use crate::tokens::Theme;
 
 pub(super) const BUTTON_HEIGHT: f32 = 24.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tone {
+    Neutral,
+    Accent,
+    Danger,
+}
 
 pub(super) struct Face {
     pub id: ElementId,
@@ -20,36 +27,52 @@ pub(super) struct Face {
     pub key: Option<SharedString>,
     pub is_selected: bool,
     pub is_chip: bool,
+    pub tone: Tone,
 }
 
-fn act_face(act: Act) -> (&'static str, Option<IconName>, Option<&'static str>) {
+fn act_face(act: Act) -> (&'static str, Option<IconName>, Option<&'static str>, Tone) {
     match act {
-        Act::Pause => ("activity-pause", Some(IconName::Pause), None),
-        Act::Resume => ("activity-resume", Some(IconName::Play), None),
-        Act::Cancel => ("activity-cancel", Some(IconName::X), None),
-        Act::Show => ("activity-show", None, Some("enter")),
-        Act::Dismiss => ("activity-dismiss", None, Some("delete")),
-        Act::Stop => ("activity-stop", Some(IconName::Square), None),
-        Act::OpenFolder => ("activity-open-folder", Some(IconName::FolderOpen), None),
-        Act::Retry => ("activity-retry", Some(IconName::RotateCw), None),
+        Act::Pause => ("activity-pause", Some(IconName::Pause), None, Tone::Neutral),
+        Act::Resume => ("activity-resume", Some(IconName::Play), None, Tone::Neutral),
+        Act::Cancel => ("activity-cancel", Some(IconName::X), None, Tone::Danger),
+        Act::Show => ("activity-show", None, Some("enter"), Tone::Neutral),
+        Act::Dismiss => ("activity-dismiss", None, Some("delete"), Tone::Neutral),
+        Act::Stop => ("activity-stop", Some(IconName::Square), None, Tone::Danger),
+        Act::OpenFolder => (
+            "activity-open-folder",
+            Some(IconName::FolderOpen),
+            None,
+            Tone::Neutral,
+        ),
+        Act::Retry => (
+            "activity-retry",
+            Some(IconName::RotateCw),
+            None,
+            Tone::Neutral,
+        ),
+        Act::Undo => ("activity-undo", Some(IconName::Undo2), None, Tone::Accent),
     }
 }
 
 pub(super) fn act_button(
     item: &ActivityItem,
     act: Act,
-    selected: Option<Stop>,
-    shows_keys: bool,
+    (selected, shows_keys): (Option<Stop>, bool),
+    undo_key: Option<&SharedString>,
 ) -> Face {
-    let (name, glyph, key) = act_face(act);
-    let key = key.filter(|_| shows_keys);
+    let (name, glyph, key, tone) = act_face(act);
+    let key = match act {
+        Act::Undo => undo_key.cloned(),
+        _ => key.filter(|_| shows_keys).map(SharedString::from),
+    };
     Face {
         id: (name, key_of(item.id)).into(),
         label: tr(name).into(),
         glyph,
-        key: key.map(SharedString::from),
+        key,
         is_selected: selected == Some(Stop::Button(item.id, act)),
         is_chip: false,
+        tone,
     }
 }
 
@@ -61,6 +84,7 @@ pub(super) fn chip(item: &ActivityItem, selected: Option<Stop>) -> Face {
         key: None,
         is_selected: selected == Some(Stop::Chip(item.id)),
         is_chip: true,
+        tone: Tone::Neutral,
     }
 }
 
@@ -72,23 +96,69 @@ pub(super) fn ring<E: Styled>(t: &Theme, element: E, is_selected: bool) -> E {
     }
 }
 
+struct Palette {
+    fill: Hsla,
+    text: Hsla,
+    edge: Hsla,
+    hover_fill: Hsla,
+    hover_text: Hsla,
+    hover_edge: Hsla,
+}
+
+fn palette(t: &Theme, face: &Face) -> Palette {
+    if face.is_chip {
+        return Palette {
+            fill: t.surfaces.field,
+            text: t.colors.muted,
+            edge: t.surfaces.card_edge,
+            hover_fill: t.colors.hover,
+            hover_text: t.colors.text,
+            hover_edge: t.surfaces.card_edge,
+        };
+    }
+    match face.tone {
+        Tone::Accent => Palette {
+            fill: t.colors.selection,
+            text: t.colors.accent_text,
+            edge: t.colors.selection,
+            hover_fill: t.colors.hover,
+            hover_text: t.colors.accent_text,
+            hover_edge: t.colors.accent,
+        },
+        Tone::Danger => Palette {
+            fill: t.surfaces.card,
+            text: t.colors.text,
+            edge: t.surfaces.card_edge,
+            hover_fill: t.colors.mark.opacity(FILL_ALPHA),
+            hover_text: t.colors.mark,
+            hover_edge: t.colors.mark,
+        },
+        Tone::Neutral => Palette {
+            fill: t.surfaces.card,
+            text: t.colors.text,
+            edge: t.surfaces.card_edge,
+            hover_fill: t.colors.hover,
+            hover_text: t.colors.text,
+            hover_edge: t.surfaces.card_edge,
+        },
+    }
+}
+
 pub(super) fn render(
     t: &Theme,
     face: Face,
     stop: Stop,
     on_stop: Option<&StopHandler>,
 ) -> impl IntoElement + use<> {
-    let kbd = face.key.and_then(|key| Kbd::new("activity-key", &key));
+    let kbd = face
+        .key
+        .as_ref()
+        .and_then(|key| Kbd::new("activity-key", key));
     let spoken = match kbd.as_ref().map(Kbd::text) {
         Some(keys) => format!("{} {keys}", face.label),
         None => face.label.to_string(),
     };
-    let (fill, text) = if face.is_chip {
-        (t.surfaces.field, t.colors.muted)
-    } else {
-        (t.surfaces.card, t.colors.text)
-    };
-    let hover = t.colors.hover;
+    let colors = palette(t, &face);
     let handler = on_stop.map(Rc::clone);
     let button = div()
         .id(face.id)
@@ -104,19 +174,27 @@ pub(super) fn render(
         .px(t.spacing.md)
         .rounded(t.radii.full)
         .border_1()
-        .border_color(t.surfaces.card_edge)
-        .bg(fill)
+        .border_color(colors.edge)
+        .bg(colors.fill)
         .text_size(t.typography.small)
-        .text_color(text)
+        .text_color(colors.text)
+        .when(face.tone == Tone::Accent, |button| {
+            button.font_weight(FontWeight::SEMIBOLD)
+        })
         .whitespace_nowrap()
         .when(face.is_chip, |chip| {
             chip.flex_shrink(1.).min_w_0().truncate()
         })
         .cursor_pointer()
-        .hover(move |button| button.bg(hover))
+        .hover(move |button| {
+            button
+                .bg(colors.hover_fill)
+                .border_color(colors.hover_edge)
+                .text_color(colors.hover_text)
+        })
         .children(
             face.glyph
-                .map(|glyph| icon(glyph, t.spacing.icon - px(2.), text)),
+                .map(|glyph| icon(glyph, t.spacing.icon - px(2.), colors.text)),
         )
         .child(face.label)
         .children(kbd)

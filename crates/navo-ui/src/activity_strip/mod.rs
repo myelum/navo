@@ -14,7 +14,7 @@ use navo_core::OpKind;
 
 use crate::activity::{ActivityId, ActivityItem, ActivityKind};
 use crate::prelude::*;
-use crate::primitives::IconName;
+use crate::primitives::{IconName, icon};
 use crate::tokens::Theme;
 
 pub use drawer::ActivityDrawer;
@@ -48,6 +48,8 @@ pub type StopHandler = Rc<dyn Fn(Stop, &mut Window, &mut App)>;
 pub type HoverHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 const FILL_ALPHA: f32 = 0.11;
+const BADGE_SIZE: f32 = 22.;
+const BADGE_ICON: f32 = 13.;
 const BACKGROUND_KEYS: u64 = 1 << 62;
 
 #[must_use]
@@ -71,6 +73,25 @@ fn glyph(t: &Theme, item: &ActivityItem) -> (IconName, Hsla) {
         }
         (ActivityKind::Job, _) => (IconName::Copy, t.colors.accent_text),
     }
+}
+
+fn badge(t: &Theme, item: &ActivityItem) -> impl IntoElement + use<> {
+    let (name, color) = glyph(t, item);
+    let fill = match item.kind {
+        ActivityKind::Failure => t.colors.warn.opacity(FILL_ALPHA),
+        ActivityKind::Done => t.colors.ok.opacity(FILL_ALPHA),
+        ActivityKind::Job if !item.paused => t.colors.selection,
+        ActivityKind::Job | ActivityKind::Drag | ActivityKind::Background => t.surfaces.field,
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(BADGE_SIZE))
+        .rounded_full()
+        .bg(fill)
+        .child(icon(name, px(BADGE_ICON), color))
 }
 
 fn fill_color(t: &Theme, item: &ActivityItem) -> Hsla {

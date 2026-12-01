@@ -18,6 +18,9 @@ use crate::primitives::{IconName, Tooltip, icon};
 use crate::tokens::{self, Theme};
 
 const EDIT_MIN: f32 = 24.;
+const EDIT_ICON: f32 = 12.;
+const EDIT_BUTTON_BARE: f32 = 20.;
+const EDIT_BUTTON_BOXED: f32 = 22.;
 const SYNC_CHIP_ICON: f32 = 12.;
 /// The height of the borderless crumbs in a pane's header line.
 pub(crate) const BARE_HEIGHT: f32 = 22.;
@@ -35,6 +38,7 @@ pub struct PathBar {
     landing: Landing<Location>,
     menu: Option<Entity<PopupMenu>>,
     terminal_syncs_here: bool,
+    is_active: bool,
     is_bare: bool,
     is_parents_only: bool,
 }
@@ -50,6 +54,7 @@ impl PathBar {
             landing: Landing::default(),
             menu: None,
             terminal_syncs_here: false,
+            is_active: true,
             is_bare: false,
             is_parents_only: false,
         }
@@ -57,6 +62,13 @@ impl PathBar {
 
     pub(crate) fn terminal_syncs_here(mut self) -> Self {
         self.terminal_syncs_here = true;
+        self
+    }
+
+    /// Highlights the current segment when this pane is focused and dims it when idle.
+    #[must_use]
+    pub fn active(mut self, is_active: bool) -> Self {
+        self.is_active = is_active;
         self
     }
 
@@ -120,6 +132,8 @@ struct SegmentProps<'a> {
     is_last: bool,
     /// The crumb of the folder the pane shows.
     is_current: bool,
+    /// Whether the pane owning this path bar has focus.
+    is_active: bool,
     on_navigate: Option<NavigateHandler>,
     landing: Landing<Location>,
 }
@@ -128,6 +142,12 @@ fn segment(item: PathSegment, props: SegmentProps) -> AnyElement {
     let t = props.theme;
     let c = &t.colors;
     let target = item.location.clone();
+    let tip: gpui_kit::SharedString = item.location.as_str().to_owned().into();
+    let (ink, weight) = match (props.is_current, props.is_active) {
+        (true, true) => (c.text, FontWeight::SEMIBOLD),
+        (true, false) => (c.muted, FontWeight::MEDIUM),
+        (false, _) => (c.muted, FontWeight::NORMAL),
+    };
     let crumb = div()
         .id(("segment", props.index))
         .role(Role::Button)
@@ -140,12 +160,13 @@ fn segment(item: PathSegment, props: SegmentProps) -> AnyElement {
                 .whitespace_nowrap()
                 .text_ellipsis()
         })
-        .when(props.is_current, |d| d.font_weight(FontWeight::SEMIBOLD))
+        .font_weight(weight)
         .px(t.spacing.xs)
         .rounded(t.radii.xs)
         .cursor_pointer()
-        .text_color(if props.is_current { c.text } else { c.muted })
-        .hover(|style| style.bg(c.hover))
+        .text_color(ink)
+        .hover(|style| style.bg(c.hover).text_color(c.text))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .when_some(props.on_navigate, |d, handler| {
             d.on_click(move |_, window, cx| handler(&target, window, cx))
         })
@@ -160,7 +181,7 @@ fn edit_area(on_edit: Option<EditHandler>) -> impl IntoElement {
     div()
         .id("path-edit")
         .role(Role::Button)
-        .aria_label("Type a path")
+        .aria_label(navo_l10n::tr("path-edit-label"))
         .test_support()
         .flex_1()
         .h_full()
@@ -169,6 +190,38 @@ fn edit_area(on_edit: Option<EditHandler>) -> impl IntoElement {
         .when_some(on_edit, |d, handler| {
             d.on_click(move |_, window, cx| handler(window, cx))
         })
+}
+
+fn edit_button(t: &Theme, is_bare: bool, handler: EditHandler, cx: &App) -> AnyElement {
+    let label = navo_l10n::tr("path-edit-label");
+    let tip: gpui_kit::SharedString =
+        match crate::commands::active(cx).shown_in("pane.edit_path", "Pane") {
+            Some(keys) => navo_l10n::t!("path-edit-tip", keys = keys).into(),
+            None => label.clone().into(),
+        };
+    let size = px(if is_bare {
+        EDIT_BUTTON_BARE
+    } else {
+        EDIT_BUTTON_BOXED
+    });
+    let hover = t.colors.hover;
+    div()
+        .id("path-edit-button")
+        .role(Role::Button)
+        .aria_label(label)
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(size)
+        .rounded(t.radii.xs)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(move |_, window, cx| handler(window, cx))
+        .child(icon(IconName::Pencil, px(EDIT_ICON), t.colors.muted))
+        .into_any_element()
 }
 
 impl PathBar {
@@ -208,6 +261,7 @@ impl PathBar {
                 index,
                 is_last: index == last,
                 is_current: shows_current && index == last,
+                is_active: self.is_active,
                 on_navigate: self.on_navigate.clone(),
                 landing: self.landing.clone(),
             };
@@ -273,11 +327,15 @@ impl RenderOnce for PathBar {
         } else {
             bar_height(&t)
         };
+        let edit_btn = self
+            .on_edit
+            .clone()
+            .map(|handler| edit_button(&t, is_bare, handler, cx));
         let sync_chip = self.terminal_syncs_here.then(|| terminal_sync_chip(&t));
         div()
             .id(id)
             .role(Role::Navigation)
-            .aria_label("Path")
+            .aria_label(navo_l10n::tr("path-bar-label"))
             .test_support()
             .flex()
             .items_center()
@@ -293,7 +351,7 @@ impl RenderOnce for PathBar {
                     .mb(t.spacing.sm)
                     .px(t.spacing.xs)
                     .rounded(t.radii.md)
-                    .bg(c.background)
+                    .bg(t.surfaces.field)
                     .border_1()
                     .border_color(c.line)
             })
@@ -306,6 +364,7 @@ impl RenderOnce for PathBar {
                         self.crumb_row((width, state), window, cx)
                     })),
             )
+            .children(edit_btn)
             .children(sync_chip)
             .into_any_element()
     }
