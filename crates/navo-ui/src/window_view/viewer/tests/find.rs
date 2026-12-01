@@ -141,8 +141,9 @@ fn a_finished_index_shows_the_line_count(cx: &mut TestAppContext) {
     let lines = bytes.iter().filter(|byte| **byte == b'\n').count()
         + usize::from(bytes.last() != Some(&b'\n'));
     let (window, _view) = paged_window(cx, Setup::huge(bytes));
-    let count = shown(cx, window, "paged-index").replace(',', "");
-    assert_eq!(count, format!("{lines} lines"));
+    super::redraw(cx, window);
+    let count = shown(cx, window, "status-position").replace(',', "");
+    assert_eq!(count, format!("Line 1 of {lines}"));
 }
 
 #[gpui_kit::test]

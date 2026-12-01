@@ -178,12 +178,18 @@ viewer-status-unsaved = Unsaved
 viewer-status-saved = Saved
 viewer-status-saved-at = Saved { $time }
 viewer-status-position = Ln { $line }, Col { $column }
+viewer-status-line = Line { $line }
+viewer-status-line-of = Line { $line } of { $total }
+viewer-status-offset = Offset { $hex } ({ $decimal })
+viewer-status-bytes = Bytes
+viewer-status-overwrite = Overwrite
 viewer-status-lf = LF
 viewer-status-crlf = CRLF
 viewer-status-mixed = Mixed
 viewer-status-edit-tooltip = Edit this file (Ctrl+E)
 viewer-status-save-tooltip = Save (Ctrl+S)
 viewer-status-position-tooltip = Go to line (Ctrl+G)
+viewer-status-offset-tooltip = Go to offset (Ctrl+G)
 viewer-status-line-ends-tooltip = Line endings
 viewer-status-problems-label = Next problem (F8)
 viewer-status-crumb-tooltip = Show in files
@@ -279,7 +285,6 @@ hex-edit-modified = { $count ->
    *[other] { $count } bytes modified
 }
 hex-edit-saving = Saving…
-hex-edit-saved = Saved.
 hex-edit-conflict = Changed on disk since it was opened. Save refused.
 hex-edit-stamp-error = Cannot inspect file stamp: { $error }
 hex-edit-stamp-missing = Cannot verify file stamp before saving.

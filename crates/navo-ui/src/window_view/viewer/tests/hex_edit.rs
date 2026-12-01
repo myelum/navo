@@ -35,7 +35,7 @@ fn stamp_of(path: &Path) -> Option<FileStamp> {
     })
 }
 
-fn disk_hex_hooks(path: PathBuf) -> FileHooks {
+pub(super) fn disk_hex_hooks(path: PathBuf) -> FileHooks {
     let head_path = path.clone();
     let paged_path = path.clone();
     let stamp_path = path.clone();

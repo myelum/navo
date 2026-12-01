@@ -77,7 +77,7 @@ const PROPER_NAMES: &[(&str, &str)] = &[
 pub(super) fn shown_name(name: &str) -> SharedString {
     match name {
         LOG => navo_l10n::tr("viewer-language-log").into(),
-        "text" => navo_l10n::tr("viewer-language-plain").into(),
+        "text" | "plain" => navo_l10n::tr("viewer-language-plain").into(),
         other => match PROPER_NAMES.iter().find(|(id, _)| *id == other) {
             Some((_, proper)) => SharedString::new_static(proper),
             None => other.to_owned().into(),

@@ -32,6 +32,8 @@ pub(super) struct HexEditState {
     pub(super) fallback_stamp: Option<FileStamp>,
     pub(super) link: Option<HexEditLink>,
     pub(super) saving: Option<Task<()>>,
+    /// True once a save from here reached the disk; `fallback_stamp` then holds its time.
+    pub(super) has_saved: bool,
     pub(super) stamp_job: Option<Task<()>>,
     pub(super) overlay: Arc<RwLock<HexPatchOverlay>>,
     pub(super) base: SharedSource,
@@ -50,6 +52,7 @@ impl HexEditState {
             fallback_stamp,
             link: None,
             saving: None,
+            has_saved: false,
             stamp_job: None,
             overlay,
             base,
@@ -136,6 +139,12 @@ impl PagedView {
                 view.hex_edit.stamp = view.hex_edit.stamp.take().or(fetched);
             });
         }));
+    }
+
+    /// True in F3, where the status line shows the facts the header would otherwise repeat.
+    pub(super) fn has_status_line(&self) -> bool {
+        let link = self.hex_edit.link.as_ref();
+        link.is_some_and(|link| !link.is_preview)
     }
 
     /// True when the hex viewer can enter overwrite edit mode (`Ctrl+E`).
@@ -385,6 +394,7 @@ impl PagedView {
     ) {
         self.hex_edit.stamp = saved.stamp;
         self.hex_edit.fallback_stamp = saved.file_stamp;
+        self.hex_edit.has_saved = true;
         self.hex_edit.clear_nibble();
         if let Some(fresh_base) = refreshed {
             self.hex_edit.base = fresh_base.clone();
@@ -404,7 +414,8 @@ impl PagedView {
         drop(overlay);
         self.changed = false;
         self.source_rev += 1;
-        self.note = Some(tr("hex-edit-saved").into());
+        // Only F3 can save, and its status line shows "Saved" and the time, so no note repeats it.
+        self.note = None;
         if let Some(link) = &self.hex_edit.link {
             (link.on_saved)(cx);
         }

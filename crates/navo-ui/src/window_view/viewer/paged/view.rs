@@ -107,6 +107,10 @@ impl PagedView {
             let scanned = index.map_or(0, |index| index.scanned());
             return Some(format!("Indexing… {}%", percent(scanned, len)).into());
         }
+        // The status line shows the count as "of M".
+        if self.has_status_line() {
+            return None;
+        }
         let lines = self.line_count.unwrap_or(0);
         Some(format::count(lines, "line", "lines").into())
     }
@@ -197,10 +201,13 @@ impl PagedView {
             .when(self.kind == PagedKind::Text, |row| row.child(view_button()))
     }
 
-    /// The title, mode, size, encoding, Syntax button, summary and Follow state, clipped when the
-    /// header is crowded; the View menu still reaches the encoding and language pickers.
+    /// The title, size, summary and Follow state, clipped when the header is crowded. Without a
+    /// status line it also holds the mode, encoding and Syntax button; the View menu still reaches
+    /// the pickers.
     fn header_facts(&self, t: &Theme, window: &Window) -> Div {
         let summary = self.summary.clone().filter(|_| self.kind == PagedKind::Hex);
+        let is_lined = self.has_status_line();
+        let shows_size = !(is_lined && self.kind == PagedKind::Hex);
         div()
             .flex()
             .flex_1()
@@ -217,10 +224,16 @@ impl PagedView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.title.clone()),
             )
-            .child(small(t, t.colors.muted).child(self.mode_label()))
-            .child(small(t, t.colors.muted).child(format::size(self.source.len())))
-            .children(self.encoding_control())
-            .children(self.language_control(window))
+            .when(!is_lined, |row| {
+                row.child(small(t, t.colors.muted).child(self.mode_label()))
+            })
+            .when(shows_size, |row| {
+                row.child(small(t, t.colors.muted).child(format::size(self.source.len())))
+            })
+            .when(!is_lined, |row| {
+                row.children(self.encoding_control())
+                    .children(self.language_control(window))
+            })
             .when_some(summary, |row, summary| {
                 row.child(small(t, t.colors.muted).child(summary))
             })

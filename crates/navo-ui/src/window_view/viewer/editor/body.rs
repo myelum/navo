@@ -17,7 +17,7 @@ use crate::window_view::viewer::language::shown_name;
 use crate::window_view::viewer::menu::marking_entries;
 use crate::window_view::viewer::parts::{MARKDOWN_TEXT, PartSet, TEXT};
 use crate::window_view::viewer::search::bar::{FIND_KEYS, GO_TO_KEYS, LIST_KEYS, MARK_KEYS};
-use crate::window_view::viewer::status_line::{DocState, Status};
+use crate::window_view::viewer::status_line::{DocState, EditorFacts, Facts, Status};
 use crate::window_view::viewer::syntax::Highlight;
 use crate::window_view::viewer::{CopyPathLine, FindSelection, OpenGoTo, ShowHex, ToggleFollow};
 use crate::window_view::viewer::{FileStamp, FileText, SaveAs};
@@ -270,13 +270,16 @@ impl ViewerBody for EditorBody {
             None if crlf => "viewer-status-crlf",
             None => "viewer-status-lf",
         };
-        Some(Status {
-            state: view.doc_state(self.1),
+        let facts = EditorFacts {
             problems: view.lint.counts(),
             position: (cursor.line + 1, cursor.character + 1),
             line_ends: navo_l10n::tr(line_ends).into(),
             encoding: view.encoding,
             language: shown_name(&state.language_name()),
+        };
+        Some(Status {
+            state: view.doc_state(self.1),
+            facts: Facts::Editor(facts),
         })
     }
 

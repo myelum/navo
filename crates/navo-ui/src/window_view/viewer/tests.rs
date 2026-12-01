@@ -54,6 +54,7 @@ mod release;
 mod save;
 mod search;
 mod status_line;
+mod status_line_paged;
 pub(in crate::window_view::viewer) mod structured;
 mod swap;
 mod tree_query;

@@ -3,15 +3,13 @@
 
 use std::sync::LazyLock;
 
-use gpui_kit::{Bounds, point};
 use navo_core::encoding::{DetectedBy, Encoding, TextEncoding, picker, picker_name};
 use navo_core::shell_menu::{Group, ItemId, ItemKind, MenuItem, ShellMenu, Submenu};
 
 use super::{ChooseEncoding, LineEnding, SaveAs, Viewer};
-use crate::context_menu::{ContextMenu, ContextMenuEvent, ContextMenuInput};
+use crate::context_menu::ContextMenuEvent;
 use crate::prelude::*;
 use crate::primitives::{Button, ButtonVariant};
-use crate::tokens;
 use crate::window_view::NavoWindow;
 
 const AUTO: &str = "auto";
@@ -146,8 +144,6 @@ impl Viewer {
 
 impl NavoWindow {
     pub(super) fn open_encoding_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let t = tokens::current(cx);
-        let spacing = (t.spacing.xl, t.spacing.path_height);
         let Some(viewer) = self.viewer.as_mut() else {
             return;
         };
@@ -160,24 +156,12 @@ impl NavoWindow {
             return;
         };
         let detected = viewer.detected.unwrap_or(current);
-        let area = viewer.bounds.get();
         let focus = body.focus_handle(cx);
         let mut menu = encoding_picker(&current, &detected);
         if let Some(plan) = body.save_as(cx) {
             menu.items.extend(save_rows(current, plan));
         }
-        let input = ContextMenuInput {
-            menu,
-            context: MENU_TITLE.into(),
-            anchor: point(area.right() - spacing.0, area.top() + spacing.1),
-            bounds: Bounds::new(Point::default(), window.viewport_size()),
-            restore: Some(focus),
-        };
-        let menu = cx.new(|cx| {
-            let mut menu = ContextMenu::new(input, window, cx);
-            menu.hide_classic(cx);
-            menu
-        });
+        let menu = viewer.picker_menu((menu, MENU_TITLE.into()), focus, window, cx);
         let events = cx.subscribe_in(&menu, window, |this, _, event, window, cx| {
             this.encoding_menu_event(event, window, cx);
         });

@@ -89,7 +89,7 @@ impl ContextMenu {
             list: place::list_height(root, levels[0].status()),
         };
         let mut placed = vec![Placed {
-            frame: place::panel_frame(panel, self.bounds),
+            frame: place::panel_frame(panel, self.area),
             side: Side::Right,
         }];
         for (index, pair) in levels.windows(2).enumerate() {
@@ -113,7 +113,7 @@ impl ContextMenu {
                 list: place::list_height(level.rows(), level.status()),
                 side: above.side,
             };
-            let (frame, side) = place::flyout_frame(flyout, self.bounds);
+            let (frame, side) = place::flyout_frame(flyout, self.area);
             placed.push(Placed { frame, side });
         }
         placed

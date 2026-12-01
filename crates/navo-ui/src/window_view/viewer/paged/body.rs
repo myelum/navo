@@ -4,13 +4,16 @@ use gpui_kit::{AnyView, FocusHandle, Focusable};
 use navo_core::encoding::TextEncoding;
 
 use super::edit::HexEditLink;
+use super::rows::Shown;
 use super::{PagedKind, PagedView};
 use crate::prelude::*;
 use crate::settings::Values;
 use crate::window_view::viewer::body::{BodyAct, BodyKeys, Carried, Host, MenuEntry, ViewerBody};
+use crate::window_view::viewer::language::shown_name;
 use crate::window_view::viewer::menu::marking_entries;
 use crate::window_view::viewer::parts::{PartSet, TEXT};
 use crate::window_view::viewer::search::memory::MemoryLink;
+use crate::window_view::viewer::status_line::{DocState, Facts, Status};
 use crate::window_view::viewer::{HexFileStamp, OpenGoTo, Paged, ShowHex, ToggleFollow};
 
 pub(in crate::window_view::viewer) struct PagedBody(pub Entity<PagedView>);
@@ -72,6 +75,57 @@ impl PagedBody {
 
     pub(in crate::window_view::viewer) fn show_as(&self, kind: PagedKind, cx: &mut App) {
         self.0.update(cx, |paged, cx| paged.set_kind(kind, cx));
+    }
+}
+
+impl PagedView {
+    /// Where the bytes stand against the file; only the hex view edits.
+    fn doc_state(&self) -> DocState {
+        if self.is_hex_dirty() {
+            DocState::Unsaved
+        } else if !self.is_hex_editing() {
+            DocState::ReadOnly {
+                can_edit: self.can_start_hex_edit(),
+            }
+        } else if self.hex_edit.has_saved {
+            DocState::Saved(self.hex_edit.fallback_stamp.map(|stamp| stamp.modified_ms))
+        } else {
+            DocState::Editing
+        }
+    }
+
+    /// The line at the top, taken from the rows already read; unknown until the index covers
+    /// them, or while the top is inside a line longer than the screen.
+    fn shown_top_line(&self) -> Option<u64> {
+        let screen = self.cache.screen(self.want(), self.source.len());
+        let Shown::Text(rows) = screen.shown else {
+            return None;
+        };
+        match rows.first()?.line {
+            Some(line) => Some(line),
+            None => rows.iter().find_map(|row| row.line)?.checked_sub(1),
+        }
+    }
+
+    fn language_name(&self) -> &str {
+        let lexer = self.syntax.lexer.as_ref();
+        lexer.map_or("plain", |lexer| lexer.name())
+    }
+
+    fn facts(&self) -> Facts {
+        match self.kind {
+            PagedKind::Hex => Facts::Hex {
+                offset: self.cursor,
+                overwrite: self.hex_edit.editing,
+                size: self.source.len(),
+            },
+            PagedKind::Text => Facts::LargeText {
+                line: self.shown_top_line(),
+                total: self.line_count.filter(|_| self.index_done),
+                encoding: self.source.layout().text,
+                language: shown_name(self.language_name()),
+            },
+        }
     }
 }
 
@@ -155,6 +209,19 @@ impl ViewerBody for PagedBody {
         self.0.update(cx, |paged, cx| paged.save_hex(cx));
     }
 
+    /// A hex save never overwrites a file changed on disk, so nothing waits to be confirmed.
+    fn repeat_overwrite_warning(&self, _: &mut App) -> bool {
+        false
+    }
+
+    fn status(&self, cx: &App) -> Option<Status> {
+        let paged = self.0.read(cx);
+        Some(Status {
+            state: paged.doc_state(),
+            facts: paged.facts(),
+        })
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -183,13 +250,7 @@ impl ViewerBody for PagedBody {
 
     fn language(&self, cx: &App) -> Option<SharedString> {
         let paged = self.0.read(cx);
-        let lexer = paged.syntax.lexer.as_ref();
-        (paged.kind == PagedKind::Text).then(|| {
-            lexer
-                .map_or("plain", |lexer| lexer.name())
-                .to_string()
-                .into()
-        })
+        (paged.kind == PagedKind::Text).then(|| paged.language_name().to_string().into())
     }
 
     fn carry(&self, cx: &App) -> Option<Carried> {

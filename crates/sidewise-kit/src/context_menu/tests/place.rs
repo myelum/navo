@@ -1,7 +1,11 @@
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Bounds, TestAppContext, point, px, size};
+use gpui_kit::{
+    AppContext as _, Bounds, InputEvent as _, MouseButton, MouseDownEvent, TestAppContext, point,
+    px, size,
+};
 
 use super::{open_menu, window_bounds};
+use crate::context_menu::ContextMenuEvent;
 use crate::context_menu::aim::is_aiming;
 use crate::context_menu::place::{
     Flyout, Panel, Side, chrome, flyout_frame, opening_origin, panel_frame, place_root,
@@ -224,4 +228,26 @@ fn rendered_menu_near_bottom_shifts_up_when_async_items_arrive(cx: &mut TestAppC
         after.size.height > before.size.height,
         "{before:?} {after:?}"
     );
+}
+
+#[gpui_kit::test]
+fn a_menu_placed_above_a_floor_stays_above_it_and_dismisses_below_it(cx: &mut TestAppContext) {
+    let menu = open_menu(cx, point(px(100.), px(500.)));
+    menu.menu
+        .update(cx, |menu, cx| menu.place_above(px(500.), cx));
+    menu.frame(cx);
+    assert!(menu.level_bounds(cx).bottom() <= px(500.));
+    cx.update_window(menu.window, |_, window, cx| {
+        let below = MouseDownEvent {
+            button: MouseButton::Left,
+            position: point(px(700.), px(560.)),
+            modifiers: Default::default(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        window.dispatch_event(below.to_platform_input(), cx);
+    })
+    .expect("window");
+    cx.run_until_parked();
+    assert_eq!(menu.events(), vec![ContextMenuEvent::Dismissed]);
 }

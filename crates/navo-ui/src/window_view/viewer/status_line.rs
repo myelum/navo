@@ -1,12 +1,13 @@
-//! The F3 status line under the text view and editor: path, state, problem count, position, line
-//! ends, encoding and language. The body supplies the model; the window adds the path and clicks.
+//! The F3 status line under the text, large text and hex views: path and state, then the facts of
+//! the view. The body supplies the model; the window adds the path, the clicks and the pickers.
 
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::{Action, FocusHandle, Role};
+use gpui_kit::{Action, FocusHandle, Role, point};
 use navo_core::encoding::TextEncoding;
+use navo_core::shell_menu::ShellMenu;
 use navo_l10n::{t, tr};
 
 use super::editor::EditorView;
@@ -14,12 +15,13 @@ use super::encoding::encoding_button;
 use super::keys::NextProblem;
 use super::language::labelled_language_button;
 use super::{ChooseEncoding, EditFile, OpenGoTo, Viewer};
+use crate::context_menu::{ContextMenu, ContextMenuInput};
 use crate::format;
 use crate::pane_chrome::{CHEVRON, PathSegment, hidden_crumbs, path_segments};
 use crate::prelude::*;
 use crate::primitives::fit::Fit;
 use crate::primitives::{Button, ButtonVariant, IconName, Tooltip, icon};
-use crate::tokens::Theme;
+use crate::tokens::{self, Theme};
 use crate::window_view::NavoWindow;
 
 // Slot widths in multiples of the small text size, so they follow the UI scale.
@@ -28,6 +30,9 @@ const POSITION_EMS: f32 = 11.;
 const LINE_ENDS_EMS: f32 = 4.5;
 const ENCODING_EMS: f32 = 10.;
 const LANGUAGE_EMS: f32 = 9.;
+const PLACE_EMS: f32 = 17.;
+const MODE_EMS: f32 = 6.5;
+const SIZE_EMS: f32 = 6.;
 
 /// Where the document stands against the file on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +51,32 @@ pub enum DocState {
 #[derive(Clone, Debug)]
 pub struct Status {
     pub state: DocState,
+    pub facts: Facts,
+}
+
+/// The items on the right of the line, which depend on the view.
+#[derive(Clone, Debug)]
+pub enum Facts {
+    /// The text view and editor.
+    Editor(EditorFacts),
+    /// A large text file: the top line once the index covers it, and the count once indexed.
+    LargeText {
+        line: Option<u64>,
+        total: Option<u64>,
+        encoding: TextEncoding,
+        language: SharedString,
+    },
+    /// The hex view: the cursor's byte offset, whether typing overwrites, and the file's size.
+    Hex {
+        offset: u64,
+        overwrite: bool,
+        size: u64,
+    },
+}
+
+/// What the text view and editor show on the right.
+#[derive(Clone, Debug)]
+pub struct EditorFacts {
     /// Lint errors and warnings; both zero hides the item.
     pub problems: (usize, usize),
     /// The cursor's 1-based line and column.
@@ -79,6 +110,37 @@ impl Viewer {
             None if self.opening.is_none() => self.status = None,
             None => {}
         }
+    }
+
+    /// A picker over the viewer: just above the status line when there is one, else under the
+    /// header. Escape and a choice return the focus to `restore`.
+    pub(super) fn picker_menu(
+        &self,
+        (menu, context): (ShellMenu, SharedString),
+        restore: FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<ContextMenu> {
+        let t = tokens::current(cx);
+        let area = self.bounds.get();
+        let line_top = area.bottom() - t.spacing.status_height;
+        let floor = self.status.as_ref().map(|_| line_top);
+        let below_header = area.top() + t.spacing.path_height;
+        let input = ContextMenuInput {
+            menu,
+            context,
+            anchor: point(area.right() - t.spacing.xl, floor.unwrap_or(below_header)),
+            bounds: Bounds::new(Point::default(), window.viewport_size()),
+            restore: Some(restore),
+        };
+        cx.new(|cx| {
+            let mut menu = ContextMenu::new(input, window, cx);
+            menu.hide_classic(cx);
+            if let Some(floor) = floor {
+                menu.place_above(floor, cx);
+            }
+            menu
+        })
     }
 }
 
@@ -333,24 +395,131 @@ fn problems_item(
     )
 }
 
-/// Draws the line for `status`. The items on the right sit in fixed slots; only the problem count
-/// may come and go. The path and the state pill take the room that is left.
-fn status_line(t: &Theme, status: &Status, wiring: Wiring) -> impl IntoElement {
-    let focus = wiring.focus.clone();
-    let focus = focus.as_ref();
-    let (row, column) = status.position;
-    let position = item(
-        "status-position",
-        t!("viewer-status-position", line = row, column = column),
-    )
-    .tooltip(tr("viewer-status-position-tooltip"))
-    .on_click(runs(focus, Box::new(OpenGoTo)));
-    let line_ends = item("status-eol", status.line_ends.clone())
-        .disabled(matches!(status.state, DocState::ReadOnly { .. }))
+/// A value with no command of its own, shown as plain text.
+fn value(t: &Theme, id: &'static str, text: SharedString) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(text.clone())
+        .test_support()
+        .px(t.spacing.sm)
+        .truncate()
+        .child(text)
+}
+
+/// The "Line N of M", "Ln, Col" or "Offset" button; a click opens Go To.
+fn place_item(text: String, tooltip: &'static str, focus: Option<&FocusHandle>) -> Button {
+    item("status-position", text)
+        .tooltip(tr(tooltip))
+        .on_click(runs(focus, Box::new(OpenGoTo)))
+}
+
+fn line_text(line: u64, total: Option<u64>) -> String {
+    let line = format::bytes(line);
+    match total {
+        Some(total) => {
+            let total = format::bytes(total);
+            t!("viewer-status-line-of", line = line, total = total)
+        }
+        None => t!("viewer-status-line", line = line),
+    }
+}
+
+/// The text editor's items: problems, position, line ends, encoding and language.
+fn editor_items(
+    t: &Theme,
+    facts: EditorFacts,
+    state: DocState,
+    focus: Option<&FocusHandle>,
+) -> Vec<AnyElement> {
+    let (row, column) = facts.position;
+    let place = t!("viewer-status-position", line = row, column = column);
+    let place = place_item(place, "viewer-status-position-tooltip", focus);
+    let line_ends = item("status-eol", facts.line_ends)
+        .disabled(matches!(state, DocState::ReadOnly { .. }))
         .tooltip(tr("viewer-status-line-ends-tooltip"))
         .on_click(runs(focus, Box::new(ChooseEncoding)));
-    let language = labelled_language_button(status.language.clone());
-    let problems = problems_item(t, status.problems, focus);
+    let mut items: Vec<AnyElement> = Vec::new();
+    items.extend(problems_item(t, facts.problems, focus).map(IntoElement::into_any_element));
+    items.extend([
+        slot(t, POSITION_EMS, place).into_any_element(),
+        slot(t, LINE_ENDS_EMS, line_ends).into_any_element(),
+    ]);
+    items.extend(text_items(t, facts.encoding, facts.language));
+    items
+}
+
+/// The encoding and language pickers of a text view.
+fn text_items(t: &Theme, encoding: TextEncoding, language: SharedString) -> [AnyElement; 2] {
+    [
+        slot(t, ENCODING_EMS, encoding_button(encoding)).into_any_element(),
+        slot(t, LANGUAGE_EMS, labelled_language_button(language)).into_any_element(),
+    ]
+}
+
+/// The large text view's items: the top line, then encoding and language.
+fn large_text_items(
+    t: &Theme,
+    (line, total): (Option<u64>, Option<u64>),
+    (encoding, language): (TextEncoding, SharedString),
+    focus: Option<&FocusHandle>,
+) -> Vec<AnyElement> {
+    let tooltip = "viewer-status-position-tooltip";
+    let place = line.map(|line| place_item(line_text(line, total), tooltip, focus));
+    let mut items = vec![slot(t, PLACE_EMS, div().children(place)).into_any_element()];
+    items.extend(text_items(t, encoding, language));
+    items
+}
+
+/// The hex view's items: the cursor's offset, then whether typing overwrites, and the size.
+fn hex_items(
+    t: &Theme,
+    (offset, size): (u64, u64),
+    overwrite: bool,
+    focus: Option<&FocusHandle>,
+) -> Vec<AnyElement> {
+    let hex = format!("0x{offset:04X}");
+    let decimal = format::bytes(offset);
+    let place = t!("viewer-status-offset", hex = hex, decimal = decimal);
+    let place = place_item(place, "viewer-status-offset-tooltip", focus);
+    let mode = match overwrite {
+        true => "viewer-status-overwrite",
+        false => "viewer-status-bytes",
+    };
+    let size = format::size(size).into();
+    vec![
+        slot(t, PLACE_EMS, place).into_any_element(),
+        slot(t, MODE_EMS, value(t, "status-mode", tr(mode).into())).into_any_element(),
+        slot(t, SIZE_EMS, value(t, "status-size", size)).into_any_element(),
+    ]
+}
+
+/// The items on the right, in fixed slots so they stay put when their values change.
+fn fact_items(
+    t: &Theme,
+    facts: Facts,
+    state: DocState,
+    focus: Option<&FocusHandle>,
+) -> Vec<AnyElement> {
+    match facts {
+        Facts::Editor(facts) => editor_items(t, facts, state, focus),
+        Facts::LargeText {
+            line,
+            total,
+            encoding,
+            language,
+        } => large_text_items(t, (line, total), (encoding, language), focus),
+        Facts::Hex {
+            offset,
+            overwrite,
+            size,
+        } => hex_items(t, (offset, size), overwrite, focus),
+    }
+}
+
+/// Draws the line for `status`: the path and state take the room the fixed items leave.
+fn status_line(t: &Theme, status: &Status, wiring: Wiring) -> impl IntoElement {
+    let items = fact_items(t, status.facts.clone(), status.state, wiring.focus.as_ref());
     let (theme, state) = (t.clone(), status.state);
     let left = Fit::new(t.spacing.status_height, move |width, window, _| {
         path_and_state(&theme, state, wiring, (width, window))
@@ -371,9 +540,5 @@ fn status_line(t: &Theme, status: &Status, wiring: Wiring) -> impl IntoElement {
         .text_color(t.colors.muted)
         .text_size(t.typography.small)
         .child(left)
-        .children(problems)
-        .child(slot(t, POSITION_EMS, position))
-        .child(slot(t, LINE_ENDS_EMS, line_ends))
-        .child(slot(t, ENCODING_EMS, encoding_button(status.encoding)))
-        .child(slot(t, LANGUAGE_EMS, language))
+        .children(items)
 }

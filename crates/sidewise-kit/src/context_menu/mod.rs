@@ -51,6 +51,8 @@ pub struct ContextMenu {
     state: MenuState,
     context: SharedString,
     bounds: Bounds<Pixels>,
+    /// Where panels may sit; the layer that dismisses on a click always covers `bounds`.
+    area: Bounds<Pixels>,
     field: Entity<TextFieldState>,
     icons: ShellIcons,
     restore: Option<FocusHandle>,
@@ -102,6 +104,7 @@ impl ContextMenu {
             has_classic: true,
             context: input.context,
             bounds: input.bounds,
+            area: input.bounds,
             field,
             restore: input.restore,
             _field: subscription,
@@ -117,6 +120,13 @@ impl ContextMenu {
 
     pub fn hide_classic(&mut self, cx: &mut Context<Self>) {
         self.has_classic = false;
+        cx.notify();
+    }
+
+    /// Keeps every panel above `floor`, a y position in the window; a click below it still
+    /// dismisses the menu.
+    pub fn place_above(&mut self, floor: Pixels, cx: &mut Context<Self>) {
+        self.area.size.height = floor - self.area.top();
         cx.notify();
     }
 
