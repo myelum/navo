@@ -187,13 +187,24 @@ impl ClassicOverlay {
 }
 
 impl NavoWindow {
+    /// Returns whether the Classic Find modal overlay is currently open.
+    pub(in crate::window_view) fn is_classic_find_open(&self) -> bool {
+        self.find.classic.is_some()
+    }
+
     /// Opens the Classic Find overlay, pre-populating "Search in" with the active pane's folder.
     pub(in crate::window_view) fn open_classic_find(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.find.classic.is_some() {
+        let blocked = self.find.classic.is_some()
+            || self.prompt.is_some()
+            || self.own_pending_op().is_some()
+            || self.is_multi_rename_open()
+            || self.settings.is_open()
+            || self.command_center.is_open();
+        if blocked {
             return;
         }
         let base = self.browser.state().active_tab().base_or_location().clone();

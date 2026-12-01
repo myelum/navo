@@ -181,6 +181,7 @@ fn collect_op_rows(tab: &FindTab) -> OpSelection {
     };
     let mut rows = Vec::with_capacity(candidates.len());
     let mut excluded_archives = 0usize;
+    let mut shared_root: Option<Option<u32>> = None;
     for file_id in candidates {
         let Some(file) = tab.store.file(file_id) else {
             continue;
@@ -192,6 +193,13 @@ fn collect_op_rows(tab: &FindTab) -> OpSelection {
         let Some(location) = file_location(tab, file_id) else {
             continue;
         };
+        if let Some(folder) = tab.store.folder(file.folder_id) {
+            shared_root = match shared_root {
+                None => Some(Some(folder.root)),
+                Some(Some(existing)) if existing == folder.root => Some(Some(existing)),
+                Some(_) => Some(None),
+            };
+        }
         rows.push(ResultRow {
             location,
             stamp: RowStamp {
@@ -203,7 +211,9 @@ fn collect_op_rows(tab: &FindTab) -> OpSelection {
             },
         });
     }
-    let base = if tab.roots.len() == 1 {
+    let base = if let Some(Some(root)) = shared_root {
+        tab.root_location(root).clone()
+    } else if tab.roots.len() == 1 {
         tab.roots[0].clone()
     } else {
         tab.base.clone()

@@ -2,7 +2,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui_kit::test::TestWindowExt;
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Role, TestAppContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Entity, Modifiers, Role, TestAppContext, px, size,
+};
 use navo_core::find::{FileHits, LineHit};
 use navo_core::{EntryKind, Location, ProviderPath};
 use navo_fs::find::{FindProgress, FoundBatch, FoundFile};
@@ -527,4 +529,39 @@ fn empty_name_rejected_hook_error_surfaces_notice_and_escape_restores_list_focus
         marks.contains(&0),
         "Space should mark file 0 once list focus is restored after Escape"
     );
+}
+
+#[gpui_kit::test]
+fn clicking_snapshot_radio_keeps_enter_to_save_working(cx: &mut TestAppContext) {
+    let rig = rig(cx, None);
+    let id = rig.add_tab(cx, "needle", &["/tmp/find"]);
+    rig.push_root_files(cx, id, 0, &[("src/lib.rs", 1)]);
+    let find = rig.open_find(cx);
+
+    rig.press_in(cx, find, "ctrl-s");
+    // Even if focus leaves the name input (e.g. window/popover click), clicking Snapshot refocuses it.
+    let at = cx
+        .update_window(find, |_, window, cx| {
+            window.blur(cx);
+            window.render_frame(cx);
+            window.find("find-keep-kind-snapshot").bounds().center()
+        })
+        .expect("find window");
+    crate::test_pointer::click(cx, find, (at, Modifiers::default()));
+    cx.run_until_parked();
+
+    rig.press_in(cx, find, "enter");
+
+    let snaps = rig.log.lock().expect("log lock").snapshots.clone();
+    assert_eq!(
+        snaps.len(),
+        1,
+        "pressing Enter after clicking Snapshot must submit the Keep popover"
+    );
+    assert_eq!(snaps[0].3, vec!["/tmp/find/src/lib.rs".to_owned()]);
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("find-keep-popover").is_none());
+    })
+    .expect("find window");
 }

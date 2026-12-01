@@ -71,11 +71,10 @@ impl FindWindow {
                 .as_ref()
                 .map(|(id, text)| (*id, text.as_str()))
                 != active;
-            if tab_changed
-                || view
-                    .edit
-                    .as_ref()
-                    .is_some_and(|edit| Some(edit.tab_id()) != active.map(|(id, _)| id))
+            if view
+                .edit
+                .as_ref()
+                .is_some_and(|edit| Some(edit.tab_id()) != active.map(|(id, _)| id))
             {
                 view.edit = None;
             }
@@ -303,6 +302,67 @@ impl FindWindow {
         }
     }
 
+    fn on_next_tab(&mut self, _: &keys::NextTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_edit(window, cx);
+        self.book().update(cx, |book, cx| {
+            book.next();
+            cx.notify();
+        });
+    }
+
+    fn on_previous_tab(
+        &mut self,
+        _: &keys::PreviousTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_edit(window, cx);
+        self.book().update(cx, |book, cx| {
+            book.previous();
+            cx.notify();
+        });
+    }
+
+    fn on_new_tab(&mut self, _: &keys::NewTab, window: &mut Window, cx: &mut Context<Self>) {
+        let base = self
+            .navo()
+            .read_with(cx, |view, _| {
+                view.browser.state().active_tab().base_or_location().clone()
+            })
+            .ok()
+            .or_else(|| self.book().read(cx).active().map(|tab| tab.base.clone()));
+        let Some(base) = base else {
+            return;
+        };
+        self.book().update(cx, |book, cx| {
+            book.add("", base);
+            cx.notify();
+        });
+        self.start_edit(window, cx);
+    }
+
+    fn on_close_tab(&mut self, _: &keys::CloseTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.book().read(cx).active().map(|tab| tab.id) else {
+            return;
+        };
+        let emptied = self.book().update(cx, |book, cx| {
+            if !book.close(id) {
+                return false;
+            }
+            cx.notify();
+            book.is_empty()
+        });
+        if emptied {
+            self.edit = None;
+            let navo_window = self.navo_window();
+            let _ = self
+                .navo()
+                .update(cx, |view, cx| view.hide_find(navo_window, cx));
+        } else {
+            self.cancel_edit(window, cx);
+        }
+    }
+
     /// While the query is being edited, lets the key go on to the text field; true then.
     fn leave_to_editor(&self, cx: &mut Context<Self>) -> bool {
         let is_editing = self.edit.is_some();
@@ -360,6 +420,10 @@ fn background_actions(root: Stateful<Div>, cx: &mut Context<FindWindow>) -> Stat
         .on_action(cx.listener(FindWindow::on_move))
         .on_action(cx.listener(FindWindow::on_mark))
         .on_action(cx.listener(FindWindow::on_view))
+        .on_action(cx.listener(FindWindow::on_next_tab))
+        .on_action(cx.listener(FindWindow::on_previous_tab))
+        .on_action(cx.listener(FindWindow::on_new_tab))
+        .on_action(cx.listener(FindWindow::on_close_tab))
 }
 
 /// The refusal text of the failed plan `id`, when it failed.

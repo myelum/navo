@@ -46,6 +46,7 @@ impl NavoWindow {
             .id("find-classic-scrim")
             .test_support()
             .occlude()
+            .key_context("Dialog")
             .absolute()
             .inset_0()
             .p(px(SCRIM_MARGIN))

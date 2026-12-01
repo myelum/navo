@@ -140,15 +140,19 @@ impl FindWindow {
         self.keep_task = None;
     }
 
-    fn set_keep_kind(&mut self, kind: KeepKind, cx: &mut Context<Self>) {
+    fn set_keep_kind(&mut self, kind: KeepKind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(popover) = self.keep.as_mut() else {
             return;
         };
-        if popover.saving || popover.kind == kind {
+        if popover.saving {
             return;
         }
-        popover.kind = kind;
-        popover.error = None;
+        let focus = popover.name.read(cx).focus_handle(cx);
+        if popover.kind != kind {
+            popover.kind = kind;
+            popover.error = None;
+        }
+        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -377,7 +381,7 @@ impl FindWindow {
                     selected: selected == KeepKind::Search,
                 },
                 t,
-                cx.listener(|view, _, _, cx| view.set_keep_kind(KeepKind::Search, cx)),
+                cx.listener(|view, _, window, cx| view.set_keep_kind(KeepKind::Search, window, cx)),
             ))
             .child(kind_option(
                 KindOption {
@@ -387,7 +391,9 @@ impl FindWindow {
                     selected: selected == KeepKind::Snapshot,
                 },
                 t,
-                cx.listener(|view, _, _, cx| view.set_keep_kind(KeepKind::Snapshot, cx)),
+                cx.listener(|view, _, window, cx| {
+                    view.set_keep_kind(KeepKind::Snapshot, window, cx);
+                }),
             ))
     }
 

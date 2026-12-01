@@ -3,6 +3,7 @@
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{Role, Task};
+use navo_core::Location;
 use navo_core::find::FindQuery;
 use navo_l10n::t;
 
@@ -95,14 +96,18 @@ impl NavoWindow {
     ) {
         let query = FindQuery::parse(&saved.query);
         let mut form = ClassicForm::from_query(&query);
+        let saved_base = saved.base.filter(|text| !text.trim().is_empty());
         if form.folders.is_empty()
-            && let Some(base) = saved.base.filter(|text| !text.trim().is_empty())
+            && let Some(base) = saved_base.as_ref()
         {
-            form.folders.push(base);
+            form.folders.push(base.clone());
         }
         let Some(open) = self.find.classic.as_mut() else {
             return;
         };
+        if let Some(loc) = saved_base.as_deref().and_then(|b| Location::new(b).ok()) {
+            open.base = loc;
+        }
         open.inputs.fill_from_form(&form, window, cx);
         open.form = form;
         open.depth_error = None;

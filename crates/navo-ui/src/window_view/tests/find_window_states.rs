@@ -424,7 +424,7 @@ fn run_tab_until_done(rig: &Rig, cx: &mut TestAppContext, id: u64) {
             break;
         }
         assert!(Instant::now() < deadline, "multi-root run timed out");
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::yield_now();
     }
 }
 

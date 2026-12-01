@@ -200,7 +200,7 @@ fn two_roots_on_disk_keeps_healthy_hits_marks_missing_unreachable_and_sums_progr
     while book.tab(id).expect("tab").is_running() {
         assert!(Instant::now() < deadline, "multi-root walk timed out");
         let _ = book.drain(Instant::now());
-        std::thread::sleep(Duration::from_millis(2));
+        std::thread::yield_now();
     }
 
     let tab = book.tab(id).expect("tab");
@@ -253,4 +253,45 @@ fn two_roots_on_disk_keeps_healthy_hits_marks_missing_unreachable_and_sums_progr
     );
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mid_walk_root_failure_preserves_scanned_and_skipped_counts_on_done() {
+    let walk: ContentWalk = Arc::new(|root, _, _, sink| {
+        if root.as_str().ends_with("flaky") {
+            let mut partial = batch("first.txt");
+            partial.progress = FindProgress {
+                scanned: 5,
+                hits: 1,
+                matched: 1,
+                skipped: 2,
+                current: None,
+            };
+            let _ = sink(partial);
+            return Err(FindError::Invalid("disk vanished".into()));
+        }
+        let _ = sink(batch("second.txt"));
+        Ok(FindProgress {
+            scanned: 3,
+            hits: 2,
+            matched: 1,
+            skipped: 1,
+            current: None,
+        })
+    });
+    let (run, _) = start(
+        walk,
+        location("/tmp/navo-run/base"),
+        query(&["flaky", "healthy"]),
+    );
+    let events = events(&run);
+    let done = events.into_iter().find_map(|event| match event {
+        RunEvent::Done(Ok(progress)) => Some(progress),
+        _ => None,
+    });
+    let progress = done.expect("multi-root run should finish with Ok progress");
+    assert_eq!(progress.scanned, 8);
+    assert_eq!(progress.skipped, 3);
+    assert_eq!(progress.hits, 3);
+    assert_eq!(progress.matched, 2);
 }

@@ -536,3 +536,127 @@ fn alt_f7_with_classic_setting_opens_classic_prefilled_and_ctrl_k_stays_palette(
     })
     .expect("navo window");
 }
+
+#[gpui_kit::test]
+fn classic_scrim_blocks_navo_background_shortcuts_drops_and_reentry(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    super::jobs::add(cx, &rig.view, super::jobs::running(99, 1024));
+    rig.view.update(cx, |view, _| {
+        view.job_ui.is_card_hidden = true;
+    });
+    rig.open_classic(cx);
+
+    rig.view.read_with(cx, |view, _| {
+        assert!(
+            view.dialog_is_open(),
+            "Classic Find must register as an open dialog"
+        );
+        assert!(
+            view.drops_blocked(),
+            "Classic Find must block external file drops"
+        );
+    });
+
+    // Move focus off text inputs (click a checkbox on Text tab) so Ctrl+Z is not eaten by TextField.
+    rig.press(cx, "alt-t");
+    rig.click(cx, "find-classic-case");
+
+    for key in [
+        "ctrl-k",
+        "f10",
+        "ctrl-,",
+        "ctrl-j",
+        "ctrl-shift-j",
+        "ctrl-z",
+    ] {
+        rig.press(cx, key);
+    }
+
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("find-classic-dialog").visible(),
+            "Classic Find must remain open behind blocked shortcuts"
+        );
+        assert!(
+            window.try_find("command-center").is_none(),
+            "Ctrl+K / Ctrl+Shift+J must not open Command Center behind Classic Find"
+        );
+    })
+    .expect("navo window");
+
+    rig.view.read_with(cx, |view, _| {
+        assert!(
+            !view.command_center.is_open(),
+            "Command Center must not open behind Classic Find"
+        );
+        assert!(
+            view.app_menu.is_none(),
+            "F10 must not open App Menu behind Classic Find"
+        );
+        assert!(
+            !view.settings.is_open(),
+            "Ctrl+, must not open Settings behind Classic Find"
+        );
+        assert!(
+            view.job_ui.is_card_hidden,
+            "Ctrl+J must not toggle Jobs card behind Classic Find"
+        );
+        assert!(
+            !view.find.is_open(),
+            "Ctrl+Shift+J must not open Find Results behind Classic Find"
+        );
+        assert!(
+            view.clipboard_notice().is_none(),
+            "Ctrl+Z must not run Navo undo behind Classic Find"
+        );
+    });
+
+    // Closing Classic Find and opening Command Center must guard open_classic_find against re-entry.
+    rig.press(cx, "escape");
+    rig.press(cx, "ctrl-k");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    rig.open_classic(cx);
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("find-classic-dialog").is_none(),
+            "open_classic_find must not open over an active Command Center"
+        );
+    })
+    .expect("navo window");
+}
+
+#[gpui_kit::test]
+fn classic_saved_with_relative_in_updates_base_before_submit(cx: &mut TestAppContext) {
+    let (rig, _) = rig_with_saved(
+        cx,
+        vec![SavedSearch {
+            id: 1,
+            name: "Proj A src".to_owned(),
+            query: "TODO in:src".to_owned(),
+            base: Some("/proj-a".to_owned()),
+        }],
+    );
+    rig.open_classic(cx);
+
+    rig.press(cx, "alt-s");
+    rig.click(cx, ("find-classic-saved-load", 1usize));
+    rig.press(cx, "enter");
+
+    rig.view.read_with(cx, |view, cx| {
+        let book = view.find.book().read(cx);
+        let tab = book.active().expect("submitted results tab");
+        assert_eq!(
+            tab.base.as_str(),
+            "/proj-a",
+            "loading a saved search must update Classic Find's base"
+        );
+        assert_eq!(
+            tab.roots,
+            vec![Location::new("/proj-a/src").expect("resolved root")],
+            "relative in:src must resolve against the saved search base"
+        );
+    });
+}

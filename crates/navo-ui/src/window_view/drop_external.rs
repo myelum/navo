@@ -72,6 +72,7 @@ impl NavoWindow {
         self.browser.pending().is_some()
             || self.prompt.is_some()
             || self.is_multi_rename_open()
+            || self.is_classic_find_open()
             || self.settings.is_open()
             || self.drag.menu.is_some()
             || self.viewer.is_some()

@@ -522,3 +522,66 @@ fn tabs_add_and_pin_occlude_title_bar_drag(cx: &mut TestAppContext) {
         .expect("find window");
     assert_eq!(after_bar, bar_bounds);
 }
+
+#[gpui_kit::test]
+fn tab_shortcuts_cycle_create_in_edit_mode_and_close_hiding_on_last(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let first = rig.add_tab(cx, "alpha");
+    let second = rig.add_tab(cx, "beta");
+    let third = rig.add_tab(cx, "gamma");
+    rig.select_tab(cx, first);
+    let find = rig.open_find(cx);
+    let find_tag = Some(raw_tag(test_raw_handle(find)));
+
+    let press = |cx: &mut TestAppContext, key: &str| {
+        cx.update_window(find, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        })
+        .expect("find window");
+        cx.run_until_parked();
+    };
+
+    // Ctrl+Tab cycles forward and wraps.
+    press(cx, "ctrl-tab");
+    assert_eq!(rig.active_id(cx), Some(second));
+    press(cx, "ctrl-tab");
+    assert_eq!(rig.active_id(cx), Some(third));
+    press(cx, "ctrl-tab");
+    assert_eq!(rig.active_id(cx), Some(first));
+
+    // Ctrl+Shift+Tab cycles backward and wraps.
+    press(cx, "ctrl-shift-tab");
+    assert_eq!(rig.active_id(cx), Some(third));
+
+    // Ctrl+T opens a new empty tab and immediately focuses the query editor.
+    press(cx, "ctrl-t");
+    let ids = rig.tab_ids(cx);
+    assert_eq!(ids.len(), 4);
+    let fourth = ids[3];
+    assert_eq!(rig.active_id(cx), Some(fourth));
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("find-query-input").visible(),
+            "Ctrl+T must open the new tab in inline edit mode"
+        );
+    })
+    .expect("find window");
+
+    // Esc cancels edit mode; Ctrl+W closes tabs until the last hides the window.
+    press(cx, "escape");
+    press(cx, "ctrl-w");
+    assert_eq!(rig.tab_ids(cx), vec![first, second, third]);
+    assert!(!rig.view.read_with(cx, |view, _| view.find.is_hidden()));
+
+    press(cx, "ctrl-w");
+    press(cx, "ctrl-w");
+    assert_eq!(rig.tab_ids(cx).len(), 1);
+    assert!(!rig.view.read_with(cx, |view, _| view.find.is_hidden()));
+
+    press(cx, "ctrl-w");
+    assert!(rig.tab_ids(cx).is_empty());
+    assert_eq!(rig.shown_calls(), vec![(find_tag, false)]);
+    assert!(rig.view.read_with(cx, |view, _| view.find.is_hidden()));
+}

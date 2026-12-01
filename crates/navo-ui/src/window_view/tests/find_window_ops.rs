@@ -408,3 +408,46 @@ fn confirming_op_dialog_copies_and_moves_files_cleanly(cx: &mut TestAppContext) 
     assert!(rig.fs.metadata(&rig.fs.location("dest/a.txt")).is_ok());
     assert!(rig.fs.metadata(&rig.fs.location("home/a.txt")).is_err());
 }
+
+#[gpui_kit::test]
+fn multi_root_single_root_selection_preserves_relative_folders_on_copy(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let other_root = rig.fs.location("other");
+    let unrelated_base = rig.fs.location("dest");
+    let file = found_from_fs(&rig.fs, "docs/report.txt", "needle in report");
+    let batch = FoundBatch {
+        files: vec![file],
+        progress: FindProgress {
+            scanned: 1,
+            hits: 1,
+            matched: 1,
+            skipped: 0,
+            current: None,
+        },
+    };
+    let home_root = rig.home.clone();
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            let id = book.add("needle in:home in:other", unrelated_base);
+            let tab = book.tab_mut(id).expect("tab");
+            tab.roots = vec![home_root, other_root];
+            tab.store.push(0, &batch).expect("batch fits");
+            tab.progress = batch.progress.clone();
+            tab.rebuild_rows(Instant::now());
+            cx.notify();
+        });
+    });
+
+    let find = rig.open_find(cx);
+    rig.press_in(cx, find, "down");
+    rig.press_in(cx, find, "f5");
+    rig.press_in(cx, find, "enter");
+    settle(cx, &rig.view);
+
+    assert!(
+        rig.fs
+            .metadata(&rig.fs.location("dest/docs/report.txt"))
+            .is_ok(),
+        "copying hits from one root of a multi-root search must preserve relative folders"
+    );
+}

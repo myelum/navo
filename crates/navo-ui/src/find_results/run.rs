@@ -132,16 +132,20 @@ impl RunJob {
         let mut total = FindProgress::default();
         for (position, root) in self.roots.iter().enumerate() {
             let root_index = index(position);
-            match self.walk_root(root, root_index, queue_cancel) {
+            let (outcome, partial) = self.walk_root(root, root_index, queue_cancel);
+            match outcome {
                 Ok(progress) => add(&mut total, progress),
                 Err(error) if single || matches!(error, FindError::Cancelled) => {
                     self.emit(RunEvent::Done(Err(error.to_string())));
                     return;
                 }
-                Err(error) => self.emit(RunEvent::RootFailed {
-                    root: root_index,
-                    error: error.to_string(),
-                }),
+                Err(error) => {
+                    add(&mut total, partial);
+                    self.emit(RunEvent::RootFailed {
+                        root: root_index,
+                        error: error.to_string(),
+                    });
+                }
             }
             if self.stopped(queue_cancel) {
                 self.emit(RunEvent::Done(Err(FindError::Cancelled.to_string())));
@@ -156,11 +160,13 @@ impl RunJob {
         root: &Location,
         root_index: u32,
         queue_cancel: &CancelToken,
-    ) -> Result<FindProgress, FindError> {
-        (self.walk)(root, &self.query, &self.cancel, &mut |batch| {
+    ) -> (Result<FindProgress, FindError>, FindProgress) {
+        let mut latest = FindProgress::default();
+        let outcome = (self.walk)(root, &self.query, &self.cancel, &mut |batch| {
             if self.stopped(queue_cancel) {
                 return ControlFlow::Break(());
             }
+            latest = batch.progress.clone();
             let event = RunEvent::Batch {
                 root: root_index,
                 batch,
@@ -169,7 +175,8 @@ impl RunJob {
                 return ControlFlow::Break(());
             }
             ControlFlow::Continue(())
-        })
+        });
+        (outcome, latest)
     }
 
     fn stopped(&self, queue_cancel: &CancelToken) -> bool {
