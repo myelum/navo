@@ -18,6 +18,7 @@ mod local;
 mod measure;
 mod protection;
 mod provider;
+pub mod remote;
 mod scan;
 mod slow;
 mod snapshot;

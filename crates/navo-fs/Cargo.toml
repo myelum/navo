@@ -18,15 +18,19 @@ md-5 = "=0.11.0"
 navo-core = { path = "../navo-core" }
 navo-git = { path = "../navo-git" }
 rayon = "=1.12.0"
+russh = { version = "=0.65.4", default-features = false, features = ["ring", "flate2", "rsa"] }
+russh-sftp = { version = "=4.0.0", default-features = false }
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
 sevenz-rust2 = { version = "=0.25.0", default-features = false }
 sha2 = "=0.11.1"
 sidewise-fs = { path = "../sidewise-fs" }
 tar = { version = "=0.4.46", default-features = false }
 thiserror = "2.0.21"
+tokio = { version = "1.53.3", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time"] }
 trash = "5.3.0"
 tracing = "0.1.44"
 xxhash-rust = { version = "=0.8.19", features = ["xxh3"] }
+zeroize = "1.8"
 zip = { version = "=9.5.0", default-features = false, features = ["deflate-flate2"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
