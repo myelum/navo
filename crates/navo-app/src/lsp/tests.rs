@@ -642,7 +642,7 @@ fn is_process_gone(pid: u32) -> bool {
         if !alive && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
             return true;
         }
-        thread::sleep(Duration::from_millis(15));
+        thread::yield_now();
     }
     false
 }

@@ -1,7 +1,7 @@
 # Ceilings for the ratchet; lower a number when its count falls.
 
 [lint_exceptions]
-max = 140
+max = 139
 
 [test_sleeps]
 # 234: the IXH2 answer test times a lock release against the 120 ms read budget.

@@ -38,11 +38,11 @@ impl LspProcess {
         let mut process = spawn_confined(&mut command)?;
         let Some(stdin) = process.child.stdin.take() else {
             process.terminate(Duration::ZERO);
-            return Err(LspError::Spawn("LSP child stdin was not piped".to_owned()));
+            return Err(LspError::Spawn("lsp child stdin was not piped".to_owned()));
         };
         let Some(stdout) = process.child.stdout.take() else {
             process.terminate(Duration::ZERO);
-            return Err(LspError::Spawn("LSP child stdout was not piped".to_owned()));
+            return Err(LspError::Spawn("lsp child stdout was not piped".to_owned()));
         };
         Ok((process, stdin, stdout))
     }

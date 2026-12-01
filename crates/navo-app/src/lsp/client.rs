@@ -323,7 +323,7 @@ impl Drop for LspClient {
 impl LspSession for LspClient {
     fn did_change(&self, version: i32, text: String) {
         if let Err(error) = self.notify_change(version, &text) {
-            tracing::debug!(%error, version, "LSP didChange failed");
+            tracing::debug!(%error, version, "lsp didChange failed");
         }
     }
 
@@ -387,7 +387,7 @@ fn spawn_reader<R: Read + Send + 'static>(
                     }
                     Ok(None) => break,
                     Err(error) => {
-                        tracing::debug!(%error, "LSP reader stopped on framing error");
+                        tracing::debug!(%error, "lsp reader stopped on framing error");
                         break;
                     }
                 }

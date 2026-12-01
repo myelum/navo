@@ -215,6 +215,7 @@ fn props(shows: Shows, rows: Vec<Row>, viewport: Bounds<Pixels>) -> CommandCente
             }
             .text()
         }),
+        index_note: None,
         error: (shows == Shows::Argument).then(|| "Nothing at C:\\Users\\admin\\Nowhere".into()),
         anchor: Bounds::new(
             point(center - px(FIELD_WIDTH / 2.), px(FIELD_TOP)),

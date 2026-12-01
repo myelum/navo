@@ -143,7 +143,8 @@ pub fn read_json<R: BufRead>(
 
 /// Writes one `Content-Length`-framed byte payload to `writer` and flushes.
 pub fn write_frame<W: Write>(writer: &mut W, payload: &[u8]) -> io::Result<()> {
-    write!(writer, "Content-Length: {}\r\n\r\n", payload.len())?;
+    writer.write_all(b"Content-Length: ")?;
+    write!(writer, "{}\r\n\r\n", payload.len())?;
     writer.write_all(payload)?;
     writer.flush()
 }
