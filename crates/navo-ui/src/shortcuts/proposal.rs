@@ -39,14 +39,14 @@ impl Conflict {
     #[must_use]
     pub fn message(&self) -> String {
         let key = shown(&self.key).unwrap_or_else(|| self.key.clone());
-        let label = tr(self.other.label);
+        let command = tr(self.other.label);
         match self.reach {
-            Reach::Same => format!("{key} is used by {label} — replace it?"),
+            Reach::Same => navo_l10n::t!("shortcuts-conflict-same", key = key, command = command),
             Reach::Outer => {
-                format!("{key} is used by {label} — your key would hide it here. Replace?")
+                navo_l10n::t!("shortcuts-conflict-outer", key = key, command = command)
             }
             Reach::Inner => {
-                format!("{key} is used by {label} — it would hide your key there. Replace?")
+                navo_l10n::t!("shortcuts-conflict-inner", key = key, command = command)
             }
         }
     }

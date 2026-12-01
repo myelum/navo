@@ -1,3 +1,4 @@
+mod inspector;
 mod model;
 mod notice;
 mod page;
@@ -10,7 +11,9 @@ mod tests;
 use std::sync::Arc;
 
 pub use crate::commands::Reach;
-pub use model::{Line, Row, area_label, lines, rows};
+pub use model::{
+    FilterCounts, Line, Row, ShortcutFilter, area_label, filter_counts, filtered_lines, lines, rows,
+};
 pub use page::{FailedSave, ShortcutsEvent, ShortcutsPage};
 pub use proposal::{Conflict, Edit, Proposal, Recorded, conflict, edits, recorded};
 

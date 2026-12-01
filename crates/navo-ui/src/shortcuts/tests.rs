@@ -490,3 +490,49 @@ fn a_layout_verb_row_hides_its_bare_digit() {
         keys(&["f8"])
     );
 }
+
+#[test]
+fn filter_counts_track_all_customised_and_unbound_rows() {
+    let base = rows(Keymap::builtin());
+    let base_counts = filter_counts(&base);
+    assert_eq!(base_counts.all, base.len());
+    assert_eq!(base_counts.customised, 0);
+
+    let keymap = user(concat!(
+        "[[bind]]\ncommand = \"files.copy\"\nkeys = [\"alt-f5\"]\n",
+        "[[bind]]\ncommand = \"files.move\"\nkeys = []\n",
+    ));
+    let changed = rows(&keymap);
+    let counts = filter_counts(&changed);
+    assert_eq!(counts.all, changed.len());
+    assert_eq!(counts.customised, 2);
+    assert_eq!(counts.unbound, base_counts.unbound + 1);
+}
+
+#[test]
+fn filtered_lines_filters_by_customised_and_unbound_alongside_search() {
+    let keymap = user(concat!(
+        "[[bind]]\ncommand = \"files.copy\"\nkeys = [\"alt-f5\"]\n",
+        "[[bind]]\ncommand = \"files.move\"\nkeys = []\n",
+    ));
+    let all_rows = rows(&keymap);
+    let names = |query: &str, filter: ShortcutFilter| -> Vec<&'static str> {
+        filtered_lines(&all_rows, query, filter)
+            .into_iter()
+            .filter_map(|line| match line {
+                Line::Row(index) => all_rows.get(index).map(|row| row.spec.name),
+                Line::Area(_) => None,
+            })
+            .collect()
+    };
+
+    assert_eq!(
+        names("", ShortcutFilter::Customised),
+        ["files.copy", "files.move"]
+    );
+    assert_eq!(names("copy", ShortcutFilter::Customised), ["files.copy"]);
+    assert!(names("files.move", ShortcutFilter::Unbound).contains(&"files.move"));
+    assert!(!names("files.copy", ShortcutFilter::Unbound).contains(&"files.copy"));
+    assert!(names("files.copy", ShortcutFilter::All).contains(&"files.copy"));
+    assert!(names("files.copy", ShortcutFilter::All).contains(&"files.copy_path"));
+}

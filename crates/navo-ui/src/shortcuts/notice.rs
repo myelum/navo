@@ -2,11 +2,15 @@ use gpui_kit::Role;
 use gpui_kit::base::TestSupportExt;
 use navo_l10n::tr;
 
+use super::model::scope_label;
 use super::page::{Pending, ShortcutsPage, Stage};
+use super::proposal::Conflict;
 use crate::commands::shown;
 use crate::prelude::*;
-use crate::primitives::{Button, ButtonVariant, IconName, icon};
+use crate::primitives::{Button, ButtonVariant, IconName, Kbd, icon};
 use crate::tokens::Theme;
+
+const TINT_ALPHA: f32 = 0.12;
 
 pub(super) fn banner(t: &Theme, problem: &SharedString, cx: &Context<ShortcutsPage>) -> AnyElement {
     let open = cx.listener(|page, _: &ClickEvent, _, cx| page.open_file(cx));
@@ -94,13 +98,77 @@ fn bar(
 }
 
 fn choice(
-    (id, label, variant): (&'static str, &'static str, ButtonVariant),
+    (id, label, variant): (&'static str, String, ButtonVariant),
     cx: &Context<ShortcutsPage>,
     act: fn(&mut ShortcutsPage, &mut Context<ShortcutsPage>),
 ) -> Button {
     Button::new(id, label)
         .variant(variant)
         .on_click(cx.listener(move |page, _: &ClickEvent, _, cx| act(page, cx)))
+}
+
+/// Inline conflict resolution banner shown above the list when a recorded key clashes.
+pub(super) fn inline_conflict(
+    t: &Theme,
+    conflict: &Conflict,
+    cx: &Context<ShortcutsPage>,
+) -> AnyElement {
+    let message = conflict.message();
+    let scope = scope_label(&conflict.context);
+    div()
+        .id("shortcuts-prompt")
+        .role(Role::Alert)
+        .aria_label(message.clone())
+        .test_support()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .items_center()
+        .gap(t.spacing.md)
+        .mx(t.spacing.xl)
+        .mb(t.spacing.sm)
+        .px(t.spacing.lg)
+        .py(t.spacing.sm)
+        .rounded(t.radii.md)
+        .border_1()
+        .border_color(t.colors.warn)
+        .bg(t.colors.warn.opacity(TINT_ALPHA))
+        .text_size(t.typography.small)
+        .child(icon(IconName::TriangleAlert, t.spacing.icon, t.colors.warn))
+        .children(Kbd::new("shortcuts-conflict-key", &conflict.key))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(t.colors.text)
+                .child(format!("{message} ({scope})")),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.spacing.xs)
+                .child(choice(
+                    (
+                        "shortcuts-replace",
+                        tr("shortcuts-conflict-replace"),
+                        ButtonVariant::Danger,
+                    ),
+                    cx,
+                    ShortcutsPage::replace,
+                ))
+                .child(choice(
+                    (
+                        "shortcuts-cancel",
+                        tr("shortcuts-conflict-cancel"),
+                        ButtonVariant::Ghost,
+                    ),
+                    cx,
+                    ShortcutsPage::cancel,
+                )),
+        )
+        .into_any_element()
 }
 
 pub(super) fn footer(t: &Theme, stage: &Stage, cx: &Context<ShortcutsPage>) -> Option<AnyElement> {
@@ -114,33 +182,30 @@ pub(super) fn footer(t: &Theme, stage: &Stage, cx: &Context<ShortcutsPage>) -> O
             ),
         )
         .text_color(t.colors.muted),
-        Stage::Conflict(_, conflict) => bar(t, "shortcuts-prompt", conflict.message())
-            .child(choice(
-                ("shortcuts-replace", "Replace", ButtonVariant::Primary),
-                cx,
-                ShortcutsPage::replace,
-            ))
-            .child(choice(
-                ("shortcuts-cancel", "Cancel", ButtonVariant::Ghost),
-                cx,
-                ShortcutsPage::cancel,
-            )),
         Stage::Failed(pending, error) => {
             let message = format!("{} was not saved: {error}", pending_text(pending));
             bar(t, "shortcuts-error", message)
                 .text_color(t.colors.mark)
                 .child(choice(
-                    ("shortcuts-retry", "Try again", ButtonVariant::Primary),
+                    (
+                        "shortcuts-retry",
+                        "Try again".to_owned(),
+                        ButtonVariant::Primary,
+                    ),
                     cx,
                     ShortcutsPage::replace,
                 ))
                 .child(choice(
-                    ("shortcuts-discard", "Discard", ButtonVariant::Ghost),
+                    (
+                        "shortcuts-discard",
+                        "Discard".to_owned(),
+                        ButtonVariant::Ghost,
+                    ),
                     cx,
                     ShortcutsPage::cancel,
                 ))
         }
-        Stage::Browse | Stage::Saving(_) => return None,
+        Stage::Browse | Stage::Conflict(..) | Stage::Saving(_) => return None,
     };
     Some(footer.into_any_element())
 }

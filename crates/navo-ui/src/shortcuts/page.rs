@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::{EventEmitter, FocusHandle, Focusable, Keystroke, Subscription};
 
-use super::model::{Line, Row, lines, rows};
+use super::model::{FilterCounts, Line, Row, ShortcutFilter, filter_counts, filtered_lines, rows};
 use super::proposal::{Conflict, Edit, Proposal, Recorded, conflict, edits, recorded};
 use super::{SaveKeymap, Saved, view};
 use crate::commands::{CommandSpec, Keymap, active};
@@ -55,6 +55,7 @@ pub struct ShortcutsPage {
     pub(super) search: Entity<TextFieldState>,
     pub(super) scroll: ListScroll,
     query: String,
+    pub(super) filter: ShortcutFilter,
     built: Option<Keymap>,
     pub(super) rows: Rc<[Row]>,
     pub(super) lines: Rc<[Line]>,
@@ -101,6 +102,7 @@ impl ShortcutsPage {
             search,
             scroll: ListScroll::new(),
             query: String::new(),
+            filter: ShortcutFilter::All,
             built: None,
             rows: Rc::from([]),
             lines: Rc::from([]),
@@ -158,6 +160,57 @@ impl ShortcutsPage {
         self.search
             .update(cx, |state, cx| state.set_value(text, window, cx));
         self.query_changed(cx);
+    }
+
+    /// Switches the active All / Customised / Unbound filter chip.
+    pub fn set_filter(&mut self, filter: ShortcutFilter, cx: &mut Context<Self>) {
+        if self.filter == filter {
+            return;
+        }
+        self.filter = filter;
+        self.refresh(cx);
+        self.relines(true);
+        self.scroll.scroll_to_top(0);
+        cx.notify();
+    }
+
+    /// Resets both the search query and active filter chip back to all shortcuts.
+    pub fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.filter = ShortcutFilter::All;
+        self.search
+            .update(cx, |state, cx| state.set_value(String::new(), window, cx));
+        self.query.clear();
+        self.refresh(cx);
+        self.relines(true);
+        self.scroll.scroll_to_top(0);
+        cx.notify();
+    }
+
+    /// Returns live counts for the All / Customised / Unbound filter chips.
+    #[must_use]
+    pub fn filter_counts(&self) -> FilterCounts {
+        filter_counts(&self.rows)
+    }
+
+    /// Removes the bound shortcut from the currently selected command.
+    pub fn unbind_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.selected_row().filter(|row| !row.is_unbound()) else {
+            return;
+        };
+        if self.problem.is_some() || self.stage != Stage::Browse {
+            return;
+        }
+        let keymap = active(cx);
+        let proposal = Proposal {
+            spec: row.spec,
+            keys: Vec::new(),
+        };
+        let pending = Pending {
+            spec: row.spec,
+            edits: edits(keymap, &proposal),
+            keys: Some(Vec::new()),
+        };
+        self.write(pending, cx);
     }
 
     pub fn select(&mut self, command: &str, cx: &mut Context<Self>) {
@@ -294,7 +347,7 @@ impl ShortcutsPage {
         })
     }
 
-    fn selected_row(&self) -> Option<&Row> {
+    pub(super) fn selected_row(&self) -> Option<&Row> {
         let name = self.selected?;
         self.selected_line()?;
         self.rows.iter().find(|row| row.spec.name == name)
@@ -316,7 +369,7 @@ impl ShortcutsPage {
     }
 
     fn relines(&mut self, to_first: bool) {
-        self.lines = lines(&self.rows, &self.query).into();
+        self.lines = filtered_lines(&self.rows, &self.query, self.filter).into();
         if to_first || self.selected_line().is_none() {
             self.selected = self.first_row();
         }

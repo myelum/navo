@@ -1,22 +1,28 @@
+//! View rendering for the Keyboard & Shortcuts page: filter chips, list, inline conflict banner,
+//! and responsive shortcut inspector split.
+
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{Focusable, Role, WeakEntity};
-use navo_l10n::tr;
+use gpui_kit::{Focusable, Role, Toggled, WeakEntity, canvas};
+use navo_l10n::{t, tr};
 
-use super::model::{Line, Row, area_label};
-use super::notice::{banner, footer};
+use super::inspector;
+use super::model::{Line, Row, ShortcutFilter, area_label, scope_label};
+use super::notice::{banner, footer, inline_conflict};
 use super::page::{ShortcutsPage, Stage};
 use super::{CONTEXT, Cancel, NextRow, PreviousRow, Record, Reset};
 use crate::commands::shown;
 use crate::prelude::*;
-use crate::primitives::{IconButton, IconName, Kbd, RowSemantics, TextField, VirtualList};
+use crate::primitives::{Button, IconButton, IconName, Kbd, RowSemantics, TextField, VirtualList};
 use crate::tokens::{self, Theme};
 
 const ROW: f32 = 44.;
 const MARK: f32 = 6.;
 const CHIP: f32 = 20.;
+const STACK_BELOW: f32 = 680.;
+const TINT_ALPHA: f32 = 0.10;
 
 struct Shown {
     rows: Rc<[Row]>,
@@ -51,7 +57,7 @@ fn chip(t: &Theme, text: String, is_new: bool) -> Div {
         .child(text)
 }
 
-fn quiet(t: &Theme, text: &'static str) -> Div {
+fn quiet(t: &Theme, text: String) -> Div {
     div()
         .flex_none()
         .text_size(t.typography.small)
@@ -76,7 +82,7 @@ fn keys_of(t: &Theme, shown_page: &Shown, row: &Row) -> Vec<AnyElement> {
         None => (row.keys.clone(), false),
     };
     if keys.is_empty() {
-        return vec![quiet(t, "No key").into_any_element()];
+        return vec![quiet(t, tr("shortcuts-unbound")).into_any_element()];
     }
     keys.iter()
         .enumerate()
@@ -104,6 +110,16 @@ fn title(t: &Theme, row: &Row) -> Div {
             .rounded(t.radii.full)
             .bg(t.colors.accent)
     });
+    let scope = div()
+        .flex_none()
+        .px(t.spacing.xs)
+        .rounded(t.radii.xs)
+        .border_1()
+        .border_color(t.colors.line)
+        .bg(t.surfaces.field)
+        .text_size(t.typography.tiny)
+        .text_color(t.colors.muted)
+        .child(scope_label(row.spec.context));
     let label = div()
         .flex()
         .items_center()
@@ -114,6 +130,7 @@ fn title(t: &Theme, row: &Row) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(tr(row.spec.label)),
         )
+        .child(scope)
         .children(mark);
     div()
         .flex()
@@ -150,9 +167,20 @@ fn reset_button(page: &WeakEntity<ShortcutsPage>, name: &'static str) -> IconBut
 fn command_line(t: &Theme, shown_page: &Shown, row: &Row) -> AnyElement {
     let name = row.spec.name;
     let is_selected = shown_page.selected == Some(name);
-    let theme = t.selected_content(is_selected);
+    let has_conflict = matches!(
+        &shown_page.stage,
+        Stage::Conflict(pending, _) if pending.spec.name == name
+    );
+    let theme = t.selected_content(is_selected && !has_conflict);
     let t = &theme;
     let page = shown_page.page.clone();
+    let border = if has_conflict {
+        t.colors.warn
+    } else if is_selected {
+        t.colors.accent
+    } else {
+        gpui_kit::transparent_black()
+    };
     div()
         .id(named("shortcut", name))
         .role(Role::Button)
@@ -167,17 +195,16 @@ fn command_line(t: &Theme, shown_page: &Shown, row: &Row) -> AnyElement {
         .px(t.spacing.lg)
         .rounded(t.radii.md)
         .border_1()
-        .border_color(if is_selected {
-            t.colors.accent
-        } else {
-            gpui_kit::transparent_black()
-        })
+        .border_color(border)
         .cursor_pointer()
-        .when(is_selected, |line| {
+        .when(has_conflict, |line| {
+            line.bg(t.colors.warn.opacity(TINT_ALPHA))
+        })
+        .when(is_selected && !has_conflict, |line| {
             line.bg(t.colors.selection)
                 .text_color(t.colors.on_selection)
         })
-        .when(!is_selected, |line| {
+        .when(!is_selected && !has_conflict, |line| {
             line.hover(|line| line.bg(t.colors.hover))
         })
         .child(title(t, row))
@@ -260,15 +287,119 @@ fn list(page: &ShortcutsPage, cx: &Context<ShortcutsPage>) -> VirtualList {
     .describe_rows(move |index| describe(&described, index))
 }
 
-pub(super) fn render(
-    page: &ShortcutsPage,
-    _: &mut Window,
-    cx: &mut Context<ShortcutsPage>,
-) -> impl IntoElement + use<> {
-    let t = tokens::current(cx).clone();
-    let can_cancel = matches!(page.stage, Stage::Recording(_) | Stage::Conflict(..));
-    let search = div()
+struct ChipSpec {
+    id: &'static str,
+    label: String,
+    target: ShortcutFilter,
+    show_dot: bool,
+}
+
+fn filter_chip(
+    t: &Theme,
+    spec: ChipSpec,
+    active: ShortcutFilter,
+    cx: &Context<ShortcutsPage>,
+) -> AnyElement {
+    let is_active = spec.target == active;
+    let theme = t.selected_content(is_active);
+    let (bg, edge, text_color) = if is_active {
+        (
+            theme.colors.selection,
+            theme.colors.accent,
+            theme.colors.accent_text,
+        )
+    } else {
+        (t.surfaces.field, t.surfaces.card_edge, t.colors.muted)
+    };
+    let dot = spec.show_dot.then(|| {
+        div()
+            .flex_none()
+            .size(px(MARK))
+            .rounded(t.radii.full)
+            .bg(theme.colors.accent)
+    });
+    let target = spec.target;
+    div()
+        .id(spec.id)
+        .role(Role::Button)
+        .aria_label(spec.label.clone())
+        .aria_selected(is_active)
+        .aria_toggled(if is_active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .test_support()
+        .flex()
         .flex_none()
+        .items_center()
+        .gap(t.spacing.xs)
+        .px(t.spacing.md)
+        .py(t.spacing.xxs)
+        .rounded(t.radii.pill)
+        .border_1()
+        .border_color(edge)
+        .bg(bg)
+        .text_size(t.typography.small)
+        .text_color(text_color)
+        .when(is_active, |chip| chip.font_weight(FontWeight::MEDIUM))
+        .cursor_pointer()
+        .when(!is_active, |chip| {
+            chip.hover(|chip| chip.bg(t.colors.hover).text_color(t.colors.text))
+        })
+        .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
+            page.set_filter(target, cx);
+            window.focus(&page.focus_handle(cx), cx);
+        }))
+        .children(dot)
+        .child(spec.label)
+        .into_any_element()
+}
+
+fn filter_bar(t: &Theme, page: &ShortcutsPage, cx: &Context<ShortcutsPage>) -> Div {
+    let counts = page.filter_counts();
+    let specs = [
+        ChipSpec {
+            id: "shortcuts-filter-all",
+            label: t!("shortcuts-filter-all", count = counts.all as i64),
+            target: ShortcutFilter::All,
+            show_dot: false,
+        },
+        ChipSpec {
+            id: "shortcuts-filter-customised",
+            label: t!(
+                "shortcuts-filter-customised",
+                count = counts.customised as i64
+            ),
+            target: ShortcutFilter::Customised,
+            show_dot: true,
+        },
+        ChipSpec {
+            id: "shortcuts-filter-unbound",
+            label: t!("shortcuts-filter-unbound", count = counts.unbound as i64),
+            target: ShortcutFilter::Unbound,
+            show_dot: false,
+        },
+    ];
+    let chips = div()
+        .id("shortcuts-filter-bar")
+        .role(Role::Group)
+        .aria_label(tr("shortcuts-filter-group"))
+        .test_support()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(t.spacing.xs)
+        .children(
+            specs
+                .into_iter()
+                .map(|spec| filter_chip(t, spec, page.filter, cx)),
+        );
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(t.spacing.sm)
         .px(t.spacing.xl)
         .pt(t.spacing.lg)
         .pb(t.spacing.md)
@@ -276,7 +407,87 @@ pub(super) fn render(
             "shortcuts-search",
             &page.search,
             "Search shortcuts",
-        ));
+        ))
+        .child(chips)
+}
+
+fn empty_state(t: &Theme, cx: &Context<ShortcutsPage>) -> AnyElement {
+    let clear = Button::new("shortcuts-clear-filter", tr("shortcuts-clear-filter")).on_click(
+        cx.listener(|page, _: &ClickEvent, window, cx| {
+            page.clear_filter(window, cx);
+            window.focus(&page.focus_handle(cx), cx);
+        }),
+    );
+    div()
+        .id("shortcuts-empty")
+        .role(Role::Status)
+        .aria_label(tr("shortcuts-empty-filter"))
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap(t.spacing.md)
+        .p(t.spacing.xxl)
+        .text_size(t.typography.small)
+        .text_color(t.colors.muted)
+        .child(tr("shortcuts-empty-filter"))
+        .child(clear)
+        .into_any_element()
+}
+
+pub(super) fn render(
+    page: &ShortcutsPage,
+    window: &mut Window,
+    cx: &mut Context<ShortcutsPage>,
+) -> impl IntoElement + use<> {
+    let t = tokens::current(cx).clone();
+    let can_cancel = matches!(page.stage, Stage::Recording(_) | Stage::Conflict(..));
+    let width = window.use_keyed_state("shortcuts-split", cx, |window, _| {
+        window.viewport_size().width
+    });
+    let is_stacked = *width.read(cx) < px(STACK_BELOW);
+    let measure = canvas(
+        move |bounds, window, cx| {
+            let now = bounds.size.width;
+            let flips = (now < px(STACK_BELOW)) != is_stacked;
+            width.update(cx, |w, _| *w = now);
+            if flips {
+                window.refresh();
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full();
+    let conflict = match &page.stage {
+        Stage::Conflict(_, conflict) => Some(inline_conflict(&t, conflict, cx)),
+        _ => None,
+    };
+    let list_body = if page.lines.is_empty() {
+        empty_state(&t, cx)
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .px(t.spacing.md)
+            .child(list(page, cx))
+            .into_any_element()
+    };
+    let left_column = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .children(page.problem.as_ref().map(|problem| banner(&t, problem, cx)))
+        .child(filter_bar(&t, page, cx))
+        .children(conflict)
+        .child(list_body)
+        .children(footer(&t, &page.stage, cx));
     div()
         .id("shortcuts-page")
         .key_context(CONTEXT)
@@ -290,21 +501,13 @@ pub(super) fn render(
         .when(can_cancel, |root| {
             root.on_action(cx.listener(|page, _: &Cancel, _, cx| page.cancel(cx)))
         })
+        .relative()
         .flex()
-        .flex_col()
+        .when(is_stacked, |root| root.flex_col())
         .flex_1()
         .min_h_0()
         .min_w_0()
-        .children(page.problem.as_ref().map(|problem| banner(&t, problem, cx)))
-        .child(search)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .px(t.spacing.md)
-                .child(list(page, cx)),
-        )
-        .children(footer(&t, &page.stage, cx))
+        .child(measure)
+        .child(left_column)
+        .children(inspector::panel(page, &t, is_stacked, cx))
 }

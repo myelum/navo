@@ -675,3 +675,71 @@ fn the_watcher_echo_of_a_save_does_not_rebind_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(rig.applies(cx), before + 2);
 }
+
+#[gpui_kit::test]
+fn filter_chips_show_live_counts_and_filter_with_search(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.open_page(cx);
+    let total = crate::commands::all().count();
+    assert_eq!(
+        rig.label(cx, "shortcuts-filter-all").as_deref(),
+        Some(format!("All ({total})").as_str())
+    );
+    assert_eq!(
+        rig.label(cx, "shortcuts-filter-customised").as_deref(),
+        Some("Customised (0)")
+    );
+
+    rig.click(cx, "shortcuts-filter-customised");
+    assert!(rig.visible(cx).is_empty());
+    assert!(rig.shows(cx, "shortcuts-empty"));
+    rig.click(cx, "shortcuts-clear-filter");
+    assert_eq!(rig.visible(cx).len(), total);
+
+    rig.record_on(cx, "files.sort_by_size", "alt-f9");
+    rig.search(cx, "");
+    assert_eq!(
+        rig.label(cx, "shortcuts-filter-customised").as_deref(),
+        Some("Customised (1)")
+    );
+    rig.click(cx, "shortcuts-filter-customised");
+    assert_eq!(rig.visible(cx), ["files.sort_by_size"]);
+
+    rig.search(cx, "sort by date");
+    assert!(rig.visible(cx).is_empty());
+    rig.click(cx, "shortcuts-filter-all");
+    assert_eq!(rig.visible(cx), ["files.sort_by_date"]);
+
+    rig.record_on(cx, "files.copy", "backspace");
+    rig.search(cx, "files.copy");
+    rig.click(cx, "shortcuts-filter-unbound");
+    assert_eq!(rig.visible(cx), ["files.copy"]);
+}
+
+#[gpui_kit::test]
+fn conflict_shows_inline_and_inspector_banners_and_inspector_resolves(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.open_page(cx);
+    rig.record_on(cx, "files.sort_by_size", "ctrl-f5");
+
+    let inline = rig.label(cx, "shortcuts-prompt").unwrap_or_default();
+    let inspector = rig
+        .label(cx, "shortcuts-inspector-conflict")
+        .unwrap_or_default();
+    assert!(inline.contains("Sort by date"), "inline: {inline}");
+    assert!(inspector.contains("Sort by date"), "inspector: {inspector}");
+
+    rig.click(cx, "shortcuts-inspector-cancel");
+    assert!(!rig.shows(cx, "shortcuts-prompt"));
+    assert!(!rig.shows(cx, "shortcuts-inspector-conflict"));
+    assert!(rig.keymap.saves().is_empty());
+
+    rig.record_on(cx, "files.sort_by_size", "ctrl-f5");
+    assert!(rig.shows(cx, "shortcuts-inspector-conflict"));
+    rig.click(cx, "shortcuts-inspector-replace");
+    assert_eq!(rig.keymap.saves().len(), 1);
+    assert!(rig.has_key(cx, "files.sort_by_size", "ctrl-f5"));
+    assert!(!rig.has_key(cx, "files.sort_by_date", "ctrl-f5"));
+    assert!(!rig.shows(cx, "shortcuts-prompt"));
+    assert!(!rig.shows(cx, "shortcuts-inspector-conflict"));
+}

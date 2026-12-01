@@ -1,12 +1,54 @@
+//! Data model, filtering, and grouping for the Keyboard & Shortcuts page.
+
 use navo_l10n::tr;
 
-use crate::commands::{CommandSpec, Keymap, all, is_shown_key, normal_key, shown};
+use crate::commands::{
+    CommandSpec, GLOBAL, Keymap, all, is_shown_key, is_within, normal_key, shown,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub spec: CommandSpec,
     pub keys: Vec<String>,
+    pub default_keys: Vec<String>,
     pub is_changed: bool,
+}
+
+impl Row {
+    /// True when the command currently has no bound shortcut keys.
+    #[must_use]
+    pub fn is_unbound(&self) -> bool {
+        self.keys.is_empty()
+    }
+}
+
+/// Which subset of shortcuts is visible in the Keyboard & Shortcuts list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShortcutFilter {
+    #[default]
+    All,
+    Customised,
+    Unbound,
+}
+
+impl ShortcutFilter {
+    /// True when `row` passes this filter chip.
+    #[must_use]
+    pub fn matches(self, row: &Row) -> bool {
+        match self {
+            Self::All => true,
+            Self::Customised => row.is_changed,
+            Self::Unbound => row.is_unbound(),
+        }
+    }
+}
+
+/// Live counts shown on the All / Customised / Unbound filter chips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FilterCounts {
+    pub all: usize,
+    pub customised: usize,
+    pub unbound: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +59,7 @@ pub enum Line {
 
 #[must_use]
 pub fn rows(keymap: &Keymap) -> Vec<Row> {
+    let builtin = Keymap::builtin();
     all()
         .map(|spec| Row {
             spec,
@@ -25,9 +68,33 @@ pub fn rows(keymap: &Keymap) -> Vec<Row> {
                     .keys_of(spec.name)
                     .filter(|key| is_shown_key(spec.name, key)),
             ),
+            default_keys: distinct(
+                builtin
+                    .keys_of(spec.name)
+                    .filter(|key| is_shown_key(spec.name, key)),
+            ),
             is_changed: keymap.is_changed(spec.name),
         })
         .collect()
+}
+
+/// Computes live counts across all rows for the filter chips.
+#[must_use]
+pub fn filter_counts(rows: &[Row]) -> FilterCounts {
+    let mut counts = FilterCounts {
+        all: rows.len(),
+        customised: 0,
+        unbound: 0,
+    };
+    for row in rows {
+        if row.is_changed {
+            counts.customised += 1;
+        }
+        if row.is_unbound() {
+            counts.unbound += 1;
+        }
+    }
+    counts
 }
 
 fn distinct<'a>(keys: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -51,6 +118,12 @@ pub(super) fn area_of(spec: &CommandSpec) -> &'static str {
 
 #[must_use]
 pub fn lines(rows: &[Row], query: &str) -> Vec<Line> {
+    filtered_lines(rows, query, ShortcutFilter::All)
+}
+
+/// Groups matching shortcut rows by area after applying both `filter` and `query`.
+#[must_use]
+pub fn filtered_lines(rows: &[Row], query: &str, filter: ShortcutFilter) -> Vec<Line> {
     let query = Query::new(query);
     let mut areas: Vec<&'static str> = Vec::new();
     for row in rows {
@@ -65,7 +138,9 @@ pub fn lines(rows: &[Row], query: &str) -> Vec<Line> {
         lines.extend(
             rows.iter()
                 .enumerate()
-                .filter(|(_, row)| area_of(&row.spec) == area && query.matches(row))
+                .filter(|(_, row)| {
+                    area_of(&row.spec) == area && filter.matches(row) && query.matches(row)
+                })
                 .map(|(index, _)| Line::Row(index)),
         );
         if lines.len() > start {
@@ -73,6 +148,32 @@ pub fn lines(rows: &[Row], query: &str) -> Vec<Line> {
         }
     }
     lines
+}
+
+/// Returns a human-readable scope label for a keymap context.
+#[must_use]
+pub(super) fn scope_label(context: &str) -> String {
+    let key = match context {
+        GLOBAL => Some("command-center-context-app"),
+        "NavoPane" | "PaneWaiting" => Some("command-center-context-pane"),
+        "FileList" => Some("command-center-context-file-list"),
+        "PreviewBrowse" => Some("command-center-context-preview"),
+        "PathInput" => Some("command-center-context-path-bar"),
+        "DriveMenu" => Some("command-center-context-drive-menu"),
+        "PopupMenu" => Some("command-center-context-menu"),
+        "ActivityStrip" | "ActivityDrawer" => Some("command-center-context-activity"),
+        "ConfirmDialog" | "PromptDialog" => Some("command-center-context-dialog"),
+        "ContextMenu" => Some("command-center-context-context-menu"),
+        "CrashNotice" => Some("command-center-context-crash-notice"),
+        "Shortcuts" => Some("command-center-context-shortcuts"),
+        "Compare" | "CompareView" | "CompareStream" => Some("command-center-context-compare"),
+        "Terminal" => Some("command-center-context-terminal"),
+        _ if is_within(context, "Viewer") => Some("command-center-context-viewer"),
+        _ if is_within(context, "MultiRename") => Some("command-center-context-multi-rename"),
+        _ if is_within(context, "SettingsSheet") => Some("command-center-context-settings"),
+        _ => None,
+    };
+    key.map_or_else(|| context.to_owned(), tr)
 }
 
 struct Query {
