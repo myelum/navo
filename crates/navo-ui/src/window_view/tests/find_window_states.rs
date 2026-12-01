@@ -256,6 +256,55 @@ fn unreachable_folders_banner_lists_roots_and_searches_the_rest(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn all_unreachable_roots_hide_search_the_rest_and_never_search_base(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let id = rig.add_tab(cx, "needle in:/missing1 in:/missing2");
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            let tab = book.tab_mut(id).expect("tab");
+            tab.unreachable.push(UnreachableRoot::Unresolved {
+                within: "/missing1".into(),
+                error: "Folder not found".into(),
+            });
+            tab.unreachable.push(UnreachableRoot::Unresolved {
+                within: "/missing2".into(),
+                error: "Folder not found".into(),
+            });
+            cx.notify();
+        });
+    });
+    let find = rig.open_find(cx);
+
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("find-state-unreachable").visible());
+        assert!(window.try_find("find-state-search-rest").is_none());
+    })
+    .expect("find window");
+
+    // When no `in:` tokens exist and the base itself failed, "Search the rest" is also hidden.
+    let base_failed = rig.add_tab(cx, "needle");
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, cx| {
+            book.tab_mut(base_failed)
+                .expect("tab")
+                .unreachable
+                .push(UnreachableRoot::WalkFailed {
+                    location: Location::new("/tmp/find").expect("test location"),
+                    error: "Access denied".into(),
+                });
+            cx.notify();
+        });
+    });
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("find-state-unreachable").visible());
+        assert!(window.try_find("find-state-search-rest").is_none());
+    })
+    .expect("find window");
+}
+
+#[gpui_kit::test]
 fn skipped_files_notice_shows_count_toggles_details_and_keeps_results_visible(
     cx: &mut TestAppContext,
 ) {

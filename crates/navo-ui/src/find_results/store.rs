@@ -39,6 +39,7 @@ pub struct HitStore {
     lines: Vec<LineRec>,
     text: String,
     folder_index: HashMap<(u32, Box<str>), u32>,
+    max_folder_hits: u32,
     stopped: Option<StoreStop>,
     limit: u32,
 }
@@ -51,6 +52,7 @@ impl Default for HitStore {
             lines: Vec::new(),
             text: String::new(),
             folder_index: HashMap::new(),
+            max_folder_hits: 0,
             stopped: None,
             limit: u32::MAX,
         }
@@ -149,6 +151,7 @@ impl HitStore {
             let folder = &mut self.folders[folder as usize];
             folder.files = folder.files.saturating_add(1);
             folder.hits = folder.hits.saturating_add(hits);
+            self.max_folder_hits = self.max_folder_hits.max(folder.hits);
         }
         Ok(())
     }
@@ -163,6 +166,12 @@ impl HitStore {
     #[must_use]
     pub fn folder_count(&self) -> usize {
         self.folders.len()
+    }
+
+    /// Maximum hit count across all folders in the store, floored at 1 for bar ratios.
+    #[must_use]
+    pub fn max_folder_hits(&self) -> u32 {
+        self.max_folder_hits.max(1)
     }
 
     /// Total hits counted by the engine, including lines the store did not keep.

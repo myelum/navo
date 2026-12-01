@@ -31,6 +31,8 @@ const FOLDER_BAR_HEIGHT: f32 = 6.;
 const CLIP_LEAD_CHARS: usize = 20;
 /// Character threshold beyond which a far-right match triggers leading `"…"` clipping.
 const CLIP_TRIGGER_CHARS: usize = 40;
+/// Maximum displayed characters per hit line so minified lines never stall text shaping.
+const MAX_DISPLAY_CHARS: usize = 512;
 
 /// Shared layout parameters passed to row render helpers.
 pub(super) struct RowCtx<'a> {
@@ -59,7 +61,61 @@ pub(super) fn render_folder(
 }
 
 /// Renders the opaque 24 px sticky folder band pinned at the top of the list viewport.
-pub(super) fn sticky_band(
+pub(super) fn build_sticky_band(tab: &FindTab, t: &Theme) -> Option<impl IntoElement + use<>> {
+    let folder_id = tab
+        .mode
+        .grouped
+        .then(|| tab.scroll.band(&tab.rows, &tab.store))??;
+    let folder = tab.store.folder(folder_id)?;
+    Some(sticky_band(
+        folder_id,
+        folder.path,
+        folder.hits,
+        tab.store.max_folder_hits(),
+        t,
+    ))
+}
+
+/// Renders an empty list container when no active tab exists.
+pub(super) fn empty_list_shell(t: &Theme) -> AnyElement {
+    div()
+        .id("find-results-list")
+        .role(Role::List)
+        .aria_label(t!("find-results-list-label"))
+        .test_support()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .bg(t.colors.background)
+        .into_any_element()
+}
+
+/// Renders the non-clickable status row when an expanded file still has unstored hits.
+pub(super) fn render_not_stored(
+    file: u32,
+    hidden: u32,
+    t: &Theme,
+) -> (SharedString, AnyElement, Option<u32>) {
+    let label: SharedString = t!("find-row-not-stored", count = hidden).into();
+    let el = div()
+        .id(("find-not-stored-row", file as usize))
+        .role(Role::Status)
+        .aria_label(label.clone())
+        .test_support()
+        .w_full()
+        .h_full()
+        .flex()
+        .items_center()
+        .pl(px(LINE_NUM_COL) + t.spacing.lg)
+        .pr(t.spacing.sm)
+        .text_size(t.typography.tiny)
+        .text_color(t.colors.muted)
+        .child(label.clone())
+        .into_any_element();
+    (label, el, None)
+}
+
+fn sticky_band(
     folder_id: u32,
     path: &str,
     hits: u32,
@@ -294,11 +350,16 @@ pub(super) fn render_line(
     (label, el, None)
 }
 
-/// Clips leading text with `"…"` when the first match sits far into the line, shifting spans.
+/// Clips leading text with `"…"` when the first match sits far into the line and caps length.
 pub(super) fn clip_line_to_first_match(
     text: &str,
     spans: &[Range<usize>],
 ) -> (String, Vec<Range<usize>>) {
+    let (clipped, shifted) = clip_leading(text, spans);
+    cap_display_len(clipped, shifted)
+}
+
+fn clip_leading(text: &str, spans: &[Range<usize>]) -> (String, Vec<Range<usize>>) {
     let Some(first) = spans.first() else {
         return (text.to_owned(), Vec::new());
     };
@@ -335,18 +396,23 @@ pub(super) fn clip_line_to_first_match(
     (clipped, shifted)
 }
 
-/// Maximum hit count across all folders in `tab`, floored at 1 for bar division.
-pub(super) fn max_folder_hits(tab: &FindTab) -> u32 {
-    (0..tab.store.folder_count())
-        .filter_map(|index| {
-            u32::try_from(index)
-                .ok()
-                .and_then(|id| tab.store.folder(id))
+fn cap_display_len(mut text: String, spans: Vec<Range<usize>>) -> (String, Vec<Range<usize>>) {
+    let Some((cut, _)) = text.char_indices().nth(MAX_DISPLAY_CHARS) else {
+        return (text, spans);
+    };
+    text.truncate(cut);
+    text.push('…');
+    let kept = spans
+        .into_iter()
+        .filter_map(|range| {
+            if range.start >= cut {
+                return None;
+            }
+            let end = range.end.min(cut);
+            (range.start < end).then_some(range.start..end)
         })
-        .map(|folder| folder.hits)
-        .max()
-        .unwrap_or(1)
-        .max(1)
+        .collect();
+    (text, kept)
 }
 
 fn folder_label(path: &str) -> String {

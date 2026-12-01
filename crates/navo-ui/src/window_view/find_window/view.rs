@@ -47,7 +47,8 @@ impl FindWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let _book_watch = cx.observe(&book, |view, book, cx| {
-            let active_id = book.read(cx).active().map(|tab| tab.id);
+            let book_ref = book.read(cx);
+            let active_id = book_ref.active().map(|tab| tab.id);
             if view
                 .edit
                 .as_ref()
@@ -59,6 +60,9 @@ impl FindWindow {
                 view.keep_open = false;
             }
             view.pane_tab_notice = None;
+            view.show_skipped
+                .retain(|id| book_ref.tabs().iter().any(|tab| tab.id == *id));
+            view.list.prune_tabs(book_ref);
             view.ensure_poll(cx);
             cx.notify();
         });

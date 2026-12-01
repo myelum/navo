@@ -1,6 +1,6 @@
 //! 24 px virtualized hit list, whole-row wheel scroll, cursor navigation, and 16 ms live poll.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Scrollbar, ScrollbarMode, TestSupportExt};
@@ -11,10 +11,10 @@ use sidewise_ui::window_view::viewer::paged::scroll::ByteScroll;
 
 use super::FindWindow;
 use super::list_rows::{
-    LINE_NUM_COL, ROW_HEIGHT, RowCtx, max_folder_hits, render_file, render_folder, render_line,
-    sticky_band,
+    LINE_NUM_COL, ROW_HEIGHT, RowCtx, build_sticky_band, empty_list_shell, render_file,
+    render_folder, render_line, render_not_stored,
 };
-use crate::find_results::book::FindTab;
+use crate::find_results::book::{FindBook, FindTab};
 use crate::find_results::rows::Row;
 use crate::find_results::scroll::Scroll;
 use crate::prelude::*;
@@ -32,9 +32,38 @@ const POLL_INTERVAL: Duration = Duration::from_millis(16);
 pub(super) struct ListState {
     scroll: ByteScroll,
     poll_task: Option<Task<()>>,
-    compiled: Option<(u64, String, Compiled)>,
+    compiled: Option<(u64, String, Option<Compiled>)>,
     known_files: HashMap<u64, usize>,
     fade_from: HashMap<u64, usize>,
+    pixel_remainder: f32,
+    pixel_tab: Option<u64>,
+}
+
+impl ListState {
+    /// Drops cached per-tab entries for tabs that have been closed.
+    pub(super) fn prune_tabs(&mut self, book: &FindBook) {
+        let live: HashSet<u64> = book.tabs().iter().map(|tab| tab.id).collect();
+        self.known_files.retain(|id, _| live.contains(id));
+        self.fade_from.retain(|id, _| live.contains(id));
+        if self
+            .compiled
+            .as_ref()
+            .is_some_and(|(id, _, _)| !live.contains(id))
+        {
+            self.compiled = None;
+        }
+        if self.pixel_tab.is_some_and(|id| !live.contains(&id)) {
+            self.pixel_tab = None;
+            self.pixel_remainder = 0.0;
+        }
+    }
+}
+
+#[cfg(test)]
+impl FindWindow {
+    pub(in crate::window_view) fn list_scroll_handle(&self) -> &ByteScroll {
+        &self.list.scroll
+    }
 }
 
 impl FindWindow {
@@ -54,16 +83,11 @@ impl FindWindow {
     }
 
     fn poll_once(&mut self, cx: &mut Context<Self>) -> bool {
-        let changed = self.book().update(cx, |book, cx| {
-            let changed = book.drain(Instant::now());
-            if changed {
+        self.book().update(cx, |book, cx| {
+            if book.drain(Instant::now()) {
                 cx.notify();
             }
-            changed
         });
-        if changed {
-            cx.notify();
-        }
         let still_running = self.book().read(cx).tabs().iter().any(FindTab::is_running);
         if !still_running {
             self.list.poll_task = None;
@@ -147,7 +171,20 @@ impl FindWindow {
     }
 
     fn on_list_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
-        let notches = wheel_notches(event.delta);
+        let active_id = self.book().read(cx).active().map(|tab| tab.id);
+        if self.list.pixel_tab != active_id {
+            self.list.pixel_tab = active_id;
+            self.list.pixel_remainder = 0.0;
+        }
+        match event.delta {
+            ScrollDelta::Lines(lines) => self.scroll_lines(-lines.y, cx),
+            ScrollDelta::Pixels(pixels) => self.scroll_pixels(-f32::from(pixels.y), cx),
+        }
+    }
+
+    fn scroll_lines(&mut self, dy: f32, cx: &mut Context<Self>) {
+        self.list.pixel_remainder = 0.0;
+        let notches = line_notches(dy);
         if notches == 0 {
             return;
         }
@@ -158,6 +195,28 @@ impl FindWindow {
             let len = tab.rows.len();
             tab.scroll.wheel(notches, len);
             cx.notify();
+        });
+    }
+
+    fn scroll_pixels(&mut self, dy: f32, cx: &mut Context<Self>) {
+        if dy == 0.0 {
+            return;
+        }
+        if self.list.pixel_remainder != 0.0 && self.list.pixel_remainder.signum() != dy.signum() {
+            self.list.pixel_remainder = 0.0;
+        }
+        self.list.pixel_remainder += dy;
+        let rows = (self.list.pixel_remainder / ROW_HEIGHT).trunc() as isize;
+        if rows == 0 {
+            return;
+        }
+        self.list.pixel_remainder -= rows as f32 * ROW_HEIGHT;
+        self.book().update(cx, |book, cx| {
+            if let Some(tab) = book.active_mut() {
+                let max_top = tab.rows.len().saturating_sub(tab.scroll.visible.max(1));
+                tab.scroll.top = shift_top(tab.scroll.top, rows, max_top);
+                cx.notify();
+            }
         });
     }
 
@@ -172,20 +231,19 @@ impl FindWindow {
         let visible = (f32::from(height) / ROW_HEIGHT).floor().max(1.) as usize;
         let drag = self.list.scroll.take_drag();
 
-        let (tab_key, file_count, running, top, total) = self.book().update(cx, |book, _| {
+        let (tab_meta, top, total) = self.book().update(cx, |book, _| {
             let Some(tab) = book.active_mut() else {
-                return (None, 0, false, 0, 0);
+                return (None, 0, 0);
             };
             tab.scroll.visible = visible;
             let len = tab.rows.len();
             if let Some(fraction) = drag {
-                tab.scroll.top = Scroll::snap(fraction as f32, len);
+                let max_top = len.saturating_sub(visible);
+                tab.scroll.top = Scroll::snap(fraction as f32, max_top + 1);
             }
             tab.scroll.wheel(0, len);
             (
-                Some((tab.id, tab.text.clone(), tab.query.clone())),
-                tab.store.file_count(),
-                tab.is_running(),
+                Some((tab.id, tab.store.file_count(), tab.is_running())),
                 tab.scroll.top,
                 len,
             )
@@ -193,24 +251,25 @@ impl FindWindow {
 
         show_scrollbar(&self.list.scroll, top, visible, total);
 
-        let Some((tab_id, text, query)) = tab_key else {
+        let Some((tab_id, file_count, running)) = tab_meta else {
             return;
         };
         self.update_fade_watermark(tab_id, file_count, running);
-        self.update_compiled(tab_id, text, &query);
+        self.refresh_compiled(cx);
     }
 
     fn update_fade_watermark(&mut self, tab_id: u64, file_count: usize, running: bool) {
+        if !running {
+            self.list.known_files.insert(tab_id, file_count);
+            self.list.fade_from.insert(tab_id, usize::MAX);
+            return;
+        }
         match self.list.known_files.get(&tab_id).copied() {
-            None => {
-                self.list.known_files.insert(tab_id, file_count);
-                self.list.fade_from.insert(tab_id, file_count);
-            }
-            Some(old) if file_count > old && running => {
+            Some(old) if file_count > old => {
                 self.list.fade_from.insert(tab_id, old);
                 self.list.known_files.insert(tab_id, file_count);
             }
-            Some(old) if file_count != old => {
+            None => {
                 self.list.known_files.insert(tab_id, file_count);
                 self.list.fade_from.insert(tab_id, file_count);
             }
@@ -218,17 +277,21 @@ impl FindWindow {
         }
     }
 
-    fn update_compiled(&mut self, tab_id: u64, text: String, query: &navo_core::find::FindQuery) {
-        let needs_compile = self
+    fn refresh_compiled(&mut self, cx: &App) {
+        let book = self.book().read(cx);
+        let Some(tab) = book.active() else {
+            return;
+        };
+        let cache_hit = self
             .list
             .compiled
             .as_ref()
-            .is_none_or(|(id, cached, _)| *id != tab_id || *cached != text);
-        if needs_compile {
-            self.list.compiled = Compiled::new(query)
-                .ok()
-                .map(|compiled| (tab_id, text, compiled));
+            .is_some_and(|(id, cached, _)| *id == tab.id && cached == tab.text.as_str());
+        if cache_hit {
+            return;
         }
+        let compiled = Compiled::new(&tab.query).ok();
+        self.list.compiled = Some((tab.id, tab.text.clone(), compiled));
     }
 
     /// Renders the 24 px virtualized hit list, opaque sticky folder band, and vertical scrollbar.
@@ -242,49 +305,18 @@ impl FindWindow {
             return empty_list_shell(&t);
         };
 
-        let max_hits = max_folder_hits(tab);
-        let compiled = self
-            .list
-            .compiled
-            .as_ref()
-            .filter(|(id, _, _)| *id == tab.id)
-            .map(|(_, _, compiled)| compiled);
-        let ctx = RowCtx {
-            t: &t,
-            tab_id: tab.id,
-            narrow,
-            grouped: tab.mode.grouped,
-            max_folder_hits: max_hits,
-            reduce_motion,
-            fade_from: self
-                .list
-                .fade_from
-                .get(&tab.id)
-                .copied()
-                .unwrap_or(usize::MAX),
-            compiled,
-        };
-
+        let ctx = self.build_row_ctx(tab, &t, narrow, reduce_motion);
         let start = tab.scroll.top.min(tab.rows.len());
         let end = start
             .saturating_add(tab.scroll.visible.max(1))
             .min(tab.rows.len());
-        let cursor = tab.cursor;
         let rows: Vec<AnyElement> = (start..end)
-            .map(|index| self.render_row(tab, index, cursor == Some(tab.rows[index]), &ctx, cx))
+            .filter_map(|index| {
+                let row = *tab.rows.get(index)?;
+                Some(self.render_row(tab, index, row, &ctx, cx))
+            })
             .collect();
-
-        let sticky = tab
-            .mode
-            .grouped
-            .then(|| tab.scroll.band(&tab.rows, &tab.store))
-            .flatten()
-            .and_then(|folder_id| tab.store.folder(folder_id).map(|view| (folder_id, view)))
-            .map(|(folder_id, folder)| {
-                sticky_band(folder_id, folder.path, folder.hits, max_hits, &t)
-            });
-
-        let measure = measure_viewport(self.list.scroll.clone(), cx.entity_id());
+        let sticky = build_sticky_band(tab, &t);
 
         div()
             .id("find-results-list")
@@ -300,7 +332,7 @@ impl FindWindow {
             .on_scroll(cx.listener(|view, event: &ScrollEvent, _, cx| {
                 view.on_list_wheel(event, cx);
             }))
-            .child(measure)
+            .child(measure_viewport(self.list.scroll.clone(), cx.entity_id()))
             .child(div().flex().flex_col().w_full().children(rows))
             .children(sticky)
             .child(
@@ -311,20 +343,50 @@ impl FindWindow {
             .into_any_element()
     }
 
+    fn build_row_ctx<'a>(
+        &'a self,
+        tab: &FindTab,
+        t: &'a Theme,
+        narrow: bool,
+        reduce_motion: bool,
+    ) -> RowCtx<'a> {
+        let compiled = self
+            .list
+            .compiled
+            .as_ref()
+            .filter(|(id, _, _)| *id == tab.id)
+            .and_then(|(_, _, compiled)| compiled.as_ref());
+        RowCtx {
+            t,
+            tab_id: tab.id,
+            narrow,
+            grouped: tab.mode.grouped,
+            max_folder_hits: tab.store.max_folder_hits(),
+            reduce_motion,
+            fade_from: self
+                .list
+                .fade_from
+                .get(&tab.id)
+                .copied()
+                .unwrap_or(usize::MAX),
+            compiled,
+        }
+    }
+
     fn render_row(
         &self,
         tab: &FindTab,
         index: usize,
-        is_cursor: bool,
+        row: Row,
         ctx: &RowCtx<'_>,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let row = tab.rows[index];
+        let is_cursor = tab.cursor == Some(row);
         let (label, content, fade_id) = match row {
             Row::Folder(folder_id) => render_folder(tab, folder_id, ctx),
             Row::File(file_id) => render_file(tab, file_id, ctx),
             Row::Line { file, nth } => render_line(tab, file, nth, ctx),
-            Row::More { file, hidden } => self.render_more(file, hidden, ctx, cx),
+            Row::More { file, hidden } => self.render_more(tab, file, hidden, ctx, cx),
         };
         let bg = if is_cursor {
             ctx.t.colors.selection
@@ -362,11 +424,15 @@ impl FindWindow {
 
     fn render_more(
         &self,
+        tab: &FindTab,
         file: u32,
         hidden: u32,
         ctx: &RowCtx<'_>,
         cx: &Context<Self>,
     ) -> (SharedString, AnyElement, Option<u32>) {
+        if tab.expanded.contains(&file) {
+            return render_not_stored(file, hidden, ctx.t);
+        }
         let label: SharedString = t!("find-row-more", count = hidden).into();
         let el = div()
             .id(("find-more-row", file as usize))
@@ -387,19 +453,6 @@ impl FindWindow {
             .into_any_element();
         (label, el, None)
     }
-}
-
-fn empty_list_shell(t: &Theme) -> AnyElement {
-    div()
-        .id("find-results-list")
-        .role(Role::List)
-        .aria_label(t!("find-results-list-label"))
-        .test_support()
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .bg(t.colors.background)
-        .into_any_element()
 }
 
 fn show_scrollbar(handle: &ByteScroll, top: usize, visible: usize, total: usize) {
@@ -427,17 +480,21 @@ fn measure_viewport(scroll: ByteScroll, entity: gpui_kit::EntityId) -> impl Into
     .size_full()
 }
 
-fn wheel_notches(delta: ScrollDelta) -> i32 {
-    let raw = match delta {
-        ScrollDelta::Lines(lines) => -lines.y,
-        ScrollDelta::Pixels(pixels) => -(f32::from(pixels.y) / (ROW_HEIGHT * 3.0)),
-    };
+fn line_notches(raw: f32) -> i32 {
     if raw > 0.0 {
         raw.ceil() as i32
     } else if raw < 0.0 {
         raw.floor() as i32
     } else {
         0
+    }
+}
+
+fn shift_top(top: usize, rows: isize, max_top: usize) -> usize {
+    if rows >= 0 {
+        top.saturating_add(rows as usize).min(max_top)
+    } else {
+        top.saturating_sub(rows.unsigned_abs()).min(max_top)
     }
 }
 

@@ -35,6 +35,7 @@ find-summary-lines = Lines
 find-summary-keep = Keep
 find-results-list-label = Search results
 find-row-more = +{ $count } more
+find-row-not-stored = +{ $count } not stored
 find-root-folder = .
 find-state-empty-title = No hits
 find-state-empty-remove-filter = Remove { $token }

@@ -75,11 +75,22 @@ impl FindWindow {
 
     /// Drops unreachable `in:` roots from the active tab's query and re-runs the remaining roots.
     fn search_remaining_roots(&mut self, cx: &mut Context<Self>) {
+        let can_search = self
+            .book()
+            .read(cx)
+            .active()
+            .is_some_and(has_reachable_roots);
+        if !can_search {
+            return;
+        }
         let walk = self.walk(cx);
         self.book().update(cx, |book, cx| {
             let Some(tab) = book.active_mut() else {
                 return;
             };
+            if !has_reachable_roots(tab) {
+                return;
+            }
             let mut next = tab.query.clone();
             next.within
                 .retain(|within| !is_unreachable_within(within, &tab.base, &tab.unreachable));
@@ -125,20 +136,20 @@ impl FindWindow {
         let heading = t!("find-state-unreachable-title", count = count);
         let paths = format_unreachable_list(&tab.unreachable);
         let summary = format!("{heading}: {paths}");
-        let action = Button::new("find-state-search-rest", t!("find-state-search-rest"))
-            .variant(ButtonVariant::Primary)
-            .on_click(cx.listener(|view, _, _, cx| view.search_remaining_roots(cx)));
-        Some(
-            notice_frame(
-                "find-state-unreachable",
-                Role::Alert,
-                &summary,
-                t.colors.warn,
-                t,
-            )
-            .child(action)
-            .into_any_element(),
-        )
+        let mut frame = notice_frame(
+            "find-state-unreachable",
+            Role::Alert,
+            &summary,
+            t.colors.warn,
+            t,
+        );
+        if has_reachable_roots(tab) {
+            let action = Button::new("find-state-search-rest", t!("find-state-search-rest"))
+                .variant(ButtonVariant::Primary)
+                .on_click(cx.listener(|view, _, _, cx| view.search_remaining_roots(cx)));
+            frame = frame.child(action);
+        }
+        Some(frame.into_any_element())
     }
 
     fn skipped_banner(&self, tab: &FindTab, t: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
@@ -184,23 +195,6 @@ impl FindWindow {
             .map(pick_empty_fix)
             .unwrap_or(EmptyFix::EditQuery);
 
-        let button = match fix {
-            EmptyFix::RemoveFilter { index, label } => Button::new(
-                "find-state-empty-fix",
-                t!("find-state-empty-remove-filter", token = label.as_str()),
-            )
-            .variant(ButtonVariant::Secondary)
-            .on_click(cx.listener(move |view, _, _, cx| view.remove_token(index, cx))),
-            EmptyFix::ShowLines => {
-                Button::new("find-state-empty-fix", t!("find-state-empty-show-lines"))
-                    .variant(ButtonVariant::Secondary)
-                    .on_click(cx.listener(|view, _, _, cx| view.toggle_lines(cx)))
-            }
-            EmptyFix::EditQuery => Button::new("find-state-empty-fix", t!("find-state-empty-edit"))
-                .variant(ButtonVariant::Secondary)
-                .on_click(cx.listener(|view, _, window, cx| view.start_edit(window, cx))),
-        };
-
         div()
             .id("find-state-empty")
             .role(Role::Status)
@@ -223,8 +217,27 @@ impl FindWindow {
                     .text_color(t.colors.muted)
                     .child(title),
             )
-            .child(button)
+            .child(self.empty_fix_button(fix, cx))
             .into_any_element()
+    }
+
+    fn empty_fix_button(&self, fix: EmptyFix, cx: &Context<Self>) -> Button {
+        match fix {
+            EmptyFix::RemoveFilter { index, label } => Button::new(
+                "find-state-empty-fix",
+                t!("find-state-empty-remove-filter", token = label.as_str()),
+            )
+            .variant(ButtonVariant::Secondary)
+            .on_click(cx.listener(move |view, _, _, cx| view.remove_token(index, cx))),
+            EmptyFix::ShowLines => {
+                Button::new("find-state-empty-fix", t!("find-state-empty-show-lines"))
+                    .variant(ButtonVariant::Secondary)
+                    .on_click(cx.listener(|view, _, _, cx| view.toggle_lines(cx)))
+            }
+            EmptyFix::EditQuery => Button::new("find-state-empty-fix", t!("find-state-empty-edit"))
+                .variant(ButtonVariant::Secondary)
+                .on_click(cx.listener(|view, _, window, cx| view.start_edit(window, cx))),
+        }
     }
 }
 
@@ -334,6 +347,15 @@ fn format_unreachable_list(roots: &[UnreachableRoot]) -> String {
         .map(UnreachableRoot::label)
         .collect();
     shown.join(", ")
+}
+
+fn has_reachable_roots(tab: &FindTab) -> bool {
+    !tab.query.within.is_empty()
+        && tab
+            .query
+            .within
+            .iter()
+            .any(|within| !is_unreachable_within(within, &tab.base, &tab.unreachable))
 }
 
 fn is_unreachable_within(

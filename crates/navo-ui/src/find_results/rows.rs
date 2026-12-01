@@ -137,7 +137,7 @@ fn push_file(out: &mut Vec<Row>, store: &HitStore, file: u32, lines: bool, is_ex
         return;
     };
     let shown = if is_expanded {
-        view.lines().count()
+        view.lines().count().min(usize::from(u16::MAX))
     } else {
         view.lines().take(LINES_PER_FILE).count()
     };

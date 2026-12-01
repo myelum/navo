@@ -397,3 +397,142 @@ fn live_poll_drains_batches_every_16ms_and_keeps_cursor_identity_stable(cx: &mut
         assert_eq!(tab.cursor, Some(Row::File(0)));
     });
 }
+
+#[gpui_kit::test]
+fn pixel_wheel_accumulates_smoothly_without_jumping_three_rows_per_event(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let id = rig.add_tab(cx, "needle");
+    let files: Vec<FoundFile> = (0..12)
+        .map(|idx| {
+            make_file(
+                &format!("alpha/f{idx}.rs"),
+                100,
+                None,
+                &["needle 1", "needle 2"],
+            )
+        })
+        .collect();
+    rig.push_files(cx, id, files);
+    let find = rig.open_find(cx);
+    cx.simulate_window_resize(find, size(px(520.), px(300.)));
+    cx.run_until_parked();
+
+    // Two 10 px pixel-delta events total 20 px (< 24 px row height): top must stay 0.
+    for _ in 0..2 {
+        cx.update_window(find, |_, window, cx| {
+            window.scroll(
+                "find-results-list",
+                ScrollDelta::Pixels(point(px(0.), px(-10.))),
+                cx,
+            );
+        })
+        .expect("find window");
+        cx.run_until_parked();
+    }
+    let top_after_20px = rig.view.read_with(cx, |view, cx| {
+        view.find.book().read(cx).tab(id).expect("tab").scroll.top
+    });
+    assert_eq!(top_after_20px, 0);
+
+    // A third 10 px event reaches 30 px (>= 24 px): advances by exactly 1 whole row.
+    cx.update_window(find, |_, window, cx| {
+        window.scroll(
+            "find-results-list",
+            ScrollDelta::Pixels(point(px(0.), px(-10.))),
+            cx,
+        );
+    })
+    .expect("find window");
+    cx.run_until_parked();
+    let top_after_30px = rig.view.read_with(cx, |view, cx| {
+        view.find.book().read(cx).tab(id).expect("tab").scroll.top
+    });
+    assert_eq!(top_after_30px, 1);
+}
+
+#[gpui_kit::test]
+fn expanding_file_with_unstored_hits_replaces_dead_more_button_with_status(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx);
+    let id = rig.add_tab(cx, "needle");
+    let mut capped = make_file(
+        "src/big.rs",
+        1024,
+        None,
+        &["needle 1", "needle 2", "needle 3", "needle 4"],
+    );
+    capped.hits.total = 10;
+    rig.push_files(cx, id, vec![capped]);
+    let find = rig.open_find(cx);
+
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        let more = window.find(("find-more-row", 0usize));
+        assert_eq!(more.role(), Some(Role::Button));
+        assert_eq!(more.label(), Some("+7 more"));
+        window.click(("find-more-row", 0usize), cx);
+    })
+    .expect("find window");
+    cx.run_until_parked();
+
+    cx.update_window(find, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("find-more-row", 0usize)).is_none());
+        let status = window.find(("find-not-stored-row", 0usize));
+        assert_eq!(status.role(), Some(Role::Status));
+        assert_eq!(status.label(), Some("+6 not stored"));
+    })
+    .expect("find window");
+}
+
+#[gpui_kit::test]
+fn scrollbar_drag_fraction_agrees_with_max_top_not_total_len(cx: &mut TestAppContext) {
+    use gpui_kit::base::ScrollbarHandle as _;
+
+    let rig = rig(cx);
+    let id = rig.add_tab(cx, "needle");
+    let files: Vec<FoundFile> = (0..10)
+        .map(|idx| make_file(&format!("src/f{idx}.rs"), 10, None, &["needle 1"]))
+        .collect();
+    rig.push_files(cx, id, files);
+    let find = rig.open_find(cx);
+    cx.simulate_window_resize(find, size(px(520.), px(340.)));
+    cx.run_until_parked();
+
+    // Render once so ByteScroll measures viewport and sets content height.
+    cx.update_window(find, |_, window, cx| window.render_frame(cx))
+        .expect("find window");
+
+    // Drag scrollbar handle to 50% of travel.
+    let (visible, total) = rig.view.read_with(cx, |view, cx| {
+        let book = view.find.book().read(cx);
+        let tab = book.tab(id).expect("tab");
+        (tab.scroll.visible, tab.rows.len())
+    });
+    let max_top = total.saturating_sub(visible);
+    assert!(
+        max_top >= 4,
+        "need scrollable list: visible={visible}, total={total}"
+    );
+
+    let find_view = rig
+        .view
+        .read_with(cx, |view, _| view.find.view().cloned())
+        .expect("find view");
+    find_view.update(cx, |view, cx| {
+        let travel = f32::from(view.list_scroll_handle().content_size().height)
+            - f32::from(view.list_scroll_handle().viewport_bounds().size.height);
+        view.list_scroll_handle()
+            .set_offset(point(px(0.), px(-travel * 0.5)));
+        cx.notify();
+    });
+    cx.update_window(find, |_, window, cx| window.render_frame(cx))
+        .expect("find window");
+
+    let top = rig.view.read_with(cx, |view, cx| {
+        view.find.book().read(cx).tab(id).expect("tab").scroll.top
+    });
+    let expected = crate::find_results::scroll::Scroll::snap(0.5, max_top + 1);
+    assert_eq!(top, expected);
+}
