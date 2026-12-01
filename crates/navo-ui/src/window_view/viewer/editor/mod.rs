@@ -4,6 +4,7 @@ mod drafts;
 mod find;
 mod lines;
 pub(super) mod lint;
+mod lsp;
 mod marking;
 mod ops;
 mod overlay;
@@ -126,6 +127,7 @@ pub(super) struct EditorView {
     split: Option<Split>,
     lint: Lint,
     diff: diff::EditorDiff,
+    lsp: lsp::EditorLsp,
     drafts: drafts::EditorDrafts,
     cursor_cache: CursorCache,
     occurrences: Option<ops::OccurrenceSession>,
@@ -269,6 +271,7 @@ impl EditorView {
             split,
             lint,
             diff,
+            lsp: lsp::EditorLsp::default(),
             drafts: drafts::EditorDrafts::default(),
             cursor_cache: CursorCache::default(),
             occurrences: None,
@@ -277,6 +280,7 @@ impl EditorView {
         attach_memory(&mut view, link, cx);
         view.lint_later(std::time::Duration::ZERO, cx);
         view.load_draft_on_open(cx);
+        view.start_lsp(cx);
         view
     }
 
@@ -377,6 +381,7 @@ impl EditorView {
         self.preview_edited(cx);
         self.lint_edited(cx);
         self.diff_edited(cx);
+        self.lsp_edited(cx);
         self.draft_edited(cx);
         cx.notify();
     }

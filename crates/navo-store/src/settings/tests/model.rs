@@ -143,6 +143,37 @@ fn a_chosen_editor_round_trips_through_toml() {
 }
 
 #[test]
+fn editor_lsp_is_off_by_default_and_round_trips_per_extension() {
+    assert!(Settings::default().editor.lsp.is_empty());
+    assert!(Settings::default().editor.lsp_for_extension("rs").is_none());
+
+    let toml = concat!(
+        "[editor.lsp.rs]\n",
+        "enabled = true\n",
+        "command = \"/usr/bin/rust-analyzer\"\n",
+        "args = [\"--log-file\", \"/tmp/ra.log\"]\n",
+        "language-id = \"rust\"\n",
+        "\n",
+        "[editor.lsp.py]\n",
+        "enabled = false\n",
+        "command = \"/usr/bin/pylsp\"\n",
+    );
+    let (parsed, unknown) = crate::parse_settings(toml).unwrap();
+    assert!(unknown.is_empty(), "{unknown:?}");
+    let rs = parsed.editor.lsp_for_extension(".RS").expect("enabled rs");
+    assert_eq!(rs.command, "/usr/bin/rust-analyzer");
+    assert_eq!(rs.args, ["--log-file", "/tmp/ra.log"]);
+    assert_eq!(rs.language_id.as_deref(), Some("rust"));
+    assert!(parsed.editor.lsp_for_extension("py").is_none());
+    assert!(parsed.editor.lsp_for_extension("go").is_none());
+
+    let serialized = crate::settings_to_toml(&parsed);
+    let (back, unknown_back) = crate::parse_settings(&serialized).unwrap();
+    assert!(unknown_back.is_empty(), "{unknown_back:?}");
+    assert_eq!(back.editor.lsp, parsed.editor.lsp);
+}
+
+#[test]
 fn the_automotive_view_starts_simple_with_every_rich_part_off() {
     let view = Settings::default().automotive.view;
     assert_eq!(view.preset, crate::ViewPreset::Simple);

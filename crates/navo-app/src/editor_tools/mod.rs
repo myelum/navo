@@ -8,7 +8,7 @@ use std::time::Duration;
 use navo_store::{Editor, EditorToolCommand};
 use navo_structured::lint::Diagnostic;
 
-mod guard;
+pub(crate) mod guard;
 mod parse;
 #[cfg(test)]
 mod parse_tests;

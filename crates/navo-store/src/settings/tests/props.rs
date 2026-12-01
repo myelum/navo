@@ -236,15 +236,29 @@ fn editor() -> impl Strategy<Value = Editor> {
         option::of(editor_tool_command()),
     )
         .prop_map(|(lint, format)| EditorTools { lint, format });
+    let lsp_server = (
+        any::<bool>(),
+        TEXT,
+        proptest::collection::vec(TEXT, 0..3),
+        option::of(TEXT),
+    )
+        .prop_map(|(enabled, command, args, language_id)| LspServerConfig {
+            enabled,
+            command,
+            args,
+            language_id,
+        });
     (
         option::of(TEXT),
         proptest::collection::vec(folder, 0..3),
         btree_map(ext, tools_entry, 0..3),
+        btree_map("[a-z]{1,6}", lsp_server, 0..3),
     )
-        .prop_map(|(path, trusted_folders, tools)| Editor {
+        .prop_map(|(path, trusted_folders, tools, lsp)| Editor {
             path,
             trusted_folders,
             tools,
+            lsp,
         })
 }
 

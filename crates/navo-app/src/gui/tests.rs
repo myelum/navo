@@ -203,6 +203,7 @@ fn settings_read_is_marked_after_loading_finishes() {
             git: std::sync::Arc::new(|_| {}),
             auto_updates: std::sync::Arc::new(|_, _| {}),
             terminal: std::sync::Arc::new(|_| {}),
+            lsp: std::sync::Arc::new(|_| {}),
         },
     );
     let at = crate::metrics::all()

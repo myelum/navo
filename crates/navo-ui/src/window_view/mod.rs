@@ -192,6 +192,10 @@ pub use viewer::{
     IndexRun, Key, Kind, Kinds, Load, Loaded, MemoryLink, Paged, PagedKind, PagedView, Reopen,
     Save, SaveError, Saved, SharedSource, Slot, Sniff, ViewerBody, ViewerKind,
 };
+pub use viewer::{
+    DiagnosticsSink, LspDiagnostic, LspHover, LspLocation, LspOpen, LspPosition, LspRange,
+    LspSession, LspSeverity, OpenLsp, no_lsp,
+};
 pub use viewer::{ExifEntry, IMAGE_LIMIT, ImageView, MenuEntry, Picture, ReadBytes, decode_image};
 pub use viewer::{FileBytes, FileBytesBar, FilePart, Legend, RegionHead, UsageBar, UsageLine};
 pub use viewer::{MemoryStrip, StripData, StripEvent, StripItem, StripLabel, StripStep};

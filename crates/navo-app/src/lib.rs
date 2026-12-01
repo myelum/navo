@@ -38,6 +38,7 @@ mod jobs;
 mod keymap;
 mod launch;
 mod logging;
+mod lsp;
 mod metrics;
 mod migration;
 mod pdf_helper;

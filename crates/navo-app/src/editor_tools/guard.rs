@@ -37,7 +37,7 @@ const SHELLS: [&str; 18] = [
 const SCRIPT_EXTENSIONS: [&str; 4] = ["bat", "cmd", "ps1", "vbs"];
 
 /// Returns the canonical exe path to spawn, or the reason it is refused.
-pub(super) fn checked_exe(exe: &Path, edited_file: &Path) -> Result<PathBuf, ToolError> {
+pub(crate) fn checked_exe(exe: &Path, edited_file: &Path) -> Result<PathBuf, ToolError> {
     if !exe.is_absolute() {
         return Err(ToolError::NotAbsolute);
     }
@@ -153,7 +153,7 @@ pub(super) fn is_allowed_extension(path: &Path, windows: bool) -> bool {
 /// The nearest canonical ancestor of the edited file that holds `.git`, else the file's folder.
 /// Fails with `FolderUnresolved` when the folder cannot be canonicalised: a raw path would not
 /// match the canonical exe, so the repo check would pass without checking anything.
-fn repo_root(edited_file: &Path) -> Result<PathBuf, ToolError> {
+pub(crate) fn repo_root(edited_file: &Path) -> Result<PathBuf, ToolError> {
     let folder = canonical_edited_dir(edited_file)?;
     Ok(folder
         .ancestors()

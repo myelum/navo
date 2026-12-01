@@ -32,8 +32,8 @@ pub use navo_compare::settings::{
 };
 
 pub use editor::{
-    Editor, EditorToolCommand, EditorTools, MAX_EDITOR_TOOLS, MAX_TOOL_ARG_LEN, MAX_TOOL_ARGS,
-    MAX_TOOL_TIMEOUT_MS, MAX_TRUSTED_FOLDERS, MIN_TOOL_TIMEOUT_MS, ToolOutputFormat,
+    Editor, EditorToolCommand, EditorTools, LspServerConfig, MAX_EDITOR_TOOLS, MAX_TOOL_ARG_LEN,
+    MAX_TOOL_ARGS, MAX_TOOL_TIMEOUT_MS, MAX_TRUSTED_FOLDERS, MIN_TOOL_TIMEOUT_MS, ToolOutputFormat,
 };
 pub use git::{GitEngine, GitSettings};
 pub use layout::{

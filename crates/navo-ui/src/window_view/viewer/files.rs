@@ -12,6 +12,7 @@ use navo_fs::archive::ArchiveListing;
 pub use navo_fs::{HexFileStamp, HexSaveError};
 pub use navo_store::{DraftRecord, DraftSaveOutcome};
 
+use super::lsp::{OpenLsp, no_lsp};
 use super::pdf::{OpenPdf, no_pdf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +163,7 @@ pub struct FileHooks {
     pub bytes: ReadBytes,
     pub range: ReadRange,
     pub pdf: OpenPdf,
+    pub lsp: OpenLsp,
 }
 
 impl FileHooks {
@@ -226,6 +228,7 @@ impl FileHooks {
             bytes: Arc::new(|_, _| Err("Files cannot be opened here.".to_owned())),
             range: Arc::new(|_, _, _| Err("Files cannot be opened here.".to_owned())),
             pdf: no_pdf(),
+            lsp: no_lsp(),
         }
     }
 }

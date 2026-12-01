@@ -30,7 +30,7 @@ use crate::startup::{
 };
 use crate::updater::service::Updater;
 use crate::{
-    app_menu, button_bar, clipboard, contrast, drives, editor, files, keymap, launch, metrics,
+    app_menu, button_bar, clipboard, contrast, drives, editor, files, keymap, launch, lsp, metrics,
     settings, shell_menu, terminal, user_commands,
 };
 
@@ -150,7 +150,7 @@ pub(crate) fn open(mut launch: Launch) {
     let home = home_location(|name| std::env::var(name).ok());
     let state = session_state(dirs.as_ref(), &home, launch.panes, &launch.splash);
     let local = local_provider(launch.trace.as_ref());
-    let services = profile_services(
+    let mut services = profile_services(
         (dirs.as_ref(), launch.store.journal.clone()),
         &home,
         launch.experimental_retention,
@@ -169,6 +169,8 @@ pub(crate) fn open(mut launch: Launch) {
     );
     let updater = crate::updater::launch(dirs.as_ref());
     let live_terminal = terminal::LiveTerminal::default();
+    let live_lsp = lsp::LiveLsp::default();
+    services.files.lsp = live_lsp.open_hook();
     let follow = settings::Follow {
         remember: remember.clone(),
         git: {
@@ -187,6 +189,10 @@ pub(crate) fn open(mut launch: Launch) {
         terminal: {
             let live_terminal = live_terminal.clone();
             Arc::new(move |values| live_terminal.apply(values))
+        },
+        lsp: {
+            let live_lsp = live_lsp.clone();
+            Arc::new(move |editor| live_lsp.apply(editor))
         },
     };
     let (mut settings, _settings_watch) =

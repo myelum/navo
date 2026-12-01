@@ -17,6 +17,7 @@ mod keys_bar;
 mod kinds;
 mod language;
 mod lister;
+mod lsp;
 mod map;
 mod markdown;
 mod mdf;
@@ -76,6 +77,10 @@ pub(in crate::window_view) use keys::{
     Back, BackspaceKey, KeepViewDefault, ResetView, ToggleSoftWrap,
 };
 pub use kinds::{Declined, EDIT_LIMIT, Kind, Kinds, Load, Loaded, Slot, Sniff, ViewerKind};
+pub use lsp::{
+    DiagnosticsSink, LspDiagnostic, LspHover, LspLocation, LspOpen, LspPosition, LspRange,
+    LspSession, LspSeverity, OpenLsp, no_lsp,
+};
 pub use menu::viewer_menu;
 pub use paged::{PagedKind, PagedView};
 pub use pdf::{OpenPdf, PdfLook, PdfPages, PdfStart, PdfView};

@@ -1,5 +1,6 @@
 //! Editor settings stored under `[editor]` in `navo.toml`, including per-extension
-//! allowlisted CLI lint/format tools (`[editor.tools.<ext>]`) and trusted folders.
+//! allowlisted CLI lint/format tools (`[editor.tools.<ext>]`), opt-in LSP servers
+//! (`[editor.lsp.<ext>]`), and trusted folders.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +27,19 @@ pub const MAX_TOOL_TIMEOUT_MS: u64 = 60_000;
 /// Maximum byte length allowed for a file extension key under `[editor.tools.<ext>]`.
 const MAX_EXTENSION_LEN: usize = 32;
 
+/// One opt-in language server configured under `[editor.lsp.<ext>]` in `navo.toml`.
+/// Disabled by default (`enabled = false`); Navo spawns no server unless explicitly enabled.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct LspServerConfig {
+    pub enabled: bool,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_id: Option<String>,
+}
+
 /// Editor settings stored under `[editor]` in `navo.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -45,6 +59,9 @@ pub struct Editor {
         deserialize_with = "deserialize_tools_map"
     )]
     pub tools: BTreeMap<String, EditorTools>,
+    /// Opt-in per-extension stdio language servers (`[editor.lsp.<ext>]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lsp: BTreeMap<String, LspServerConfig>,
 }
 
 impl Editor {
@@ -62,6 +79,22 @@ impl Editor {
         self.tools
             .iter()
             .find_map(|(key, value)| key.eq_ignore_ascii_case(ext).then_some(value))
+    }
+
+    /// Returns the enabled LSP server config for `extension` (case-insensitive, ignoring a
+    /// leading `.`), or `None` when not configured, disabled, or missing a command.
+    #[must_use]
+    pub fn lsp_for_extension(&self, extension: &str) -> Option<&LspServerConfig> {
+        let ext = extension.trim_start_matches('.').trim();
+        if ext.is_empty() {
+            return None;
+        }
+        let config = self
+            .lsp
+            .iter()
+            .find(|(key, _)| key.trim_start_matches('.').eq_ignore_ascii_case(ext))
+            .map(|(_, config)| config)?;
+        (config.enabled && !config.command.trim().is_empty()).then_some(config)
     }
 }
 

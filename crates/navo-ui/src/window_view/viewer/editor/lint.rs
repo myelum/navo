@@ -19,10 +19,13 @@ use crate::window_view::viewer::kinds::extension;
 /// Quiet time after the last edit before the text is linted again.
 const LINT_AFTER: Duration = Duration::from_millis(200);
 
-/// The lint state of one editor: the file's lint kind, the last counts and the pending run.
+/// The lint state of one editor: the file's lint kind, cached marks from built-in lint and
+/// opt-in LSP, their combined counts and the pending lint run.
 #[derive(Default)]
 pub(super) struct Lint {
     kind: Option<LintKind>,
+    lint_marks: Vec<Marked>,
+    lsp_marks: Vec<Marked>,
     errors: usize,
     warnings: usize,
     task: Option<Task<()>>,
@@ -100,19 +103,14 @@ pub(in crate::window_view::viewer) fn positions(text: &str, offsets: &[usize]) -
     found
 }
 
-/// Converts lint problems over `text` into widget diagnostics plus (errors, warnings) counts.
-fn marked(text: &str, found: Vec<Diagnostic>) -> (Vec<Marked>, (usize, usize)) {
-    let errors = found
-        .iter()
-        .filter(|problem| problem.severity == Severity::Error)
-        .count();
-    let warnings = found.len() - errors;
+/// Converts lint problems over `text` into widget diagnostics.
+fn marked(text: &str, found: Vec<Diagnostic>) -> Vec<Marked> {
     let offsets: Vec<usize> = found
         .iter()
         .flat_map(|problem| [problem.range.start, problem.range.end])
         .collect();
     let points = positions(text, &offsets);
-    let marks = found
+    found
         .into_iter()
         .zip(points.as_chunks::<2>().0)
         .map(|(problem, [start, end])| {
@@ -122,8 +120,21 @@ fn marked(text: &str, found: Vec<Diagnostic>) -> (Vec<Marked>, (usize, usize)) {
             };
             Marked::new(*start..*end, problem.message).with_severity(severity)
         })
-        .collect();
-    (marks, (errors, warnings))
+        .collect()
+}
+
+/// Counts `(errors, warnings)` across all active editor diagnostics.
+fn count_marks(lint_marks: &[Marked], lsp_marks: &[Marked]) -> (usize, usize) {
+    let mut errors = 0usize;
+    let mut warnings = 0usize;
+    for mark in lint_marks.iter().chain(lsp_marks.iter()) {
+        match mark.severity {
+            DiagnosticSeverity::Error => errors += 1,
+            DiagnosticSeverity::Warning => warnings += 1,
+            DiagnosticSeverity::Info | DiagnosticSeverity::Hint => {}
+        }
+    }
+    (errors, warnings)
 }
 
 impl EditorView {
@@ -156,22 +167,37 @@ impl EditorView {
         self.lint_later(LINT_AFTER, cx);
     }
 
+    /// Replaces the opt-in LSP diagnostics and refreshes the widget's diagnostic set.
+    pub(super) fn set_lsp_diagnostics(&mut self, marks: Vec<Marked>, cx: &mut Context<Self>) {
+        self.lint.lsp_marks = marks;
+        self.apply_diagnostics(cx);
+    }
+
     /// Writes a lint result into the widget unless the text changed since `revision` (stale run).
-    fn show_lint(
-        &mut self,
-        revision: u64,
-        (marks, (errors, warnings)): (Vec<Marked>, (usize, usize)),
-        cx: &mut Context<Self>,
-    ) {
+    fn show_lint(&mut self, revision: u64, marks: Vec<Marked>, cx: &mut Context<Self>) {
         if revision != self.revision {
             return;
         }
-        (self.lint.errors, self.lint.warnings) = (errors, warnings);
+        self.lint.lint_marks = marks;
+        self.apply_diagnostics(cx);
+    }
+
+    /// Publishes the combined built-in lint and opt-in LSP diagnostics to the editor widget.
+    fn apply_diagnostics(&mut self, cx: &mut Context<Self>) {
+        (self.lint.errors, self.lint.warnings) =
+            count_marks(&self.lint.lint_marks, &self.lint.lsp_marks);
+        let combined: Vec<Marked> = self
+            .lint
+            .lint_marks
+            .iter()
+            .chain(self.lint.lsp_marks.iter())
+            .cloned()
+            .collect();
         self.editor.update(cx, |state, cx| {
             let text = state.text().clone();
             if let Some(set) = state.diagnostics_mut() {
                 set.reset(&text);
-                set.extend(marks);
+                set.extend(combined);
             }
             cx.notify();
         });

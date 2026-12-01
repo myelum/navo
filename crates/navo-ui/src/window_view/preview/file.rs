@@ -55,6 +55,7 @@ pub(super) fn read_only(hooks: &FileHooks) -> FileHooks {
         }),
         delete_draft: Arc::new(|_| {}),
         remember: Arc::new(|_| {}),
+        lsp: super::super::viewer::no_lsp(),
         ..hooks.clone()
     }
 }

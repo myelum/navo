@@ -9,6 +9,7 @@ mod editor_diff;
 mod editor_drafts;
 mod editor_filter;
 mod editor_find;
+mod editor_lsp;
 mod editor_outline;
 mod editor_save;
 pub(in crate::window_view::viewer) mod elf_rich;
