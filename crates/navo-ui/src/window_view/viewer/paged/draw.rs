@@ -4,6 +4,7 @@ use gpui_kit::base::{ObservedElement, Scrollbar, ScrollbarMode, TestSupportExt};
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::theme::Theme as KitTheme;
 use gpui_kit::{Role, ScrollEvent, Stateful, canvas};
+use navo_l10n::tr;
 
 use super::PagedView;
 use super::moves::Move;
@@ -150,6 +151,20 @@ impl PagedView {
                 .text_color(t.colors.mark)
                 .child(SharedString::from(error.to_owned()))
                 .into_any_element(),
+            Shown::Text(lines)
+                if lines.is_empty() && screen.missing == 0 && self.log_tools.is_filtered() =>
+            {
+                let message = tr("log-tools-empty");
+                div()
+                    .id("log-filter-empty")
+                    .role(Role::Status)
+                    .aria_label(message.clone())
+                    .test_support()
+                    .p(t.spacing.xxl)
+                    .text_color(t.colors.muted)
+                    .child(SharedString::from(message))
+                    .into_any_element()
+            }
             _ => div()
                 .flex()
                 .flex_col()

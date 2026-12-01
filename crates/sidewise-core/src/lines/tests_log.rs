@@ -39,6 +39,33 @@ fn skips_words_that_match_no_level_whole() {
 }
 
 #[test]
+fn detects_log_levels_across_plain_kv_and_jsonl_lines() {
+    assert_eq!(
+        detect_log_level("2026-12-01 10:00:00 ERROR disk full"),
+        Some(LogLevel::Error)
+    );
+    assert_eq!(detect_log_level("[WARN] slow query"), Some(LogLevel::Warn));
+    assert_eq!(
+        detect_log_level("2026-12-01T10:00:00Z info: started"),
+        Some(LogLevel::Info)
+    );
+    assert_eq!(
+        detect_log_level("ts=1 level=debug msg=\"cache miss\""),
+        Some(LogLevel::Debug)
+    );
+    assert_eq!(
+        detect_log_level(r#"{"ts":"2026-12-01T10:00:00Z","level":"trace","msg":"ping"}"#),
+        Some(LogLevel::Trace)
+    );
+    assert_eq!(
+        detect_log_level(r#"{"severity": "FATAL", "msg": "oom"}"#),
+        Some(LogLevel::Error)
+    );
+    assert_eq!(detect_log_level(r#"{"msg":"no error occurred"}"#), None);
+    assert_eq!(detect_log_level("plain text info without sep"), None);
+}
+
+#[test]
 fn single_quotes_need_a_boundary_and_a_close() {
     assert_eq!(
         lex_spans("don't stop 'now'"),

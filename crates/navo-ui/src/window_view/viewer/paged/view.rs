@@ -198,6 +198,7 @@ impl PagedView {
             )
             .children(self.find.bar.as_ref().map(|bar| self.bar_view(t, bar, cx)))
             .children(self.inspector_button(cx))
+            .children(self.log_tools_button(cx))
             .when(self.kind == PagedKind::Text, |row| row.child(view_button()))
     }
 
@@ -343,6 +344,7 @@ impl Render for PagedView {
             .size_full()
             .bg(t.colors.surface)
             .child(self.header(&t, window, cx))
+            .children(self.log_bar(&t, cx))
             .child(self.body(&t, &screen, cx).children(drawer))
             .children(panel)
     }

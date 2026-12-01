@@ -123,11 +123,13 @@ mod tests {
             index_rev: 0,
             source_rev: key.0,
             lexer_rev: key.1,
+            filter_rev: 0,
         };
         let with = PageInputs {
             moves,
             index: None,
             lexer: lexing(cache, key),
+            filter: None,
         };
         fill_page(text.as_bytes(), want, with)
     }

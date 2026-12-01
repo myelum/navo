@@ -129,6 +129,8 @@ impl PagedView {
             cx.notify();
         } else if self.find.bar.is_some() {
             self.close_bar(window, cx);
+        } else if self.blur_log_input(window, cx) {
+            cx.notify();
         } else {
             cx.propagate();
         }

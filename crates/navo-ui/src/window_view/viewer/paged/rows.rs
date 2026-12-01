@@ -6,6 +6,7 @@ use sidewise_kit::languages::lines::Span;
 
 use super::PagedView;
 use super::lines::{HexLine, PagedKind, Screen, TextLine, hex_lines, text_lines};
+use super::log_filter::{LogFilter, apply_filtered_moves, filtered_text_lines};
 use super::moves::{Frame, Move, apply_moves};
 use super::syntax::timing::FillTiming;
 use super::syntax::{PageInputs, fill_page};
@@ -19,6 +20,7 @@ pub(super) struct Want {
     pub index_rev: u64,
     pub source_rev: u64,
     pub lexer_rev: u64,
+    pub filter_rev: u64,
 }
 
 impl Want {
@@ -36,6 +38,7 @@ pub(super) enum Drawn {
 struct Filled {
     want: Want,
     drawn: Result<Drawn, String>,
+    filtered: bool,
     timing: FillTiming,
 }
 
@@ -43,6 +46,7 @@ pub(super) struct FillResult {
     pub top: u64,
     pub note: Option<String>,
     pub drawn: Result<Drawn, String>,
+    pub filtered: bool,
     pub fill_us: u64,
     pub lex_us: u64,
 }
@@ -135,7 +139,9 @@ impl RowCache {
 
     pub(super) fn screen(&self, want: Want, len: u64) -> Screenful<'_> {
         let Some(filled) = self.filled.as_ref().filter(|filled| {
-            filled.want.kind == want.kind && filled.want.source_rev == want.source_rev
+            filled.want.kind == want.kind
+                && filled.want.source_rev == want.source_rev
+                && filled.want.filter_rev == want.filter_rev
         }) else {
             return empty(want, len);
         };
@@ -157,13 +163,20 @@ impl RowCache {
                 .map(|rows| (Shown::Text(rows.lines), rows.missing, rows.end)),
         };
         match found {
-            Some((shown, missing, end)) => Screenful {
-                shown,
-                missing,
-                end,
-                colours: filled.want.lexer_rev == want.lexer_rev,
-                timing: Some(filled.timing.clone()),
-            },
+            Some((shown, missing, end)) => {
+                let missing = if filled.filtered && same_top && filled.want.count >= want.count {
+                    0
+                } else {
+                    missing
+                };
+                Screenful {
+                    shown,
+                    missing,
+                    end,
+                    colours: filled.want.lexer_rev == want.lexer_rev,
+                    timing: Some(filled.timing.clone()),
+                }
+            }
             None if same_top => empty(want, 0),
             None => empty(want, len),
         }
@@ -175,6 +188,7 @@ pub(super) fn fill<S: ByteSource + ?Sized>(
     want: Want,
     moves: &[Move],
     index: Option<&LineIndex>,
+    filter: Option<&LogFilter>,
 ) -> FillResult {
     let frame = Frame {
         source,
@@ -182,6 +196,20 @@ pub(super) fn fill<S: ByteSource + ?Sized>(
         count: want.count as u64,
         index,
     };
+    if want.kind == PagedKind::Text
+        && let Some(filter) = filter
+    {
+        let (top, note) = apply_filtered_moves(&frame, want.top, moves, filter);
+        let drawn = filtered_text_lines(source, top, want.count, index, filter).map(Drawn::Text);
+        return FillResult {
+            top,
+            note,
+            drawn,
+            filtered: true,
+            fill_us: 0,
+            lex_us: 0,
+        };
+    }
     let (top, note) = apply_moves(&frame, want.top, moves);
     let drawn = match want.kind {
         PagedKind::Hex => hex_lines(source, top, want.count).map(Drawn::Hex),
@@ -191,6 +219,7 @@ pub(super) fn fill<S: ByteSource + ?Sized>(
         top,
         note,
         drawn,
+        filtered: false,
         fill_us: 0,
         lex_us: 0,
     }
@@ -205,6 +234,7 @@ impl PagedView {
             index_rev: self.index_rev,
             source_rev: self.source_rev,
             lexer_rev: self.syntax.rev,
+            filter_rev: self.log_tools.rev,
         }
     }
 
@@ -226,6 +256,7 @@ impl PagedView {
         let source = self.source.clone();
         let index = self.index.clone();
         let lexer = self.syntax.lexing(want.key());
+        let filter = self.log_tools.active_filter();
         let (moves, through) = self.moves.send();
         self.cache.fills += 1;
         self.cache.pending = Some(cx.spawn(async move |this, cx| {
@@ -235,6 +266,7 @@ impl PagedView {
                         moves: &moves,
                         index: index.as_deref(),
                         lexer,
+                        filter: filter.as_deref(),
                     };
                     fill_page(&*source, want, with)
                 })
@@ -271,6 +303,7 @@ impl PagedView {
         self.cache.filled = Some(Filled {
             want,
             drawn: filled.drawn,
+            filtered: filled.filtered,
             timing,
         });
         self.request_rows(cx);

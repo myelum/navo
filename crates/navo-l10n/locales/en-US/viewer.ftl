@@ -415,3 +415,21 @@ table-sql-result = { $count ->
    *[other] { $count } rows
 }
 table-sql-result-capped = First { $count } rows
+
+log-tools-button = Log tools
+log-tools-tooltip = Filter log levels and lines
+log-tools-include-label = Include
+log-tools-include-placeholder = Include regex…
+log-tools-exclude-label = Exclude
+log-tools-exclude-placeholder = Exclude regex…
+log-tools-clear = Clear
+log-tools-level-on = { $level } shown
+log-tools-level-off = { $level } hidden
+log-tools-matched = { $count ->
+    [one] 1 line
+   *[other] { $shown } lines
+}
+log-tools-matching = { $shown }+ lines…
+log-tools-regex-invalid = Invalid filter: { $error }
+log-tools-regex-too-complex = Filter pattern is too complex
+log-tools-empty = No lines match the current filter.

@@ -10,6 +10,8 @@ mod inspect_scan;
 mod inspector;
 mod jobs;
 use sidewise_ui::window_view::viewer::paged::lines;
+mod log_bar;
+mod log_filter;
 mod marking;
 mod moves;
 use sidewise_ui::window_view::viewer::paged::row_view;
@@ -43,6 +45,7 @@ use find::{BarKind, FindState};
 use follow::Follower;
 use inspector::HexInspector;
 use jobs::{IndexDone, IndexMessage};
+use log_bar::LogToolsState;
 use moves::{Move, MoveQueue};
 use rows::RowCache;
 pub(crate) use scroll::ByteScroll;
@@ -87,6 +90,7 @@ pub struct PagedView {
     marking: Marking,
     line_numbers: bool,
     follower: Follower,
+    log_tools: LogToolsState,
     overview: Overview,
     previews: HashMap<u64, FoundRow>,
     preview_job: Option<Task<()>>,
@@ -141,6 +145,7 @@ impl PagedView {
             index_job: None,
             find: FindState::default(),
             follower: Follower::default(),
+            log_tools: LogToolsState::default(),
             overview: Overview::default(),
             previews: HashMap::new(),
             preview_job: None,
@@ -316,6 +321,7 @@ impl PagedView {
     }
 
     fn user_move(&mut self, to: Move, cx: &mut Context<Self>) {
+        self.log_tools.user_scrolled();
         self.follow_moved(to);
         self.find.anchor = None;
         self.queue_move(to, cx);
@@ -384,6 +390,9 @@ impl PagedView {
         }
         let appended_to = (self.is_following() && !rewritten).then_some(len);
         source_changed(self, appended_to, cx);
+        if self.log_tools.is_filtered() {
+            self.restart_filter_count(cx);
+        }
         if self.top >= len {
             self.queue_move(Move::Offset(len), cx);
         } else {

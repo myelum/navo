@@ -4,9 +4,156 @@
 //! the lexer carries a skip mode to the next whitespace (D7: under-colouring is allowed).
 use super::log_shapes::shape;
 use super::log_words::{
-    CLASS, DOUBLE, OPENER, PLAIN, SINGLE, is_word, level, number_end, run_end, word_end,
+    CLASS, DOUBLE, OPENER, PLAIN, SINGLE, is_word, level, level_kind, number_end, run_end, word_end,
 };
 use super::{LineState, MAX_SPANS, Span};
+
+/// Maximum prefix of a log line scanned for severity classification.
+const DETECT_PREFIX: usize = 2048;
+
+/// Severity level recognised on a log line for filtering and level chips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LogLevel {
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LogLevel {
+    /// All five log levels in severity order.
+    pub const ALL: [Self; 5] = [
+        Self::Error,
+        Self::Warn,
+        Self::Info,
+        Self::Debug,
+        Self::Trace,
+    ];
+
+    /// Bitmask with every log level enabled.
+    pub const ALL_MASK: u8 = 0b0001_1111;
+
+    /// Short uppercase label shown on level filter chips.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Error => "ERROR",
+            Self::Warn => "WARN",
+            Self::Info => "INFO",
+            Self::Debug => "DEBUG",
+            Self::Trace => "TRACE",
+        }
+    }
+
+    /// Single-bit mask for compact level filter sets.
+    #[must_use]
+    pub const fn bit(self) -> u8 {
+        match self {
+            Self::Error => 1 << 0,
+            Self::Warn => 1 << 1,
+            Self::Info => 1 << 2,
+            Self::Debug => 1 << 3,
+            Self::Trace => 1 << 4,
+        }
+    }
+
+    /// Syntax role paired with this level in the Log lexer.
+    pub(super) const fn role(self) -> &'static str {
+        match self {
+            Self::Error => "title",
+            Self::Warn => "keyword",
+            Self::Info => "function",
+            Self::Debug | Self::Trace => "comment.doc",
+        }
+    }
+}
+
+/// Detects the primary severity level of a log or JSONL line, or `None` when unclassified.
+#[must_use]
+pub fn detect_log_level(line: &str) -> Option<LogLevel> {
+    let mut end = line.len().min(DETECT_PREFIX);
+    while end > 0 && !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    let slice = &line[..end];
+    let bytes = slice.as_bytes();
+    let mut at = 0;
+    let mut expect_value = false;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if byte == b'"' {
+            let (word, after) = scan_quoted(slice, at);
+            if expect_value {
+                expect_value = false;
+                if let Some(found) = level_kind(word, None, true) {
+                    return Some(found);
+                }
+            } else if is_level_key(word) && has_kv_sep(bytes, after) {
+                expect_value = true;
+            }
+            at = after;
+            continue;
+        }
+        if is_word(byte) {
+            let run = run_end(bytes, at);
+            let word_stop = word_end(bytes, run);
+            let word = &slice[at..word_stop];
+            if expect_value {
+                expect_value = false;
+                if let Some(found) = level_kind(word, bytes.get(word_stop).copied(), true) {
+                    return Some(found);
+                }
+            } else if is_level_key(word) && bytes.get(word_stop) == Some(&b'=') {
+                expect_value = true;
+            } else if let Some(found) = level_kind(word, bytes.get(word_stop).copied(), false) {
+                return Some(found);
+            }
+            at = word_stop;
+            continue;
+        }
+        if expect_value && !matches!(byte, b':' | b'=' | b' ' | b'\t') {
+            expect_value = false;
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Reads the unescaped content of a double-quoted token starting at `open` and the index past it.
+fn scan_quoted(slice: &str, open: usize) -> (&str, usize) {
+    let bytes = slice.as_bytes();
+    let mut at = open + 1;
+    let mut escaped = false;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        if escaped {
+            escaped = false;
+        } else if byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            return (&slice[open + 1..at], at + 1);
+        }
+        at += 1;
+    }
+    (&slice[open + 1..], bytes.len())
+}
+
+/// Returns true when `key` names a structured log severity field.
+fn is_level_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("level")
+        || key.eq_ignore_ascii_case("lvl")
+        || key.eq_ignore_ascii_case("severity")
+        || key.eq_ignore_ascii_case("log_level")
+}
+
+/// Returns true when `bytes[at..]` begins with optional spaces followed by `:` or `=`.
+fn has_kv_sep(bytes: &[u8], mut at: usize) -> bool {
+    while bytes.get(at).is_some_and(|&b| b == b' ' || b == b'\t') {
+        at += 1;
+    }
+    matches!(bytes.get(at), Some(b':' | b'='))
+}
 
 const MODE_MASK: u32 = 0xff;
 const NORMAL: u32 = 0;

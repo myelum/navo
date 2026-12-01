@@ -217,6 +217,7 @@ mod tests {
             index_rev: 0,
             source_rev: 0,
             lexer_rev: 0,
+            filter_rev: 0,
         };
         match fill_page(
             bytes,
@@ -229,6 +230,7 @@ mod tests {
                     cache: Arc::default(),
                     key: (0, 0),
                 }),
+                filter: None,
             },
         )
         .drawn

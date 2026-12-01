@@ -127,43 +127,57 @@ fn boundary(bytes: &[u8], at: usize) -> bool {
     bytes.get(at).is_none_or(|&b| !is_word(b))
 }
 
+use super::log::LogLevel;
+
 /// Returns the D5 role of a whole level word, or None when it stays plain.
 pub(super) fn level(word: &str, next: Option<u8>) -> Option<&'static str> {
+    level_kind(word, next, false).map(LogLevel::role)
+}
+
+/// Classifies a whole level word into a `LogLevel`, or None when it is not a level token.
+pub(super) fn level_kind(
+    word: &str,
+    next: Option<u8>,
+    allow_plain_lower: bool,
+) -> Option<LogLevel> {
     if !(3..=9).contains(&word.len()) {
         return None;
     }
     if word.as_bytes()[0].is_ascii_uppercase()
-        && let Some(role) = upper_role(word)
+        && let Some(kind) = upper_level(word)
     {
-        return Some(role);
+        return Some(kind);
     }
-    if matches!(next, Some(b':' | b']' | b'|')) && is_lower_or_capitalised(word) {
-        return lower_role(word);
+    if (allow_plain_lower || matches!(next, Some(b':' | b']' | b'|')))
+        && is_lower_or_capitalised(word)
+    {
+        return lower_level(word);
     }
     None
 }
 
-/// Returns the role of an upper-case level word.
-fn upper_role(word: &str) -> Option<&'static str> {
+/// Classifies an all-upper-case level word.
+fn upper_level(word: &str) -> Option<LogLevel> {
     match word {
         "ERROR" | "ERR" | "FATAL" | "CRITICAL" | "CRIT" | "FAIL" | "FAILED" | "FAILURE"
-        | "PANIC" | "EXCEPTION" => Some("title"),
-        "WARN" | "WARNING" => Some("keyword"),
-        "INFO" | "NOTICE" => Some("function"),
-        "DEBUG" | "TRACE" | "VERBOSE" | "DBG" => Some("comment.doc"),
+        | "PANIC" | "EXCEPTION" => Some(LogLevel::Error),
+        "WARN" | "WARNING" => Some(LogLevel::Warn),
+        "INFO" | "NOTICE" => Some(LogLevel::Info),
+        "DEBUG" | "DBG" => Some(LogLevel::Debug),
+        "TRACE" | "VERBOSE" => Some(LogLevel::Trace),
         _ => None,
     }
 }
 
-/// Returns the role of a lower-case or Capitalised level word.
-fn lower_role(word: &str) -> Option<&'static str> {
+/// Classifies a lower-case or Capitalised level word.
+fn lower_level(word: &str) -> Option<LogLevel> {
     let mut upper = [0u8; 16];
     let bytes = word.as_bytes();
     for (slot, byte) in upper.iter_mut().zip(bytes) {
         *slot = byte.to_ascii_uppercase();
     }
     let upper = std::str::from_utf8(&upper[..bytes.len()]).ok()?;
-    upper_role(upper)
+    upper_level(upper)
 }
 
 /// Returns true for an all-lower-case word or one with a single leading capital.

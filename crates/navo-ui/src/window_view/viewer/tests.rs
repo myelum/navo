@@ -32,6 +32,7 @@ mod kind;
 mod language;
 mod language_picker;
 mod lister;
+mod log_tools;
 pub(in crate::window_view::viewer) mod map_rich;
 mod map_view;
 mod markdown;

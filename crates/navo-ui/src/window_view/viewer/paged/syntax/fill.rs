@@ -7,6 +7,7 @@ use navo_core::paging::{ByteSource, LineIndex};
 use sidewise_kit::languages::lines::{LineLexer, LineState};
 
 use super::super::lines::{TextLine, starts_line};
+use super::super::log_filter::LogFilter;
 use super::super::moves::Move;
 use super::super::rows::{Drawn, FillResult, Want, fill};
 use super::state::{CacheKey, StateCache};
@@ -47,6 +48,7 @@ pub(in crate::window_view::viewer::paged) struct PageInputs<'a> {
     pub moves: &'a [Move],
     pub index: Option<&'a LineIndex>,
     pub lexer: Option<Lexing>,
+    pub filter: Option<&'a LogFilter>,
 }
 
 /// Reads a page like `fill` and, for a text page with a lexer, colours its rows.
@@ -62,12 +64,21 @@ pub(in crate::window_view::viewer::paged) fn fill_page<S: ByteSource + ?Sized>(
     with: PageInputs<'_>,
 ) -> FillResult {
     let began = Instant::now();
-    let mut filled = fill(source, want, with.moves, with.index);
+    let mut filled = fill(source, want, with.moves, with.index, with.filter);
     filled.fill_us = micros(began);
     let lexed = Instant::now();
-    if let (Some(with), Ok(Drawn::Text(screen))) = (with.lexer, &mut filled.drawn) {
-        let Lexing { lexer, cache, key } = &with;
-        if let Some((from, start)) = start_at(source, &with, filled.top, &screen.lines) {
+    if let (Some(lexing), Ok(Drawn::Text(screen))) = (with.lexer, &mut filled.drawn) {
+        let Lexing { lexer, cache, key } = &lexing;
+        if filled.filtered {
+            if lexer.line_local() {
+                lex_page(
+                    &**lexer,
+                    &mut screen.lines,
+                    LineState::default(),
+                    source.len(),
+                );
+            }
+        } else if let Some((from, start)) = start_at(source, &lexing, filled.top, &screen.lines) {
             let page = lex_page(&**lexer, &mut screen.lines[from..], start, source.len());
             let mut cache = lock(cache);
             for (offset, state) in page.starts.into_iter().chain([page.end]) {

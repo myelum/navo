@@ -6,6 +6,8 @@ mod log_shapes;
 mod log_words;
 mod markup;
 
+pub use log::{LogLevel, detect_log_level};
+
 use std::ops::Range;
 pub type Span = (Range<usize>, &'static str);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
