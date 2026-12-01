@@ -433,3 +433,5 @@ log-tools-matching = { $shown }+ lines…
 log-tools-regex-invalid = Invalid filter: { $error }
 log-tools-regex-too-complex = Filter pattern is too complex
 log-tools-empty = No lines match the current filter.
+log-tools-delta = Δt
+log-tools-delta-tooltip = Show time delta between visible lines

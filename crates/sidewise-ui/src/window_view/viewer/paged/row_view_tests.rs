@@ -28,6 +28,8 @@ fn runs(is_hit: bool, is_contrast: bool, syntax: bool) -> usize {
         numbers: false,
         layout: TextLayout::default(),
         syntax: syntax.then(HighlightTheme::default_dark),
+        delta_width: 0,
+        deltas: Vec::new(),
     };
     let line = TextLine {
         start: 0,

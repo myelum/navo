@@ -3,10 +3,12 @@
 mod json;
 mod log;
 mod log_shapes;
+mod log_time;
 mod log_words;
 mod markup;
 
 pub use log::{LogLevel, detect_log_level};
+pub use log_time::{LogTimestamp, delta_ns, format_log_delta, line_deltas, parse_log_timestamp};
 
 use std::ops::Range;
 pub type Span = (Range<usize>, &'static str);
@@ -317,3 +319,6 @@ mod tests_log_split;
 
 #[cfg(test)]
 mod tests_log_shapes;
+
+#[cfg(test)]
+mod tests_log_time;

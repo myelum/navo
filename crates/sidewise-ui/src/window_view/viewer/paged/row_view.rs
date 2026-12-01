@@ -38,6 +38,23 @@ pub struct RowLook<'a> {
     pub line_ends: bool,
 }
 
+/// Visual emphasis for a visible-row timestamp delta annotation.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeltaTone {
+    Normal,
+    Slow,
+    Backwards,
+}
+
+/// Formatted timestamp delta rendered beside one visible text row.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowDelta {
+    pub text: String,
+    pub tone: DeltaTone,
+}
+
 #[doc(hidden)]
 pub struct TextLook {
     pub digits: usize,
@@ -45,6 +62,8 @@ pub struct TextLook {
     pub numbers: bool,
     pub layout: TextLayout,
     pub syntax: Option<Arc<HighlightTheme>>,
+    pub delta_width: usize,
+    pub deltas: Vec<Option<RowDelta>>,
 }
 
 impl RowLook<'_> {
@@ -341,6 +360,24 @@ fn row_highlights(
     (shown, runs)
 }
 
+/// Renders the right-aligned monospace timestamp delta cell for row `index`.
+fn delta_cell(look: &RowLook<'_>, text: &TextLook, index: usize) -> ObservedElement<Stateful<Div>> {
+    let delta = text.deltas.get(index).and_then(Option::as_ref);
+    let shown = delta.map_or("", |item| item.text.as_str());
+    let color = match delta.map(|item| item.tone) {
+        Some(DeltaTone::Slow) => look.t.colors.warn,
+        Some(DeltaTone::Backwards) => look.t.colors.mark,
+        Some(DeltaTone::Normal) | None => look.t.colors.muted,
+    };
+    div()
+        .id(("paged-delta", index))
+        .aria_label(shown.to_owned())
+        .test_support()
+        .flex_none()
+        .text_color(color)
+        .child(format!("{shown:>width$}", width = text.delta_width))
+}
+
 #[doc(hidden)]
 pub fn text_row(look: &RowLook<'_>, text: &TextLook, index: usize, line: &TextLine) -> AnyElement {
     let number = line
@@ -375,6 +412,9 @@ pub fn text_row(look: &RowLook<'_>, text: &TextLook, index: usize, line: &TextLi
                     .text_color(look.t.colors.muted)
                     .child(format!("{number:>width$}", width = text.digits)),
             )
+        })
+        .when(text.delta_width > 0, |row| {
+            row.child(delta_cell(look, text, index))
         })
         .child(
             div()

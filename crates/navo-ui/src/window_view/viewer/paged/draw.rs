@@ -5,10 +5,14 @@ use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::theme::Theme as KitTheme;
 use gpui_kit::{Role, ScrollEvent, Stateful, canvas};
 use navo_l10n::tr;
+use sidewise_kit::languages::lines::{format_log_delta, line_deltas};
 
 use super::PagedView;
+use super::lines::TextLine;
 use super::moves::Move;
-use super::row_view::{HexCursor, RowLook, TextLook, hex_row, missing_row, text_row};
+use super::row_view::{
+    DeltaTone, HexCursor, RowDelta, RowLook, TextLook, hex_row, missing_row, text_row,
+};
 use super::rows::{Screenful, Shown};
 use super::spans::Painted;
 use crate::prelude::*;
@@ -16,6 +20,40 @@ use crate::tokens::Theme;
 use crate::window_view::viewer::search::overview::{StripLook, TickScale};
 
 const MIN_DIGITS: usize = 4;
+const MIN_DELTA_WIDTH: usize = 7;
+const SLOW_DELTA_NS: i128 = 1_000_000_000;
+
+/// Computes formatted inter-line timestamp deltas and column width for the visible rows.
+pub(super) fn visible_deltas(lines: &[TextLine], enabled: bool) -> (usize, Vec<Option<RowDelta>>) {
+    if !enabled {
+        return (0, Vec::new());
+    }
+    let deltas: Vec<Option<RowDelta>> = line_deltas(lines.iter().map(|line| line.text.as_str()))
+        .into_iter()
+        .map(|diff| {
+            let diff = diff?;
+            let tone = if diff < 0 {
+                DeltaTone::Backwards
+            } else if diff >= SLOW_DELTA_NS {
+                DeltaTone::Slow
+            } else {
+                DeltaTone::Normal
+            };
+            Some(RowDelta {
+                text: format_log_delta(diff),
+                tone,
+            })
+        })
+        .collect();
+    let width = deltas
+        .iter()
+        .flatten()
+        .map(|item| item.text.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(MIN_DELTA_WIDTH);
+    (width, deltas)
+}
 
 struct ScreenMarks {
     marks: Vec<(std::ops::Range<u64>, u8)>,
@@ -69,12 +107,15 @@ impl PagedView {
                 .map(|(index, line)| hex_row(&look, index, line, cursor))
                 .collect(),
             Shown::Text(lines) => {
+                let (delta_width, deltas) = visible_deltas(lines, self.log_tools.show_deltas);
                 let text = TextLook {
                     digits: self.digits(),
                     shift: self.shift,
                     numbers: self.line_numbers,
                     layout: self.source.layout(),
                     syntax,
+                    delta_width,
+                    deltas,
                 };
                 lines
                     .iter()

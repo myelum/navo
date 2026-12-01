@@ -41,6 +41,7 @@ pub(super) enum FilterCountMessage {
 pub(super) struct LogToolsState {
     pub open: bool,
     pub levels: u8,
+    pub show_deltas: bool,
     include_input: Option<Entity<TextFieldState>>,
     exclude_input: Option<Entity<TextFieldState>>,
     _subs: Vec<Subscription>,
@@ -57,6 +58,7 @@ impl Default for LogToolsState {
         Self {
             open: false,
             levels: LogLevel::ALL_MASK,
+            show_deltas: false,
             include_input: None,
             exclude_input: None,
             _subs: Vec::new(),
@@ -288,6 +290,12 @@ impl PagedView {
         self.rebuild_log_filter(cx);
     }
 
+    /// Toggles the inter-line timestamp delta column on visible log rows.
+    pub(super) fn toggle_log_deltas(&mut self, cx: &mut Context<Self>) {
+        self.log_tools.show_deltas = !self.log_tools.show_deltas;
+        cx.notify();
+    }
+
     /// Resets all level chips and clears include/exclude regex filters.
     pub(super) fn clear_log_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.log_tools.levels = LogLevel::ALL_MASK;
@@ -391,6 +399,11 @@ impl PagedView {
             )
         });
         let has_active = self.log_tools.is_filtered() || self.log_tools.error.is_some();
+        let delta_variant = if self.log_tools.show_deltas {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Ghost
+        };
         let row = div()
             .id("paged-log-bar")
             .test_support()
@@ -404,6 +417,12 @@ impl PagedView {
             .border_color(t.colors.line)
             .bg(t.colors.rail)
             .children(chips)
+            .child(
+                Button::new("log-delta-toggle", tr("log-tools-delta"))
+                    .variant(delta_variant)
+                    .tooltip(tr("log-tools-delta-tooltip"))
+                    .on_click(cx.listener(|view, _, _, cx| view.toggle_log_deltas(cx))),
+            )
             .when_some(self.log_tools.include_input.as_ref(), |row, input| {
                 row.child(
                     div()

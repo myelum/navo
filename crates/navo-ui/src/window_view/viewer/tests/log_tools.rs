@@ -144,3 +144,42 @@ fn filtering_to_zero_matches_shows_the_empty_state_and_scrolling_works_on_large_
     assert_eq!(label(cx, window, ("paged-line", 0)), "50");
     assert_eq!(text_of(cx, window, "log-filter-count"), "80 lines");
 }
+
+fn has_delta(cx: &mut TestAppContext, window: AnyWindowHandle, row: usize) -> bool {
+    redraw(cx, window);
+    cx.update_window(window, |_, window, _| {
+        window.try_find(("paged-delta", row)).is_some()
+    })
+    .expect("window")
+}
+
+#[gpui_kit::test]
+fn time_delta_column_annotates_visible_rows_and_recomputes_when_filtered(cx: &mut TestAppContext) {
+    let (window, view) = paged_window(cx, Setup::huge(SAMPLE_LOG.as_bytes().to_vec()));
+    click(cx, window, &view, "paged-log-tools");
+    assert!(!has_delta(cx, window, 0));
+
+    click(cx, window, &view, "log-delta-toggle");
+    assert_eq!(label(cx, window, ("paged-delta", 0)), "");
+    assert_eq!(label(cx, window, ("paged-delta", 1)), "+1.25s");
+    assert_eq!(label(cx, window, ("paged-delta", 2)), "+1.25s");
+    assert_eq!(label(cx, window, ("paged-delta", 3)), "+500ms");
+    assert_eq!(label(cx, window, ("paged-delta", 4)), "+100ms");
+    assert_eq!(label(cx, window, ("paged-delta", 5)), "+900ms");
+
+    // Filtering down to ERROR lines recomputes the delta between the two visible ERROR lines (10:00:03 -> 10:00:04).
+    for chip in [
+        "log-level-warn",
+        "log-level-info",
+        "log-level-debug",
+        "log-level-trace",
+    ] {
+        click(cx, window, &view, chip);
+    }
+    assert_eq!(label(cx, window, ("paged-delta", 0)), "");
+    assert_eq!(label(cx, window, ("paged-delta", 1)), "+1s");
+
+    // Toggling off hides the delta column again.
+    click(cx, window, &view, "log-delta-toggle");
+    assert!(!has_delta(cx, window, 0));
+}
