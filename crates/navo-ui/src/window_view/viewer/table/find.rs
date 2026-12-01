@@ -42,7 +42,7 @@ impl TableView {
     pub(super) fn find_keys(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(|view, _: &OpenFind, window, cx| open_find(view, window, cx)))
             .on_action(cx.listener(|view, _: &Back, window, cx| {
-                if !close_find(view, window, cx) {
+                if !close_find(view, window, cx) && !view.blur_sql(window, cx) {
                     cx.propagate();
                 }
             }))

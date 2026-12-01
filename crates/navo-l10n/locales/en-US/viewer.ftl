@@ -397,3 +397,21 @@ table-stats-computing = Computing column stats…
 table-stats-sampled = Loaded rows
 table-stats-capped = { $count }+
 table-stats-summary = { $column } · Count { $count } · Nulls { $nulls } · Distinct { $distinct } · Min { $min } · Max { $max }
+table-mode-sqlite = SQLite
+table-mode-xlsx = XLSX
+table-mode-ods = ODS
+table-source-local-only = Only local files can open as structured tables.
+table-source-loading = Loading sheet…
+table-source-empty = No tables or sheets in this file.
+table-source-sheets = Sheets
+table-source-capped = Showing { $shown } of { $total } rows
+table-sql-label = SQL
+table-sql-placeholder = SELECT * FROM … (read-only)
+table-sql-run = Run
+table-sql-reset = Reset
+table-sql-running = Running query…
+table-sql-result = { $count ->
+    [one] 1 row
+   *[other] { $count } rows
+}
+table-sql-result-capped = First { $count } rows

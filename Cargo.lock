@@ -6763,6 +6763,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "resvg 0.49.0",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.11.1",

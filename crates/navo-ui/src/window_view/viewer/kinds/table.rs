@@ -1,13 +1,85 @@
+use std::sync::Arc;
+
+use navo_l10n::tr;
 use navo_structured::SMALL_LIMIT;
-use navo_structured::table::{Table, first_record, header_of, parse_table, sniff as dialect_of};
+use navo_structured::table::{
+    SpreadsheetTableSource, SqliteTableSource, Table, TablePage, first_record, header_of,
+    parse_table, sniff as dialect_of,
+};
 
 use super::{Load, Loaded, Slot, Sniff, ViewerKind, named};
 use crate::prelude::*;
 use crate::window_view::viewer::body::{Attach, ViewerBody};
-use crate::window_view::viewer::table::{TableBody, TableFile, TableLoad};
+use crate::window_view::viewer::table::{
+    SOURCE_ROW_CAP, SourceTable, TableBody, TableFile, TableLoad, TableSourceKind,
+};
 
 const TABLE: u8 = 70;
+const STRUCTURED_TABLE: u8 = 80;
 const SNIFF_BYTES: usize = 64 * 1024;
+const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+const ZIP_LOCAL_MAGIC: &[u8; 4] = b"PK\x03\x04";
+const ZIP_EMPTY_MAGIC: &[u8; 4] = b"PK\x05\x06";
+
+fn is_sqlite(sniff: &Sniff<'_>) -> bool {
+    sniff.head.starts_with(SQLITE_MAGIC)
+}
+
+fn is_spreadsheet(sniff: &Sniff<'_>) -> bool {
+    named(sniff.name, &["xlsx", "xlsm", "xlam", "ods"])
+        && (sniff.head.starts_with(ZIP_LOCAL_MAGIC) || sniff.head.starts_with(ZIP_EMPTY_MAGIC))
+}
+
+fn load_sqlite(load: Load<'_>) -> Result<Loaded, String> {
+    let path =
+        (load.hooks.local_path)(load.location).ok_or_else(|| tr("table-source-local-only"))?;
+    load.ensure_open()?;
+    let source = SqliteTableSource::open(&path).map_err(|err| err.to_string())?;
+    let sheets = source.sheets().to_vec();
+    let active_sheet = sheets.first().map(|info| info.name.clone());
+    let page = match active_sheet.as_deref() {
+        Some(sheet) => source
+            .read_page(sheet, 0, SOURCE_ROW_CAP)
+            .map_err(|err| err.to_string())?,
+        None => TablePage::default(),
+    };
+    Ok(Box::new(TableFile {
+        len: load.sniff.len,
+        load: TableLoad::Source(SourceTable {
+            kind: TableSourceKind::Sqlite,
+            path: Arc::new(path),
+            sheets,
+            active_sheet,
+            page,
+        }),
+    }))
+}
+
+fn load_spreadsheet(load: Load<'_>) -> Result<Loaded, String> {
+    let path =
+        (load.hooks.local_path)(load.location).ok_or_else(|| tr("table-source-local-only"))?;
+    load.ensure_open()?;
+    let mut source = SpreadsheetTableSource::open(&path).map_err(|err| err.to_string())?;
+    let format = source.format();
+    let sheets = source.sheets().to_vec();
+    let active_sheet = sheets.first().map(|info| info.name.clone());
+    let page = match active_sheet.as_deref() {
+        Some(sheet) => source
+            .read_page(sheet, 0, SOURCE_ROW_CAP)
+            .map_err(|err| err.to_string())?,
+        None => TablePage::default(),
+    };
+    Ok(Box::new(TableFile {
+        len: load.sniff.len,
+        load: TableLoad::Source(SourceTable {
+            kind: TableSourceKind::Spreadsheet(format),
+            path: Arc::new(path),
+            sheets,
+            active_sheet,
+            page,
+        }),
+    }))
+}
 
 fn big(head: &[u8]) -> TableLoad {
     let dialect = dialect_of(head);
@@ -41,7 +113,9 @@ impl ViewerKind for TableKind {
     }
 
     fn score(&self, sniff: &Sniff<'_>) -> u8 {
-        if named(sniff.name, &["csv", "tsv"]) && !sniff.looks_binary() {
+        if is_sqlite(sniff) || is_spreadsheet(sniff) {
+            STRUCTURED_TABLE
+        } else if named(sniff.name, &["csv", "tsv"]) && !sniff.looks_binary() {
             TABLE
         } else {
             0
@@ -49,6 +123,12 @@ impl ViewerKind for TableKind {
     }
 
     fn load(&self, load: Load<'_>) -> Result<Loaded, String> {
+        if is_sqlite(load.sniff) {
+            return load_sqlite(load);
+        }
+        if is_spreadsheet(load.sniff) {
+            return load_spreadsheet(load);
+        }
         let Load {
             hooks,
             location,
@@ -73,13 +153,13 @@ impl ViewerKind for TableKind {
     fn attach(
         &self,
         attach: Attach,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Result<Box<dyn ViewerBody>, String> {
         let file = attach
             .loaded
             .downcast::<TableFile>()
             .map_err(|_| "The table view got data it cannot show.".to_owned())?;
-        Ok(Box::new(TableBody::new(*file, attach.host, cx)))
+        Ok(Box::new(TableBody::new(*file, attach.host, window, cx)))
     }
 }

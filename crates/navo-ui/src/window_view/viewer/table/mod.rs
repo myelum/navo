@@ -4,6 +4,7 @@ mod footer;
 mod jobs;
 mod keys;
 mod rows;
+mod source_bar;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ use gpui_kit::{AnyView, FocusHandle};
 use navo_structured::table::{ColumnStats, Dialect, MAX_COLUMNS, SortMemo, Table, column_widths};
 
 pub(super) use keys::bind_keys;
+pub(in crate::window_view::viewer) use source_bar::{SOURCE_ROW_CAP, SourceTable, TableSourceKind};
 
 use super::background::Job;
 use super::body::{BodyKeys, Host, MenuEntry, ViewerBody};
@@ -20,12 +22,14 @@ use super::search::view_find::ViewFind;
 use crate::prelude::*;
 use crate::primitives::ListScroll;
 use rows::{Indexed, Rows};
+use source_bar::{TableSourceState, table_from_page};
 
 const WIDTH_SAMPLE: usize = 200;
 
 pub(in crate::window_view::viewer) enum TableLoad {
     Memory { table: Table, dialect: Dialect },
     Indexed { table: Table, dialect: Dialect },
+    Source(SourceTable),
 }
 
 pub(in crate::window_view::viewer) struct TableFile {
@@ -57,6 +61,7 @@ pub(in crate::window_view::viewer) struct TableView {
     sort_memo: Arc<Mutex<SortMemo>>,
     stats: HashMap<usize, ColumnStats>,
     stats_job: Option<(usize, Job)>,
+    source: Option<TableSourceState>,
     note: Option<SharedString>,
     page: usize,
     available: Option<Pixels>,
@@ -64,10 +69,23 @@ pub(in crate::window_view::viewer) struct TableView {
 }
 
 impl TableView {
-    fn new(file: TableFile, host: Host, cx: &mut Context<Self>) -> Self {
-        let (table, dialect, is_indexed) = match file.load {
-            TableLoad::Memory { table, dialect } => (table, dialect, false),
-            TableLoad::Indexed { table, dialect } => (table, dialect, true),
+    fn new(file: TableFile, host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (table, dialect, is_indexed, source) = match file.load {
+            TableLoad::Memory { table, dialect } => (table, dialect, false, None),
+            TableLoad::Indexed { table, dialect } => (table, dialect, true, None),
+            TableLoad::Source(source) => {
+                let table = table_from_page(&source.page);
+                let dialect = Dialect {
+                    delimiter: b',',
+                    has_header: true,
+                };
+                (
+                    table,
+                    dialect,
+                    false,
+                    Some(TableSourceState::new(source, window, cx)),
+                )
+            }
         };
         let sample = table.rows.get(..table.rows.len().min(WIDTH_SAMPLE));
         let widths = column_widths(&table.header, sample.unwrap_or_default(), table.columns);
@@ -102,6 +120,7 @@ impl TableView {
             sort_memo: Arc::new(Mutex::new(SortMemo::default())),
             stats: HashMap::new(),
             stats_job: None,
+            source,
             note,
             page: 1,
             available: None,
@@ -141,8 +160,13 @@ fn too_wide(widest: usize) -> SharedString {
 pub(in crate::window_view::viewer) struct TableBody(pub Entity<TableView>);
 
 impl TableBody {
-    pub(in crate::window_view::viewer) fn new(file: TableFile, host: Host, cx: &mut App) -> Self {
-        Self(cx.new(|cx| TableView::new(file, host, cx)))
+    pub(in crate::window_view::viewer) fn new(
+        file: TableFile,
+        host: Host,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self(cx.new(|cx| TableView::new(file, host, window, cx)))
     }
 }
 

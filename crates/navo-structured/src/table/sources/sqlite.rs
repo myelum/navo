@@ -54,11 +54,18 @@ pub struct SqliteTableSource {
 impl SqliteTableSource {
     /// Opens an existing SQLite database strictly read-only without mutating its bytes.
     ///
-    /// Falls back to `immutable=1` URI mode when a WAL database lives in an unwritable directory;
-    /// that fallback avoids `-shm` creation and reads checkpointed data only.
+    /// Uses `immutable=1` URI mode when no non-empty `-wal` sidecar exists so WAL-mode databases
+    /// never create `-shm` sidecars even in writable directories, and falls back to `immutable=1`
+    /// if opening an active WAL database in an unwritable directory fails.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SourceError> {
         let path = path.as_ref();
         verify_sqlite_header(path)?;
+        if !wal_sidecar_has_data(path)
+            && let Some(uri) = sqlite_immutable_uri(path)
+            && let Ok(source) = open_immutable_uri(&uri)
+        {
+            return Ok(source);
+        }
         match open_and_initialize(path) {
             Ok(source) => Ok(source),
             Err(err) if should_retry_immutable(&err) => {
@@ -231,6 +238,12 @@ fn install_read_only_authorizer(conn: &mut Connection) -> Result<(), rusqlite::E
         | AuthAction::Recursive => Authorization::Allow,
         _ => Authorization::Deny,
     }))
+}
+
+fn wal_sidecar_has_data(path: &Path) -> bool {
+    let mut wal = path.as_os_str().to_os_string();
+    wal.push("-wal");
+    std::fs::metadata(wal).is_ok_and(|meta| meta.len() > 0)
 }
 
 fn should_retry_immutable(err: &rusqlite::Error) -> bool {

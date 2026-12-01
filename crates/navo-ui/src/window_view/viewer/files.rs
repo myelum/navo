@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -135,10 +136,12 @@ pub type ReadBytes = Arc<dyn Fn(&Location, u64) -> Result<Vec<u8>, String> + Sen
 pub type ReadRange = Arc<dyn Fn(&Location, u64, usize) -> Result<Vec<u8>, String> + Send + Sync>;
 type CompanionNames =
     Arc<dyn Fn(&Location, &AtomicBool) -> Result<Vec<ProviderPath>, String> + Send + Sync>;
+pub type ResolveLocalPath = Arc<dyn Fn(&Location) -> Option<PathBuf> + Send + Sync>;
 
 #[derive(Clone)]
 pub struct FileHooks {
     pub companions: CompanionNames,
+    pub local_path: ResolveLocalPath,
     pub read: Read,
     pub read_as: ReadAs,
     pub write: Write,
@@ -188,6 +191,12 @@ impl FileHooks {
     pub fn none() -> Self {
         Self {
             companions: Arc::new(|_, _| Ok(Vec::new())),
+            local_path: Arc::new(|location| {
+                location
+                    .is_local()
+                    .then(|| navo_fs::os_path(location).ok())
+                    .flatten()
+            }),
             read: Arc::new(|_| Err("Files cannot be opened here.".to_owned())),
             read_as: Arc::new(|_, _| Err("Files cannot be opened here.".to_owned())),
             write: Arc::new(|_, _| {

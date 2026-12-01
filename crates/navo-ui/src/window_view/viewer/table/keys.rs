@@ -110,34 +110,85 @@ impl TableView {
         self.set_note(note, cx);
     }
 
+    fn guard_sql(&self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.is_sql_focused(window, cx) {
+            cx.propagate();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn keys(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        root.on_action(cx.listener(|view, _: &RowUp, _, cx| view.move_by(-1, 0, cx)))
-            .on_action(cx.listener(|view, _: &RowDown, _, cx| view.move_by(1, 0, cx)))
-            .on_action(cx.listener(|view, _: &PageUp, _, cx| {
+        root.on_action(cx.listener(|view, _: &RowUp, window, cx| {
+            if !view.guard_sql(window, cx) {
+                view.move_by(-1, 0, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &RowDown, window, cx| {
+            if !view.guard_sql(window, cx) {
+                view.move_by(1, 0, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &PageUp, window, cx| {
+            if !view.guard_sql(window, cx) {
                 view.move_by(-view.page_rows(), 0, cx);
-            }))
-            .on_action(cx.listener(|view, _: &PageDown, _, cx| {
+            }
+        }))
+        .on_action(cx.listener(|view, _: &PageDown, window, cx| {
+            if !view.guard_sql(window, cx) {
                 view.move_by(view.page_rows(), 0, cx);
-            }))
-            .on_action(cx.listener(|view, _: &GoStart, _, cx| {
+            }
+        }))
+        .on_action(cx.listener(|view, _: &GoStart, window, cx| {
+            if !view.guard_sql(window, cx) {
                 view.move_to(0, view.cursor.1, cx);
-            }))
-            .on_action(cx.listener(|view, _: &GoEnd, _, cx| {
+            }
+        }))
+        .on_action(cx.listener(|view, _: &GoEnd, window, cx| {
+            if !view.guard_sql(window, cx) {
                 view.move_to(usize::MAX, view.cursor.1, cx);
-            }))
-            .on_action(cx.listener(|view, _: &ScrollLeft, _, cx| view.move_by(0, -1, cx)))
-            .on_action(cx.listener(|view, _: &ScrollRight, _, cx| view.move_by(0, 1, cx)))
-            .on_action(cx.listener(|view, _: &CellFirst, _, cx| {
+            }
+        }))
+        .on_action(cx.listener(|view, _: &ScrollLeft, window, cx| {
+            if !view.guard_sql(window, cx) {
+                view.move_by(0, -1, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &ScrollRight, window, cx| {
+            if !view.guard_sql(window, cx) {
+                view.move_by(0, 1, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &CellFirst, window, cx| {
+            if !view.guard_sql(window, cx) {
                 view.move_to(view.cursor.0, 0, cx);
-            }))
-            .on_action(cx.listener(|view, _: &CellLast, _, cx| {
+            }
+        }))
+        .on_action(cx.listener(|view, _: &CellLast, window, cx| {
+            if !view.guard_sql(window, cx) {
                 view.move_to(view.cursor.0, usize::MAX, cx);
-            }))
-            .on_action(cx.listener(|view, _: &CopyCell, _, cx| view.copy(false, cx)))
-            .on_action(cx.listener(|view, _: &CopyRow, _, cx| view.copy(true, cx)))
-            .on_action(cx.listener(|view, _: &CopyColumn, _, cx| view.copy_column(cx)))
-            .on_action(cx.listener(|view, _: &SortColumn, _, cx| {
+            }
+        }))
+        .on_action(cx.listener(|view, _: &CopyCell, window, cx| {
+            if !view.guard_sql(window, cx) {
+                view.copy(false, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &CopyRow, window, cx| {
+            if !view.guard_sql(window, cx) {
+                view.copy(true, cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &CopyColumn, window, cx| {
+            if !view.guard_sql(window, cx) {
+                view.copy_column(cx);
+            }
+        }))
+        .on_action(cx.listener(|view, _: &SortColumn, window, cx| {
+            if !view.guard_sql(window, cx) {
                 view.sort_by(view.cursor.1, cx);
-            }))
+            }
+        }))
     }
 }

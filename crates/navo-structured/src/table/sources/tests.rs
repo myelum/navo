@@ -371,3 +371,38 @@ fn sqlite_immutable_uri_handles_unix_drive_unc_and_verbatim_paths() {
         Some("file://server/share/foo.db?mode=ro&immutable=1")
     );
 }
+
+#[test]
+fn checkpointed_wal_database_in_writable_dir_leaves_no_shm_sidecar_and_accepts_semicolon_sql() {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("wal_writable.sqlite");
+    let conn = Connection::open(&db_path).unwrap();
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode = WAL;", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(mode.to_ascii_lowercase(), "wal");
+    conn.execute_batch(
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT);
+         INSERT INTO items (id, label) VALUES (1, 'alpha'), (2, 'beta');
+         PRAGMA wal_checkpoint(TRUNCATE);",
+    )
+    .unwrap();
+    drop(conn);
+
+    let before = fs::read(&db_path).unwrap();
+    let source = SqliteTableSource::open(&db_path).unwrap();
+    let result = source
+        .query_read_only("SELECT id, label FROM items ORDER BY id;", 10)
+        .unwrap();
+    assert_eq!(result.columns, vec!["id", "label"]);
+    assert_eq!(result.rows, vec![vec!["1", "alpha"], vec!["2", "beta"]]);
+    assert!(matches!(
+        source.query_read_only("DROP TABLE items;", 10),
+        Err(SourceError::ReadOnly { .. })
+    ));
+    drop(source);
+
+    assert_eq!(before, fs::read(&db_path).unwrap());
+    assert!(!dir.path().join("wal_writable.sqlite-wal").exists());
+    assert!(!dir.path().join("wal_writable.sqlite-shm").exists());
+}

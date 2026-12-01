@@ -253,6 +253,12 @@ impl TableView {
             note.clone()
         } else if self.sorting.is_some() {
             "Sorting…".into()
+        } else if let Some(override_text) = self
+            .source
+            .as_ref()
+            .and_then(|source| source.status_override(self.rows.len()))
+        {
+            override_text
         } else if let Rows::Indexed(indexed) = &self.rows
             && indexed.index.is_none()
         {
@@ -292,9 +298,13 @@ impl TableView {
             .header
             .get(column)
             .map(|name| ("table-cell", format!("Row {} · {name}", row + 1).into()));
+        let mode = self.source.as_ref().map_or_else(
+            || delimiter_name(self.dialect.delimiter).into(),
+            |source| source.kind.mode_label(),
+        );
         HeaderParts {
             title: self.title.clone(),
-            mode: delimiter_name(self.dialect.delimiter).into(),
+            mode,
             len: self.len,
             detail,
             status: self.status(),
@@ -342,6 +352,8 @@ impl Render for TableView {
             widths: &self.widths,
             number,
         };
+        let sheets = self.sheet_bar(&t, cx);
+        let sql = self.sql_bar(&t, cx);
         let head = self.head(&frame, cx);
         let list = self.list(columns, number, cx);
         let footer = self.footer(&t);
@@ -358,6 +370,8 @@ impl Render for TableView {
             .bg(t.colors.surface)
             .text_size(t.typography.body)
             .child(header(&t, self.header_parts()))
+            .children(sheets)
+            .children(sql)
             .children(self.find.as_ref().map(|find| find_strip(&t, find)))
             .child(head)
             .child(list)
