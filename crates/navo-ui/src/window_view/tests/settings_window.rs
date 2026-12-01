@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::test::TestWindowExt;
@@ -6,16 +7,35 @@ use gpui_kit::{
 };
 
 use super::super::find_window::test_raw_handle;
-use super::super::{FindHooks, NavoWindow, RawWindowHandle, SaveReport};
-use super::{fake, open_options, options_for, settle, two_panes};
-use crate::settings::{Change, FIELDS, Field, Section, Value};
+use super::super::{
+    FindHooks, NavoWindow, OpenRequest, OpenSender, RawWindowHandle, ResidentHooks, SaveReport,
+    WindowShown, open_requests,
+};
+use super::{close_in, fake, open_options, options_for, settle, two_panes};
+use crate::settings::{Change, FIELDS, Field, Section, Value, Values};
 use crate::tokens::Density;
 
 type Saves = Arc<Mutex<Vec<Change>>>;
 type OwnerCalls = Arc<Mutex<Vec<(String, String)>>>;
+type ShownCalls = Arc<Mutex<Vec<(Option<String>, bool)>>>;
 
 fn raw_tag(handle: RawWindowHandle) -> String {
     format!("{handle:?}")
+}
+
+struct TrayResident;
+
+impl ResidentHooks for TrayResident {
+    fn apply(&self, _: &Values) {}
+    fn key_taken(&self) -> bool {
+        false
+    }
+    fn clipboard_key_taken(&self) -> bool {
+        false
+    }
+    fn has_tray(&self) -> bool {
+        true
+    }
 }
 
 struct Rig {
@@ -23,9 +43,16 @@ struct Rig {
     view: Entity<NavoWindow>,
     saves: Saves,
     owner_calls: OwnerCalls,
+    shown_calls: ShownCalls,
+    sender: Option<OpenSender>,
 }
 
-fn rig(cx: &mut TestAppContext, owner_repaired: bool) -> Rig {
+fn rig_with(
+    cx: &mut TestAppContext,
+    owner_repaired: bool,
+    shown_result: Option<bool>,
+    keep_in_tray: bool,
+) -> Rig {
     let fs = fake();
     let state = two_panes(&fs);
     let mut options = options_for(fs, state);
@@ -37,6 +64,13 @@ fn rig(cx: &mut TestAppContext, owner_repaired: bool) -> Rig {
         let values = changes.iter().fold(base.clone(), |all, one| all.with(one));
         SaveReport::saved(values)
     });
+    if keep_in_tray {
+        options.settings.values = options.settings.values.with(&Change {
+            field: Field::KeepInTray,
+            value: Value::Flag(true),
+        });
+        options.open.resident = Some(Rc::new(TrayResident));
+    }
     let owner_calls: OwnerCalls = Arc::default();
     let recorded_owners = owner_calls.clone();
     options.search.find = FindHooks {
@@ -49,6 +83,25 @@ fn rig(cx: &mut TestAppContext, owner_repaired: bool) -> Rig {
         }),
         ..FindHooks::none()
     };
+    let shown_calls: ShownCalls = Arc::default();
+    if let Some(succeeds) = shown_result {
+        let recorded_shown = shown_calls.clone();
+        let hook: WindowShown = Arc::new(move |raw, shown| {
+            recorded_shown
+                .lock()
+                .expect("shown calls")
+                .push((raw.map(raw_tag), shown));
+            succeeds
+        });
+        options.open.window_shown = Some(hook);
+    }
+    let sender = if keep_in_tray {
+        let (sender, inbox) = open_requests();
+        options.open.inbox = Some(inbox);
+        Some(sender)
+    } else {
+        None
+    };
     let (window, view) = open_options(cx, options);
     settle(cx, &view);
     Rig {
@@ -56,7 +109,13 @@ fn rig(cx: &mut TestAppContext, owner_repaired: bool) -> Rig {
         view,
         saves,
         owner_calls,
+        shown_calls,
+        sender,
     }
+}
+
+fn rig(cx: &mut TestAppContext, owner_repaired: bool) -> Rig {
+    rig_with(cx, owner_repaired, None, false)
 }
 
 fn open_settings(cx: &mut TestAppContext, rig: &Rig) {
@@ -594,5 +653,242 @@ fn clicking_value_box_opens_inline_editor_and_saves_value(cx: &mut TestAppContex
         rig.view
             .read_with(cx, |view, _| view.values.get(Field::EditorPath).clone()),
         Value::Text("nvim".into())
+    );
+}
+
+fn is_active(cx: &mut TestAppContext, handle: AnyWindowHandle) -> bool {
+    cx.update_window(handle, |_, window, _| window.is_window_active())
+        .expect("window active")
+}
+
+#[gpui_kit::test]
+fn minimise_button_hides_settings_activates_navo_and_ctrl_comma_restores_it(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig_with(cx, false, Some(true), false);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+    let tag = Some(raw_tag(test_raw_handle(handle)));
+
+    press_settings(cx, handle, "ctrl-f");
+    type_settings(cx, handle, "git");
+    assert_eq!(find_text_in(cx, handle).as_deref(), Some("git"));
+
+    VisualTestContext::from_window(rig.window, cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!is_active(cx, rig.window));
+
+    click_settings(cx, handle, "title-bar-minimize");
+
+    assert_eq!(
+        rig.shown_calls.lock().expect("shown calls").clone(),
+        vec![(tag.clone(), false)]
+    );
+    assert!(rig.view.read_with(cx, |view, _| view.settings.is_open()));
+    assert!(
+        rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden())
+    );
+    assert_eq!(cx.windows().len(), 2);
+    assert!(
+        is_active(cx, rig.window),
+        "minimising Settings must activate Navo"
+    );
+
+    VisualTestContext::from_window(handle, cx).deactivate_window();
+    cx.run_until_parked();
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+
+    assert_eq!(
+        rig.shown_calls.lock().expect("shown calls").clone(),
+        vec![(tag.clone(), false), (tag, true)]
+    );
+    assert_eq!(settings_window(&rig, cx), Some(handle));
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden())
+    );
+    assert!(
+        is_active(cx, handle),
+        "Ctrl+, must activate the restored Settings window"
+    );
+    assert_eq!(
+        find_text_in(cx, handle).as_deref(),
+        Some("git"),
+        "hiding Settings must keep the Find query"
+    );
+}
+
+#[gpui_kit::test]
+fn failed_minimise_hook_takes_fallback_marks_user_hidden_and_activates_navo(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig_with(cx, false, Some(false), false);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+    let tag = Some(raw_tag(test_raw_handle(handle)));
+
+    VisualTestContext::from_window(rig.window, cx).deactivate_window();
+    cx.run_until_parked();
+
+    click_settings(cx, handle, "title-bar-minimize");
+
+    assert_eq!(
+        rig.shown_calls.lock().expect("shown calls").clone(),
+        vec![(tag, false)]
+    );
+    assert_eq!(
+        rig.view
+            .read_with(cx, |view, _| view.settings.host.fallback_minimized()),
+        1,
+        "failed hide hook must invoke the minimise fallback"
+    );
+    assert!(
+        rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden()),
+        "fallback minimise must still set user_hidden"
+    );
+    assert!(is_active(cx, rig.window));
+    assert_eq!(cx.windows().len(), 2);
+}
+
+#[gpui_kit::test]
+fn tray_hide_and_show_follow_settings_before_navo(cx: &mut TestAppContext) {
+    let rig = rig_with(cx, false, Some(true), true);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+    let tag = Some(raw_tag(test_raw_handle(handle)));
+
+    let closed = VisualTestContext::from_window(rig.window, cx).simulate_close();
+    cx.run_until_parked();
+    assert!(!closed, "keep-in-tray hides instead of closing");
+    assert_eq!(
+        rig.shown_calls.lock().expect("shown calls").clone(),
+        vec![(tag.clone(), false), (None, false)]
+    );
+    assert!(
+        rig.view
+            .read_with(cx, |view, _| view.settings.host.follow_hidden())
+    );
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden())
+    );
+
+    assert!(
+        rig.sender
+            .as_ref()
+            .expect("inbox sender")
+            .send(OpenRequest::default())
+    );
+    settle(cx, &rig.view);
+    assert_eq!(
+        rig.shown_calls.lock().expect("shown calls").clone(),
+        vec![
+            (tag.clone(), false),
+            (None, false),
+            (tag, true),
+            (None, true)
+        ]
+    );
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.follow_hidden())
+    );
+}
+
+#[gpui_kit::test]
+fn tray_round_trip_keeps_user_hidden_settings_hidden(cx: &mut TestAppContext) {
+    let rig = rig_with(cx, false, Some(true), true);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+    let tag = Some(raw_tag(test_raw_handle(handle)));
+
+    click_settings(cx, handle, "title-bar-minimize");
+    assert!(
+        rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden())
+    );
+
+    let closed = VisualTestContext::from_window(rig.window, cx).simulate_close();
+    cx.run_until_parked();
+    assert!(!closed);
+
+    assert!(
+        rig.sender
+            .as_ref()
+            .expect("inbox sender")
+            .send(OpenRequest::default())
+    );
+    settle(cx, &rig.view);
+
+    assert_eq!(
+        rig.shown_calls.lock().expect("shown calls").clone(),
+        vec![(tag, false), (None, false), (None, true)]
+    );
+    assert!(
+        rig.view
+            .read_with(cx, |view, _| view.settings.host.is_hidden()),
+        "user_hidden must survive the tray round trip"
+    );
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.follow_hidden())
+    );
+}
+
+#[gpui_kit::test]
+fn native_close_resets_settings_panel_and_activates_navo(cx: &mut TestAppContext) {
+    let rig = rig_with(cx, false, Some(true), false);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+
+    press_settings(cx, handle, "ctrl-f");
+    type_settings(cx, handle, "git");
+    assert_eq!(find_text_in(cx, handle).as_deref(), Some("git"));
+
+    VisualTestContext::from_window(rig.window, cx).deactivate_window();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, _| window.activate_window())
+        .expect("activate settings");
+
+    let closed = VisualTestContext::from_window(handle, cx).simulate_close();
+    cx.run_until_parked();
+    assert!(closed);
+    // TestPlatform::simulate_close only invokes on_window_should_close; complete OS teardown.
+    let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!rig.view.read_with(cx, |view, _| view.settings.is_open()));
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.is_open())
+    );
+    assert!(is_active(cx, rig.window));
+
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let reopened = settings_window(&rig, cx).expect("reopened settings");
+    assert_eq!(
+        find_text_in(cx, reopened).as_deref(),
+        Some(""),
+        "native close must reset the panel"
+    );
+}
+
+#[gpui_kit::test]
+fn navo_close_closes_settings_window_first(cx: &mut TestAppContext) {
+    let rig = rig_with(cx, false, Some(true), false);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    assert!(settings_window(&rig, cx).is_some());
+    assert_eq!(cx.windows().len(), 2);
+
+    assert!(close_in(cx, rig.window, &rig.view));
+    cx.run_until_parked();
+
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!rig.view.read_with(cx, |view, _| view.settings.is_open()));
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.is_open())
     );
 }

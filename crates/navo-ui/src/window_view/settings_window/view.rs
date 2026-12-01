@@ -57,6 +57,22 @@ impl SettingsWindow {
     }
 }
 
+/// Defers hiding the Settings window until its update lease ends.
+fn defer_hide(main: WindowHandle<NavoWindow>, cx: &mut App) {
+    cx.defer(move |cx| request_hide(main, cx));
+}
+
+/// Routes a minimise request to Navo so the host hides or minimises Settings and activates Navo.
+fn request_hide(main: WindowHandle<NavoWindow>, cx: &mut App) {
+    if update_navo(&main, cx, |navo, window, cx| {
+        navo.hide_settings_window(window, cx);
+    })
+    .is_none()
+    {
+        tracing::warn!("a settings minimise arrived after Navo's window closed");
+    }
+}
+
 /// Defers closing the Settings window until its update lease ends.
 fn defer_close(main: WindowHandle<NavoWindow>, settings: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| request_close(main, settings, cx));
@@ -111,6 +127,9 @@ impl Render for SettingsWindow {
         root.child(
             NavoTitleBar::new(t!("settings-title"))
                 .menu_arrow(false)
+                .on_minimize(t!("settings-window-minimise"), move |_, cx| {
+                    defer_hide(main, cx);
+                })
                 .on_close(move |window, cx| defer_close(main, window.window_handle(), cx)),
         )
         .child(settings::content(body))

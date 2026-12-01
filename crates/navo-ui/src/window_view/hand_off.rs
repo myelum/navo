@@ -261,8 +261,9 @@ impl NavoWindow {
             .is_some_and(|resident| resident.clipboard_key_taken())
     }
 
-    pub(super) fn set_window_shown(&self, window: &Window, shown: bool) -> bool {
+    pub(super) fn set_window_shown(&mut self, window: &Window, shown: bool) -> bool {
         if let Some(hook) = &self.window_shown {
+            self.settings.host.follow_shown(hook, shown);
             self.find.follow_shown(hook, shown);
         }
         self.window_shown

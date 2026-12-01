@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use gpui_kit::{Entity, WeakEntity, WindowHandle, WindowKind};
 
-use super::hand_off::RawWindowHandle;
+use super::hand_off::{RawWindowHandle, WindowShown};
 use super::{NavoWindow, raw_handle};
 use crate::prelude::*;
 use crate::settings::SheetEvent;
@@ -27,6 +27,8 @@ pub(in crate::window_view) struct SettingsHost {
     raw: Option<RawWindowHandle>,
     user_hidden: bool,
     follow_hidden: bool,
+    #[cfg(test)]
+    fallback_minimized: usize,
 }
 
 impl SettingsHost {
@@ -50,12 +52,76 @@ impl SettingsHost {
     }
 
     /// Shows and activates an already-open Settings window; false when none is live.
-    pub(in crate::window_view) fn show(&mut self, cx: &mut App) -> bool {
+    pub(in crate::window_view) fn show(
+        &mut self,
+        hook: Option<&WindowShown>,
+        cx: &mut App,
+    ) -> bool {
+        let Some(handle) = self.window else {
+            return false;
+        };
+        if cx.update_window(handle.into(), |_, _, _| ()).is_err() {
+            self.clear();
+            return false;
+        }
+        if let Some(show) = hook {
+            show(self.raw, true);
+        }
         let shown = self.focus(cx);
         if shown {
             self.user_hidden = false;
+            self.follow_hidden = false;
         }
         shown
+    }
+
+    /// Hides the Settings window via the platform hook, falling back to `minimize_window` when
+    /// no hook is installed or the hook returns false; returns whether the window is still live.
+    pub(in crate::window_view) fn hide_by_user(
+        &mut self,
+        hook: Option<&WindowShown>,
+        cx: &mut App,
+    ) -> bool {
+        let Some(handle) = self.window else {
+            return false;
+        };
+        if self.user_hidden {
+            return false;
+        }
+        let hidden = hook.is_some_and(|show| show(self.raw, false));
+        if !hidden {
+            tracing::warn!(
+                "settings window hide hook unavailable or failed; falling back to minimise"
+            );
+            let alive = cx
+                .update_window(handle.into(), |_, window, _| minimize_fallback(window))
+                .is_ok();
+            if !alive {
+                self.clear();
+                return false;
+            }
+            #[cfg(test)]
+            {
+                self.fallback_minimized += 1;
+            }
+        }
+        self.user_hidden = true;
+        true
+    }
+
+    /// Shows or hides Settings with Navo on tray transitions, skipping a user-hidden window.
+    pub(in crate::window_view) fn follow_shown(&mut self, hook: &WindowShown, shown: bool) {
+        if !self.is_open() || self.user_hidden {
+            return;
+        }
+        if !shown {
+            if hook(self.raw, false) {
+                self.follow_hidden = true;
+            }
+        } else if self.follow_hidden {
+            hook(self.raw, true);
+            self.follow_hidden = false;
+        }
     }
 
     /// Activates the tracked Settings window; clears stale state when it is gone.
@@ -108,19 +174,10 @@ impl SettingsHost {
         self.clear();
     }
 
-    /// Returns the live Settings window handle, if currently open.
-    pub(in crate::window_view) fn window(&self) -> Option<WindowHandle<SettingsWindow>> {
-        self.window
-    }
-
     /// Returns the live Settings window as an untyped handle, if currently open.
+    #[cfg(test)]
     pub(in crate::window_view) fn window_handle(&self) -> Option<AnyWindowHandle> {
         self.handle
-    }
-
-    /// Returns the native raw handle captured when the Settings window opened.
-    pub(in crate::window_view) fn raw(&self) -> Option<RawWindowHandle> {
-        self.raw
     }
 
     /// Returns whether a Settings window is currently tracked as open.
@@ -129,23 +186,21 @@ impl SettingsHost {
     }
 
     /// Returns whether the user hid the Settings window instead of closing it.
+    #[cfg(test)]
     pub(in crate::window_view) fn is_hidden(&self) -> bool {
         self.user_hidden
     }
 
-    /// Updates whether the user hid the Settings window.
-    pub(in crate::window_view) fn set_hidden(&mut self, hidden: bool) {
-        self.user_hidden = hidden;
-    }
-
     /// Returns whether the Settings window follows Navo into the tray.
+    #[cfg(test)]
     pub(in crate::window_view) fn follow_hidden(&self) -> bool {
         self.follow_hidden
     }
 
-    /// Updates whether the Settings window follows Navo into the tray.
-    pub(in crate::window_view) fn set_follow_hidden(&mut self, hidden: bool) {
-        self.follow_hidden = hidden;
+    /// Returns how many times the fallback `minimize_window` path ran in tests.
+    #[cfg(test)]
+    pub(in crate::window_view) fn fallback_minimized(&self) -> usize {
+        self.fallback_minimized
     }
 
     fn clear(&mut self) {
@@ -283,7 +338,8 @@ impl NavoWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.settings.host.show(cx) {
+        if self.settings.host.show(self.window_shown.as_ref(), cx) {
+            self.focus_settings(window, cx);
             return;
         }
         let navo = cx.weak_entity();
@@ -293,7 +349,9 @@ impl NavoWindow {
         // SettingsWindow, which reads Navo's settings state. Defer the open so the draw
         // runs outside this NavoWindow update lease.
         cx.defer(move |cx| {
-            match navo.update(cx, |navo, cx| navo.settings.host.show(cx)) {
+            match navo.update(cx, |navo, cx| {
+                navo.settings.host.show(navo.window_shown.as_ref(), cx)
+            }) {
                 Ok(false) => {}
                 Ok(true) | Err(_) => return,
             }
@@ -318,6 +376,31 @@ impl NavoWindow {
             view.update(cx, |settings, cx| settings.set_snapshot(snapshot, cx));
             focus_in_settings(navo, handle, cx);
         });
+    }
+
+    /// Minimises (hides) the floating Settings window on user action and activates Navo.
+    pub(in crate::window_view) fn hide_settings_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .settings
+            .host
+            .hide_by_user(self.window_shown.as_ref(), cx)
+        {
+            window.activate_window();
+            cx.notify();
+        }
+    }
+
+    /// Closes the floating Settings window while Navo is exiting (before `save_now`).
+    pub(in crate::window_view) fn close_settings_on_app_exit(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.host.is_open() {
+            return;
+        }
+        self.reset_settings_on_close(true, cx);
+        self.settings.host.close(cx);
     }
 
     /// Closes the floating Settings window, dropping window-bound inputs and activating Navo.
@@ -431,6 +514,15 @@ fn open_the_window(
     }
 }
 
+/// Invokes `window.minimize_window()` on real platforms; GPUI's `TestWindow::minimize` panics
+/// with `unimplemented!()`, so test builds verify window liveness and count fallback calls instead.
+fn minimize_fallback(window: &Window) {
+    #[cfg(not(test))]
+    window.minimize_window();
+    #[cfg(test)]
+    let _ = window;
+}
+
 /// The window's native raw handle; test builds fall back to a synthetic handle per window.
 fn native_raw(window: &Window) -> Option<RawWindowHandle> {
     let raw = raw_handle(window);
@@ -438,15 +530,3 @@ fn native_raw(window: &Window) -> Option<RawWindowHandle> {
     let raw = raw.or_else(|| Some(super::find_window::test_raw_handle(window.window_handle())));
     raw
 }
-
-// Pins host accessors and entry points until the opener, minimise and tray atoms wire them.
-const _: fn() -> bool = on;
-const _: fn(&mut NavoWindow, &mut Window, &mut Context<NavoWindow>) =
-    NavoWindow::open_settings_window;
-const _: fn(&SettingsHost) -> Option<WindowHandle<SettingsWindow>> = SettingsHost::window;
-const _: fn(&SettingsHost) -> Option<AnyWindowHandle> = SettingsHost::window_handle;
-const _: fn(&SettingsHost) -> Option<RawWindowHandle> = SettingsHost::raw;
-const _: fn(&SettingsHost) -> bool = SettingsHost::is_hidden;
-const _: fn(&mut SettingsHost, bool) = SettingsHost::set_hidden;
-const _: fn(&SettingsHost) -> bool = SettingsHost::follow_hidden;
-const _: fn(&mut SettingsHost, bool) = SettingsHost::set_follow_hidden;

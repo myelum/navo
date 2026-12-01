@@ -285,7 +285,8 @@ impl NavoWindow {
             return;
         }
         let had_window = self.settings.host.is_open();
-        if self.settings.host.show(cx) {
+        if self.settings.host.show(self.window_shown.as_ref(), cx) {
+            self.focus_settings(window, cx);
             return;
         }
         if had_window {
