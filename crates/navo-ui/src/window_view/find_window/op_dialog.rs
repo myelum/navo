@@ -122,7 +122,7 @@ impl FindWindow {
         cancelled
     }
 
-    fn has_open_op_dialog(&self, cx: &App) -> bool {
+    pub(super) fn has_open_op_dialog(&self, cx: &App) -> bool {
         self.op_active
             && self.navo().upgrade().is_some_and(|navo| {
                 let navo = navo.read(cx);

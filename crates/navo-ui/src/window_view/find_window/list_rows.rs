@@ -209,6 +209,7 @@ pub(super) fn render_file(
     let id = file_id as usize;
     let fade = (id >= ctx.fade_from).then_some(file_id);
     let label: SharedString = file.name.to_owned().into();
+    let marked = tab.marks.contains(&file_id);
     let folder_hint = (!ctx.grouped && !file.folder.is_empty()).then(|| file.folder.to_owned());
     let modified = file.modified_ms.map(format::date).unwrap_or_default();
 
@@ -220,31 +221,8 @@ pub(super) fn render_file(
         .gap(t.spacing.sm)
         .pl(t.spacing.lg)
         .pr(t.spacing.sm)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(t.spacing.xs)
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(t.typography.small)
-                        .text_color(t.colors.text)
-                        .child(file.name.to_owned()),
-                )
-                .when_some(folder_hint, |el, folder| {
-                    el.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(t.typography.tiny)
-                            .text_color(t.colors.muted)
-                            .child(folder),
-                    )
-                }),
-        )
+        .when(marked, |el| el.border_l_2().border_color(t.colors.accent))
+        .child(file_name_cell(id, file.name, folder_hint, marked, t))
         .child(file_column(
             ("find-file-hits", id),
             HITS_COL,
@@ -267,6 +245,58 @@ pub(super) fn render_file(
         })
         .into_any_element();
     (label, el, fade)
+}
+
+fn file_name_cell(
+    id: usize,
+    name: &str,
+    folder_hint: Option<String>,
+    marked: bool,
+    t: &Theme,
+) -> impl IntoElement + use<> {
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(t.spacing.xs)
+        .when(marked, |el| {
+            el.child(
+                div()
+                    .id(("find-file-mark", id))
+                    .test_support()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(icon(
+                        IconName::CircleCheck,
+                        t.spacing.icon - px(2.),
+                        t.colors.accent,
+                    )),
+            )
+        })
+        .child(
+            div()
+                .truncate()
+                .text_size(t.typography.small)
+                .when(marked, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .text_color(if marked {
+                    t.colors.accent_text
+                } else {
+                    t.colors.text
+                })
+                .child(name.to_owned()),
+        )
+        .when_some(folder_hint, |el, folder| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(t.typography.tiny)
+                    .text_color(t.colors.muted)
+                    .child(folder),
+            )
+        })
 }
 
 fn file_column(

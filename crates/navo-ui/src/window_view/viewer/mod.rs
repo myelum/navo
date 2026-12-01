@@ -371,6 +371,12 @@ impl NavoWindow {
     pub(in crate::window_view) fn viewer_location(&self) -> Option<&Location> {
         self.viewer.as_ref().map(|viewer| &viewer.location)
     }
+
+    pub(in crate::window_view) fn viewer_cursor_line(&self, cx: &App) -> Option<u32> {
+        let body = self.viewer.as_ref()?.body.as_ref()?;
+        let editor = body.as_any().downcast_ref::<editor::EditorBody>()?;
+        Some(editor.editor(cx).read(cx).cursor_position().line)
+    }
 }
 
 #[cfg(test)]

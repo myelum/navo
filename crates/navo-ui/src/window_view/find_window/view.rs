@@ -266,6 +266,14 @@ impl FindWindow {
         self.start_op(OpKind::Move, cx);
     }
 
+    fn on_mark(&mut self, _: &keys::Mark, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_mark_and_advance(cx);
+    }
+
+    fn on_view(&mut self, _: &keys::View, _: &mut Window, cx: &mut Context<Self>) {
+        self.view_cursor(cx);
+    }
+
     fn stop(&mut self, _: &keys::Stop, window: &mut Window, cx: &mut Context<Self>) {
         if self.cancel_op_dialog(window, cx) {
             return;
@@ -313,6 +321,8 @@ impl Render for FindWindow {
             .on_action(cx.listener(Self::on_open_as_pane_tab))
             .on_action(cx.listener(Self::on_copy))
             .on_action(cx.listener(Self::on_move))
+            .on_action(cx.listener(Self::on_mark))
+            .on_action(cx.listener(Self::on_view))
             .on_action(cx.listener(Self::stop))
             .test_support()
             .relative()
