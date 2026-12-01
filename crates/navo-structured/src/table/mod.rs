@@ -2,6 +2,7 @@ mod records;
 mod sniff;
 mod sort;
 pub mod sources;
+mod stats;
 mod stream;
 
 pub use records::{ROWS_BYTES, RecordIndex, RowSlice, STRIDE, index_records, read_rows};
@@ -13,6 +14,7 @@ pub use sources::{
     SheetKind, SourceError, SpreadsheetFormat, SpreadsheetTableSource, SqliteTableSource,
     TablePage, quote_identifier,
 };
+pub use stats::{ColumnStats, DISTINCT_CAP, column_stats};
 
 use crate::ParseError;
 

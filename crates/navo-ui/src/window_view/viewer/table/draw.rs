@@ -344,6 +344,7 @@ impl Render for TableView {
         };
         let head = self.head(&frame, cx);
         let list = self.list(columns, number, cx);
+        let footer = self.footer(&t);
         let root = div()
             .id("table")
             .key_context(CONTEXT)
@@ -360,6 +361,7 @@ impl Render for TableView {
             .children(self.find.as_ref().map(|find| find_strip(&t, find)))
             .child(head)
             .child(list)
+            .children(footer)
     }
 }
 

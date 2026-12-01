@@ -386,3 +386,14 @@ editor-invisible-nbsp = non-breaking space
 editor-invisible-smart-quote = smart quote
 editor-format-unsupported = Formatting supports JSON, TOML, and XML files.
 editor-format-error = Cannot format: line { $line }: { $message }
+
+table-stats-count = Count
+table-stats-nulls = Nulls
+table-stats-distinct = Distinct
+table-stats-min = Min
+table-stats-max = Max
+table-stats-empty = —
+table-stats-computing = Computing column stats…
+table-stats-sampled = Loaded rows
+table-stats-capped = { $count }+
+table-stats-summary = { $column } · Count { $count } · Nulls { $nulls } · Distinct { $distinct } · Min { $min } · Max { $max }

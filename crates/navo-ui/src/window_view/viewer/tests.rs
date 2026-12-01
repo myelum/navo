@@ -58,6 +58,7 @@ mod status_line;
 mod status_line_paged;
 pub(in crate::window_view::viewer) mod structured;
 mod swap;
+mod table_stats;
 mod tree_query;
 mod view_parts;
 mod view_parts_md;

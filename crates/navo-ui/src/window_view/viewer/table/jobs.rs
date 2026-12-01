@@ -64,6 +64,7 @@ impl TableView {
             IndexMessage::Done(Ok(index)) => {
                 indexed.job = None;
                 indexed.index = index.map(Arc::new);
+                self.ensure_column_stats(cx);
             }
             IndexMessage::Done(Err(error)) => {
                 indexed.job = None;
@@ -121,6 +122,7 @@ impl TableView {
                 let is_first = indexed.fetched.is_none();
                 indexed.store(fetch.range, slice.rows, slice.is_cut);
                 self.widen(slice.widest, is_first);
+                self.refresh_column_stats(cx);
             }
             Err(error) => self.note = Some(error.into()),
         }

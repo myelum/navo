@@ -1,14 +1,16 @@
 mod draw;
 mod find;
+mod footer;
 mod jobs;
 mod keys;
 mod rows;
 
 use std::any::Any;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{AnyView, FocusHandle};
-use navo_structured::table::{Dialect, MAX_COLUMNS, SortMemo, Table, column_widths};
+use navo_structured::table::{ColumnStats, Dialect, MAX_COLUMNS, SortMemo, Table, column_widths};
 
 pub(super) use keys::bind_keys;
 
@@ -53,6 +55,8 @@ pub(in crate::window_view::viewer) struct TableView {
     sort: Option<SortKey>,
     sorting: Option<Job>,
     sort_memo: Arc<Mutex<SortMemo>>,
+    stats: HashMap<usize, ColumnStats>,
+    stats_job: Option<(usize, Job)>,
     note: Option<SharedString>,
     page: usize,
     available: Option<Pixels>,
@@ -96,6 +100,8 @@ impl TableView {
             sort: None,
             sorting: None,
             sort_memo: Arc::new(Mutex::new(SortMemo::default())),
+            stats: HashMap::new(),
+            stats_job: None,
             note,
             page: 1,
             available: None,
@@ -104,6 +110,7 @@ impl TableView {
         if let Rows::Indexed(indexed) = &mut view.rows {
             indexed.job = Some(jobs::start_index(&view.host, view.len, view.dialect, cx));
         }
+        view.ensure_column_stats(cx);
         view
     }
 

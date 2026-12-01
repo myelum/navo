@@ -44,6 +44,7 @@ impl TableView {
     pub(super) fn move_to(&mut self, row: usize, column: usize, cx: &mut Context<Self>) {
         let row = row.min(self.rows.len().saturating_sub(1));
         let column = column.min(self.columns().saturating_sub(1));
+        let prev_col = self.cursor.1;
         self.cursor = (row, column);
         self.scroll.scroll_to(row);
         if column < self.left {
@@ -51,6 +52,9 @@ impl TableView {
         }
         while self.left < column && !self.shows_column(column) {
             self.left += 1;
+        }
+        if column != prev_col {
+            self.ensure_column_stats(cx);
         }
         self.note = None;
         cx.notify();
