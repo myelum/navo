@@ -6,6 +6,7 @@ mod cache;
 mod context_menu;
 mod cursor;
 pub mod drawer;
+mod find;
 mod grid;
 pub mod header;
 pub mod input;
@@ -35,11 +36,11 @@ pub use cache::RowCache;
 pub(crate) use drawer::bind_keys;
 pub use drawer::{
     CONTEXT as TERMINAL_CONTEXT, Clear, CloseSession, Copy, CopyCommand, CopyCommandOutput,
-    DEFAULT_DRAWER_HEIGHT_PCT, MIN_DRAWER_HEIGHT, NewSession, NextCommand, NextSession,
+    DEFAULT_DRAWER_HEIGHT_PCT, Find, MIN_DRAWER_HEIGHT, NewSession, NextCommand, NextSession,
     OpenShellPicker, Paste, PreviousCommand, PreviousSession, SelectAll, TerminalDrawer,
     TerminalDrawerConfig, TerminalOffNotice, title_bar_terminal_button,
 };
-pub use grid::{BlockKind, GridStyle, RowBlock, TerminalGrid};
+pub use grid::{BlockKind, GridFindHighlight, GridStyle, RowBlock, TerminalGrid};
 pub use header::HEADER_WRAP_WIDTH;
 pub use input::{encode_key, encode_paste};
 pub use palette::{

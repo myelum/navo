@@ -95,6 +95,11 @@ impl TerminalSession {
         self.scroll_to_offset(target_offset, cx);
     }
 
+    /// Visits every retained line (`0..total_lines`) in ascending order without per-line allocation.
+    pub fn for_each_line(&self, visit: impl FnMut(usize, &str, &[usize])) {
+        self.grid.for_each_line(visit);
+    }
+
     /// Extracts ONLY the output rows (excluding the prompt and command line) of `block_id`.
     pub fn command_output_text(&self, block_id: u64) -> Option<String> {
         let block = self.blocks().into_iter().find(|b| b.id == block_id)?;

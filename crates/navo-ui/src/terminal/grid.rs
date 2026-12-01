@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{
-    App, Bounds, ContentMask, Corners, Element, ElementId, Entity, GlobalElementId,
+    App, BorderStyle, Bounds, ContentMask, Corners, Element, ElementId, Entity, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Pixels, Point, ShapedLine, SharedString, Style,
-    TextAlign, Window, fill, point, px, relative, size,
+    TextAlign, Window, fill, outline, point, px, relative, size,
 };
 use navo_term::grid::{CursorShape, Snapshot};
 
@@ -38,6 +38,15 @@ pub struct RowBlock {
     pub kind: BlockKind,
     pub current: bool,
     pub hovered: bool,
+}
+
+/// One visible find-in-scrollback match highlight anchored to a viewport row and column range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridFindHighlight {
+    pub row: u16,
+    pub start_col: usize,
+    pub end_col: usize,
+    pub current: bool,
 }
 
 /// Visual parameters for painting a [`TerminalGrid`].
@@ -86,6 +95,7 @@ pub struct TerminalGrid {
     cache: Entity<RowCache>,
     style: GridStyle,
     blocks: Vec<RowBlock>,
+    find_highlights: Vec<GridFindHighlight>,
     height: Option<Pixels>,
 }
 
@@ -97,6 +107,7 @@ impl TerminalGrid {
             cache,
             style: GridStyle::default(),
             blocks: Vec::new(),
+            find_highlights: Vec::new(),
             height: None,
         }
     }
@@ -112,6 +123,13 @@ impl TerminalGrid {
     #[must_use]
     pub fn blocks(mut self, blocks: Vec<RowBlock>) -> Self {
         self.blocks = blocks;
+        self
+    }
+
+    /// Attaches visible find-in-scrollback match highlights.
+    #[must_use]
+    pub fn find_highlights(mut self, highlights: Vec<GridFindHighlight>) -> Self {
+        self.find_highlights = highlights;
         self
     }
 
@@ -236,6 +254,7 @@ impl Element for TerminalGrid {
             paint_blocks(&self.blocks, bounds, state, window);
             paint_backgrounds(&self.cache, state, window, cx);
             paint_selections(state, window);
+            paint_find_highlights(&self.find_highlights, state, window);
             paint_rows(&self.cache, state, window, cx);
             if let Some(cursor) = &state.cursor
                 && cursor.visible
@@ -278,8 +297,9 @@ impl TerminalGrid {
             cell_width: env.metrics.width,
             window,
         };
-        self.cache
-            .update(cx, |cache, _| cache.sync(&self.snapshot, &shape_ctx));
+        self.cache.update(cx, |cache, _| {
+            cache.sync(&self.snapshot, &self.find_highlights, &shape_ctx)
+        });
     }
 }
 
@@ -379,6 +399,32 @@ fn paint_selections(state: &GridPrepaint, window: &mut Window) {
         let w = state.metrics.width * ((cols.end - cols.start) as f32);
         let rect = Bounds::new(point(x, y), size(w, state.metrics.height));
         window.paint_quad(fill(rect, state.colors.selection));
+    }
+}
+
+fn paint_find_highlights(
+    highlights: &[GridFindHighlight],
+    state: &GridPrepaint,
+    window: &mut Window,
+) {
+    for hit in highlights {
+        let row = usize::from(hit.row);
+        if row >= state.row_count || hit.end_col <= hit.start_col {
+            continue;
+        }
+        let x = state.origin.x + state.metrics.width * (hit.start_col as f32);
+        let y = state.origin.y + state.metrics.height * (row as f32);
+        let w = state.metrics.width * ((hit.end_col - hit.start_col) as f32);
+        let rect = Bounds::new(point(x, y), size(w, state.metrics.height));
+        let fill_color = if hit.current {
+            state.colors.find_current
+        } else {
+            state.colors.find_match
+        };
+        window.paint_quad(fill(rect, fill_color));
+        if hit.current {
+            window.paint_quad(outline(rect, state.colors.find_ring, BorderStyle::Solid));
+        }
     }
 }
 

@@ -2,6 +2,7 @@
 //! responsive header, exited-session restart, and missing-shell fallback.
 
 mod clipboard;
+mod find;
 mod marks;
 mod view;
 
@@ -15,6 +16,7 @@ use navo_term::grid::{DEFAULT_SCROLLBACK, SelectionMode};
 use navo_term::{ShellSpec, Size};
 
 use super::RowCache;
+use super::find::FindState;
 use super::input::is_toggle_shortcut;
 use super::selection::{GridLayout, TerminalPrefs, play_bell_sound};
 use super::session::{
@@ -50,7 +52,8 @@ gpui_kit::actions!(
         PreviousCommand,
         NextCommand,
         CopyCommandOutput,
-        CopyCommand
+        CopyCommand,
+        Find
     ]
 );
 
@@ -111,6 +114,7 @@ pub struct TerminalDrawer {
     toast: Option<SharedString>,
     toast_task: Option<Task<()>>,
     ruler_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    find: FindState,
     measured_width: Rc<Cell<Option<Pixels>>>,
     measured_dims: Rc<Cell<(u16, u16)>>,
     pending_dims: (u16, u16),
@@ -186,6 +190,7 @@ impl TerminalDrawer {
             toast: None,
             toast_task: None,
             ruler_bounds: Rc::new(Cell::new(None)),
+            find: FindState::default(),
             measured_width: Rc::new(Cell::new(None)),
             measured_dims: Rc::new(Cell::new((initial.cols, initial.rows))),
             pending_dims: (initial.cols, initial.rows),
@@ -354,6 +359,7 @@ impl TerminalDrawer {
         }
         self.active = index;
         self.reset_block_selection();
+        self.sync_find_for_active(false, cx);
         if let Some(entry) = self.sessions.get(index) {
             entry
                 .entity
@@ -401,6 +407,7 @@ impl TerminalDrawer {
             self.active = self.active.saturating_sub(1).min(self.sessions.len() - 1);
         }
         self.reset_block_selection();
+        self.sync_find_for_active(false, cx);
         self.apply_current_dims_to_active(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -449,6 +456,7 @@ impl TerminalDrawer {
         self.sessions.push(entry);
         self.active = self.sessions.len() - 1;
         self.reset_block_selection();
+        self.sync_find_for_active(false, cx);
         self.apply_current_dims_to_active(cx);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -473,6 +481,13 @@ impl TerminalDrawer {
         cx: &mut Context<Self>,
     ) {
         if is_session_shortcut(&event.keystroke) || is_toggle_shortcut(&event.keystroke) {
+            return;
+        }
+        if self.handle_find_key(&event.keystroke, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if self.find.is_input_focused(window, cx) {
             return;
         }
         let Some(active) = self.active_session() else {
@@ -565,6 +580,7 @@ fn is_session_shortcut(keystroke: &Keystroke) -> bool {
             || keystroke.key.eq_ignore_ascii_case("c")
             || keystroke.key.eq_ignore_ascii_case("v")
             || keystroke.key.eq_ignore_ascii_case("o")
+            || keystroke.key.eq_ignore_ascii_case("f")
             || keystroke.key == "space"
             || keystroke.key == "enter")
 }

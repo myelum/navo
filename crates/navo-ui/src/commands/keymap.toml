@@ -2602,3 +2602,7 @@ keys = ["ctrl-down"]
 [[bind]]
 command = "terminal.copy_command_output"
 keys = ["ctrl-shift-o"]
+
+[[bind]]
+command = "terminal.find"
+keys = ["ctrl-shift-f"]

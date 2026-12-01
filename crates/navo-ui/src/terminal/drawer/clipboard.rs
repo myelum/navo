@@ -1,14 +1,22 @@
 //! Clipboard, keyboard-input, clear, and rate-limited bell handling for [`TerminalDrawer`].
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{ClipboardItem, KeyDownEvent, Keystroke};
+use gpui_kit::{
+    ClipboardItem, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent,
+};
 use navo_store::TerminalBell;
+use navo_term::grid::SelectionMode;
 
+use super::super::context_menu::{ContextMenuActions, ContextMenuModel, render_context_menu};
 use super::super::input::{encode_key, encode_paste};
+use super::super::selection::{click_selection_mode, pixel_to_cell};
 use super::super::session::{SessionState, TerminalSession};
 use super::TerminalDrawer;
 use crate::prelude::*;
+use crate::primitives::popup_menu;
 
 /// Minimum interval between consecutive sound-mode terminal bells (coalesces BEL floods).
 const BELL_SOUND_COOLDOWN: Duration = Duration::from_millis(300);
@@ -50,6 +58,7 @@ impl TerminalDrawer {
         };
         self.reset_block_selection();
         active.update(cx, |session, cx| session.clear_screen(cx));
+        self.sync_find_for_active(false, cx);
         cx.notify();
     }
 
@@ -76,6 +85,9 @@ impl TerminalDrawer {
                 TerminalBell::Tab => {}
                 TerminalBell::Sound => self.ring_bell_sound(idx, cx),
             }
+        }
+        if idx == self.active {
+            self.sync_find_for_active(false, cx);
         }
         cx.notify();
     }
@@ -139,6 +151,131 @@ impl TerminalDrawer {
                 cx.notify();
             }
         });
+    }
+
+    pub(super) fn on_grid_left_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = popup_menu::dismiss(&self.context_menu, cx);
+        window.focus(&self.focus, cx);
+        let Some(layout) = self.grid_layout.get() else {
+            return;
+        };
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        let cell = pixel_to_cell(event.position, layout);
+        let mode = click_selection_mode(event.click_count);
+        self.selecting = true;
+        self.selection_mode = mode;
+        self.dragged = false;
+        active.update(cx, |session, cx| session.start_selection(cell, mode, cx));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn on_grid_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
+            self.update_block_hover(event.position, cx);
+            return;
+        }
+        let Some(layout) = self.grid_layout.get() else {
+            return;
+        };
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        self.dragged = true;
+        let cell = pixel_to_cell(event.position, layout);
+        let changed = active.update(cx, |session, cx| session.update_selection(cell, cx));
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn on_grid_left_up(
+        &mut self,
+        _: &MouseUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selecting {
+            return;
+        }
+        self.selecting = false;
+        let Some(active) = self.active_session() else {
+            return;
+        };
+        active.update(cx, |session, _| session.end_selection());
+        if !self.dragged && self.selection_mode == SelectionMode::Simple {
+            active.update(cx, |session, cx| {
+                session.clear_selection(cx);
+            });
+            return;
+        }
+        if self.prefs.copy_on_select
+            && let Some(text) = active.read(cx).selected_text()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    pub(super) fn on_grid_right_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selecting = false;
+        if let Some(active) = self.active_session() {
+            active.update(cx, |session, _| session.end_selection());
+        }
+        window.focus(&self.focus, cx);
+        self.context_menu_pos = event.position;
+        popup_menu::open(&self.context_menu, window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    pub(super) fn context_menu_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.context_menu.read(cx).is_open {
+            return None;
+        }
+        let has_selection = self
+            .active_session()
+            .is_some_and(|session| session.read(cx).has_selection());
+        let weak_copy = cx.weak_entity();
+        let weak_paste = cx.weak_entity();
+        let weak_all = cx.weak_entity();
+        let weak_clear = cx.weak_entity();
+        let model = ContextMenuModel {
+            menu: self.context_menu.clone(),
+            position: self.context_menu_pos,
+            has_selection,
+        };
+        let actions = ContextMenuActions {
+            on_copy: Rc::new(move |_, cx| {
+                let _ = weak_copy.update(cx, |this, cx| this.copy_selection(cx));
+            }),
+            on_paste: Rc::new(move |_, cx| {
+                let _ = weak_paste.update(cx, |this, cx| this.paste_into_active(cx));
+            }),
+            on_select_all: Rc::new(move |_, cx| {
+                let _ = weak_all.update(cx, |this, cx| this.select_all_active(cx));
+            }),
+            on_clear: Rc::new(move |_, cx| {
+                let _ = weak_clear.update(cx, |this, cx| this.clear_active(cx));
+            }),
+        };
+        Some(render_context_menu(model, actions, cx))
     }
 }
 

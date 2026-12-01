@@ -545,6 +545,7 @@ terminal.previous_command | Previous terminal command | Terminal
 terminal.next_command | Next terminal command | Terminal
 terminal.copy_command_output | Copy command output | Terminal
 terminal.copy_command | Copy command | Terminal
+terminal.find | Find in terminal | Terminal
 find_results.focus | Go to find results | global
 find_results.up | Up | FindResults
 find_results.down | Down | FindResults

@@ -61,6 +61,7 @@ pub(crate) struct HeaderActions {
     pub on_new: Callback,
     pub on_pick_shell: ShellHandler,
     pub on_sync: Callback,
+    pub on_find: Callback,
     pub on_hide: Callback,
 }
 
@@ -71,7 +72,7 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
     let summary = model.active_summary.clone();
     let tabs_strip = build_tabs_strip(&model, &actions, t, cx);
     let sync_bar = render_sync_bar(model.sync, model.is_compact, actions.on_sync, cx);
-    let tools = build_tools(actions.on_hide, t);
+    let tools = build_tools(actions.on_find, actions.on_hide, t);
 
     let root = div()
         .id("terminal-drawer-header")
@@ -369,7 +370,8 @@ fn picker_row(theme: &Theme, props: PickerRowProps) -> AnyElement {
         .into_any_element()
 }
 
-fn build_tools(on_hide: Callback, t: &Theme) -> AnyElement {
+fn build_tools(on_find: Callback, on_hide: Callback, t: &Theme) -> AnyElement {
+    let find_tip = SharedString::from(navo_l10n::tr("terminal-find-tip"));
     let hide_label = SharedString::from(navo_l10n::tr("terminal-drawer-hide"));
     div()
         .id("terminal-header-tools")
@@ -378,6 +380,13 @@ fn build_tools(on_hide: Callback, t: &Theme) -> AnyElement {
         .flex_none()
         .items_center()
         .gap(t.spacing.xs)
+        .child(
+            IconButton::new("terminal-header-find", IconName::Search, find_tip).on_click(
+                move |_, window, cx| {
+                    on_find(window, cx);
+                },
+            ),
+        )
         .child(
             IconButton::new("terminal-drawer-hide", IconName::ChevronDown, hide_label).on_click(
                 move |_, window, cx| {

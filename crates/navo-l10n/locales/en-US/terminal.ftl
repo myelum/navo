@@ -13,6 +13,7 @@ cmd-terminal-previous-command = Previous terminal command
 cmd-terminal-next-command = Next terminal command
 cmd-terminal-copy-command-output = Copy command output
 cmd-terminal-copy-command = Copy command
+cmd-terminal-find = Find in terminal
 
 terminal-tabs-label = Terminal sessions
 terminal-new-session = New session
@@ -93,3 +94,17 @@ terminal-toast-copied-command = Copied command
 terminal-ruler-tick-command = Jump to command
 terminal-ruler-tick-failed = Jump to failed command
 terminal-ruler-tick-find = Jump to find match
+
+terminal-find-label = Find in terminal
+terminal-find-placeholder = Find in scrollback
+terminal-find-tip = Find in scrollback (Ctrl+Shift+F)
+terminal-find-count = { $current } of { $total }
+terminal-find-no-matches = No matches
+terminal-find-regex-error = Invalid regular expression
+terminal-find-case = Match case
+terminal-find-case-tip = Match case (Alt+C)
+terminal-find-regex = Use regular expression
+terminal-find-regex-tip = Use regular expression (Alt+R)
+terminal-find-prev-tip = Previous match (Shift+F3)
+terminal-find-next-tip = Next match (F3)
+terminal-find-close-tip = Close find (Esc)

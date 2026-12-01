@@ -82,6 +82,7 @@ pub(super) const GROUPS: [Group; 2] = [
                 "terminal.copy_command",
                 "cmd-terminal-copy-command",
             ),
+            ("terminal::Find", "terminal.find", "cmd-terminal-find"),
         ],
     },
 ];

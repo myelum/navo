@@ -3,14 +3,9 @@
 use std::rc::Rc;
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{
-    ClipboardItem, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, WeakEntity, canvas,
-    point,
-};
-use navo_term::grid::SelectionMode;
+use gpui_kit::{MouseButton, Stateful, WeakEntity, canvas, point};
 
-use super::super::context_menu::{ContextMenuActions, ContextMenuModel, render_context_menu};
-use super::super::grid::{GridStyle, TerminalGrid};
+use super::super::grid::{GridFindHighlight, GridStyle, TerminalGrid};
 use super::super::header::{
     HEADER_WRAP_WIDTH, HeaderActions, HeaderModel, HeaderTab, render_header,
 };
@@ -18,19 +13,18 @@ use super::super::marks::{
     BlockStep, GutterModel, OverlayModel, RulerModel, RulerTick, ViewportProjection, VisibleBlock,
     collect_ruler_ticks, project_visible_blocks, visible_to_row_blocks,
 };
-use super::super::selection::{GridLayout, click_selection_mode, pixel_to_cell};
+use super::super::selection::GridLayout;
 use super::super::session::{MissingShellInfo, SessionState, default_shell_index};
 use super::super::states::{render_exit_bar, render_missing_shell};
 use super::super::sync_bar::{SYNC_COMPACT_WIDTH, SyncStatus, compute_sync_status};
 use super::super::{grid_dimensions, measure_cell};
 use super::{
-    CONTEXT, Clear, CloseSession, Copy, CopyCommand, CopyCommandOutput, NewSession, NextCommand,
-    NextSession, OpenShellPicker, Paste, PreviousCommand, PreviousSession, SelectAll, SessionEntry,
-    TerminalDrawer,
+    CONTEXT, Clear, CloseSession, Copy, CopyCommand, CopyCommandOutput, Find, NewSession,
+    NextCommand, NextSession, OpenShellPicker, Paste, PreviousCommand, PreviousSession, SelectAll,
+    SessionEntry, TerminalDrawer,
 };
 use crate::prelude::*;
 use crate::primitives::IconName;
-use crate::primitives::popup_menu;
 use crate::tokens;
 
 fn defer_notify(weak: WeakEntity<TerminalDrawer>, cx: &mut App) {
@@ -45,6 +39,7 @@ struct GridSurfaceParams {
     style: GridStyle,
     font_family: SharedString,
     row_blocks: Vec<super::super::grid::RowBlock>,
+    find_highlights: Vec<GridFindHighlight>,
     overlays: Vec<AnyElement>,
 }
 
@@ -56,6 +51,7 @@ struct GridFrameData {
     prompt_marks_active: bool,
     is_compact: bool,
     visible_blocks: Vec<VisibleBlock>,
+    find_highlights: Vec<GridFindHighlight>,
     ticks: Vec<RulerTick>,
     total_lines: usize,
     screen_lines: usize,
@@ -111,6 +107,7 @@ impl TerminalDrawer {
         let weak_new = cx.weak_entity();
         let weak_pick = cx.weak_entity();
         let weak_sync = cx.weak_entity();
+        let weak_find = cx.weak_entity();
         let actions = HeaderActions {
             on_select: Rc::new(move |index, window, cx| {
                 let idx = *index;
@@ -130,6 +127,9 @@ impl TerminalDrawer {
             }),
             on_sync: Rc::new(move |window, cx| {
                 let _ = weak_sync.update(cx, |this, cx| this.sync_active(window, cx));
+            }),
+            on_find: Rc::new(move |window, cx| {
+                let _ = weak_find.update(cx, |this, cx| this.open_find(window, cx));
             }),
             on_hide: Rc::clone(&self.on_hide),
         };
@@ -235,6 +235,7 @@ impl TerminalDrawer {
             },
             cx,
         );
+        let find_bar = self.find_bar_layer(window, cx);
         let surface = self.build_grid_surface(
             GridSurfaceParams {
                 snapshot: frame.snapshot,
@@ -242,6 +243,7 @@ impl TerminalDrawer {
                 style: frame.style,
                 font_family: frame.font_family,
                 row_blocks: visible_to_row_blocks(&frame.visible_blocks),
+                find_highlights: frame.find_highlights,
                 overlays,
             },
             cx,
@@ -256,6 +258,7 @@ impl TerminalDrawer {
             .child(gutter)
             .child(surface)
             .child(ruler)
+            .children(find_bar)
     }
 
     fn prepare_grid_frame(
@@ -297,13 +300,16 @@ impl TerminalDrawer {
         } else {
             Vec::new()
         };
+        let find_highlights =
+            self.find
+                .visible_highlights(history_size, display_offset, screen_lines);
         let ticks = collect_ruler_ticks(
             if prompt_marks_active {
                 &all_blocks
             } else {
                 &[]
             },
-            &[],
+            self.find.match_lines(),
             total_lines,
         );
         let width = self
@@ -318,6 +324,7 @@ impl TerminalDrawer {
             prompt_marks_active,
             is_compact: width < SYNC_COMPACT_WIDTH,
             visible_blocks,
+            find_highlights,
             ticks,
             total_lines,
             screen_lines,
@@ -350,7 +357,8 @@ impl TerminalDrawer {
             .child(
                 TerminalGrid::new(params.snapshot, params.cache)
                     .style(params.style)
-                    .blocks(params.row_blocks),
+                    .blocks(params.row_blocks)
+                    .find_highlights(params.find_highlights),
             )
             .child(
                 canvas(
@@ -384,126 +392,6 @@ impl TerminalDrawer {
             .into_any_element()
     }
 
-    fn on_grid_left_down(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let _ = popup_menu::dismiss(&self.context_menu, cx);
-        window.focus(&self.focus, cx);
-        let Some(layout) = self.grid_layout.get() else {
-            return;
-        };
-        let Some(active) = self.active_session() else {
-            return;
-        };
-        let cell = pixel_to_cell(event.position, layout);
-        let mode = click_selection_mode(event.click_count);
-        self.selecting = true;
-        self.selection_mode = mode;
-        self.dragged = false;
-        active.update(cx, |session, cx| session.start_selection(cell, mode, cx));
-        cx.stop_propagation();
-        cx.notify();
-    }
-
-    fn on_grid_mouse_move(
-        &mut self,
-        event: &MouseMoveEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
-            self.update_block_hover(event.position, cx);
-            return;
-        }
-        let Some(layout) = self.grid_layout.get() else {
-            return;
-        };
-        let Some(active) = self.active_session() else {
-            return;
-        };
-        self.dragged = true;
-        let cell = pixel_to_cell(event.position, layout);
-        let changed = active.update(cx, |session, cx| session.update_selection(cell, cx));
-        if changed {
-            cx.notify();
-        }
-    }
-
-    fn on_grid_left_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selecting {
-            return;
-        }
-        self.selecting = false;
-        let Some(active) = self.active_session() else {
-            return;
-        };
-        active.update(cx, |session, _| session.end_selection());
-        if !self.dragged && self.selection_mode == SelectionMode::Simple {
-            active.update(cx, |session, cx| {
-                session.clear_selection(cx);
-            });
-            return;
-        }
-        if self.prefs.copy_on_select
-            && let Some(text) = active.read(cx).selected_text()
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
-    }
-
-    fn on_grid_right_down(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.selecting = false;
-        if let Some(active) = self.active_session() {
-            active.update(cx, |session, _| session.end_selection());
-        }
-        window.focus(&self.focus, cx);
-        self.context_menu_pos = event.position;
-        popup_menu::open(&self.context_menu, window, cx);
-        cx.stop_propagation();
-        cx.notify();
-    }
-
-    fn context_menu_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.context_menu.read(cx).is_open {
-            return None;
-        }
-        let has_selection = self
-            .active_session()
-            .is_some_and(|session| session.read(cx).has_selection());
-        let weak_copy = cx.weak_entity();
-        let weak_paste = cx.weak_entity();
-        let weak_all = cx.weak_entity();
-        let weak_clear = cx.weak_entity();
-        let model = ContextMenuModel {
-            menu: self.context_menu.clone(),
-            position: self.context_menu_pos,
-            has_selection,
-        };
-        let actions = ContextMenuActions {
-            on_copy: Rc::new(move |_, cx| {
-                let _ = weak_copy.update(cx, |this, cx| this.copy_selection(cx));
-            }),
-            on_paste: Rc::new(move |_, cx| {
-                let _ = weak_paste.update(cx, |this, cx| this.paste_into_active(cx));
-            }),
-            on_select_all: Rc::new(move |_, cx| {
-                let _ = weak_all.update(cx, |this, cx| this.select_all_active(cx));
-            }),
-            on_clear: Rc::new(move |_, cx| {
-                let _ = weak_clear.update(cx, |this, cx| this.clear_active(cx));
-            }),
-        };
-        Some(render_context_menu(model, actions, cx))
-    }
-
     fn width_tracker(&self, cx: &mut Context<Self>) -> AnyElement {
         let measured = Rc::clone(&self.measured_width);
         let weak = cx.weak_entity();
@@ -529,6 +417,53 @@ impl TerminalDrawer {
     }
 }
 
+impl TerminalDrawer {
+    fn wire_drawer_actions(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        root.on_action(cx.listener(|this, _: &NewSession, window, cx| {
+            this.new_session(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &OpenShellPicker, window, cx| {
+            this.open_shell_picker(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CloseSession, window, cx| {
+            this.close_session_at(this.active, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NextSession, window, cx| {
+            this.next_session(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &PreviousSession, window, cx| {
+            this.previous_session(window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Copy, _, cx| {
+            this.copy_selection(cx);
+        }))
+        .on_action(cx.listener(|this, _: &Paste, _, cx| {
+            this.paste_into_active(cx);
+        }))
+        .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
+            this.select_all_active(cx);
+        }))
+        .on_action(cx.listener(|this, _: &Clear, _, cx| {
+            this.clear_active(cx);
+        }))
+        .on_action(cx.listener(|this, _: &PreviousCommand, window, cx| {
+            this.step_block(BlockStep::Previous, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &NextCommand, window, cx| {
+            this.step_block(BlockStep::Next, window, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CopyCommandOutput, _, cx| {
+            this.copy_block_output(None, cx);
+        }))
+        .on_action(cx.listener(|this, _: &CopyCommand, _, cx| {
+            this.copy_block_command(None, cx);
+        }))
+        .on_action(cx.listener(|this, _: &Find, window, cx| {
+            this.open_find(window, cx);
+        }))
+    }
+}
+
 impl Render for TerminalDrawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens::current(cx).clone();
@@ -543,10 +478,8 @@ impl Render for TerminalDrawer {
         let menu = self.context_menu_layer(cx);
         let toast = self.toast_layer(cx);
 
-        div()
+        let root = div()
             .id("terminal-drawer")
-            .test_support()
-            .aria_label(navo_l10n::tr("terminal-drawer-label"))
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .relative()
@@ -558,46 +491,11 @@ impl Render for TerminalDrawer {
             .border_1()
             .border_color(border)
             .rounded(t.radii.card)
-            .overflow_hidden()
-            .on_action(cx.listener(|this, _: &NewSession, window, cx| {
-                this.new_session(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &OpenShellPicker, window, cx| {
-                this.open_shell_picker(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CloseSession, window, cx| {
-                this.close_session_at(this.active, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &NextSession, window, cx| {
-                this.next_session(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &PreviousSession, window, cx| {
-                this.previous_session(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Copy, _, cx| {
-                this.copy_selection(cx);
-            }))
-            .on_action(cx.listener(|this, _: &Paste, _, cx| {
-                this.paste_into_active(cx);
-            }))
-            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
-                this.select_all_active(cx);
-            }))
-            .on_action(cx.listener(|this, _: &Clear, _, cx| {
-                this.clear_active(cx);
-            }))
-            .on_action(cx.listener(|this, _: &PreviousCommand, window, cx| {
-                this.step_block(BlockStep::Previous, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &NextCommand, window, cx| {
-                this.step_block(BlockStep::Next, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CopyCommandOutput, _, cx| {
-                this.copy_block_output(None, cx);
-            }))
-            .on_action(cx.listener(|this, _: &CopyCommand, _, cx| {
-                this.copy_block_command(None, cx);
-            }))
+            .overflow_hidden();
+
+        Self::wire_drawer_actions(root, cx)
+            .test_support()
+            .aria_label(navo_l10n::tr("terminal-drawer-label"))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {

@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use navo_term::grid::{Cell, Snapshot, Width};
 
+use super::grid::GridFindHighlight;
 use super::palette::{BgRun, coalesce_bg_runs, resolve_cell_colors, resolve_selected_fg};
 use super::{selection_columns, terminal_font};
 use crate::tokens::TerminalColors;
@@ -54,6 +55,7 @@ pub(super) struct CachedRow {
     pub wide_glyphs: Vec<WideGlyph>,
     pub bg_runs: Vec<BgRun>,
     pub selection: Option<Range<usize>>,
+    pub find_ranges: Vec<Range<usize>>,
 }
 
 /// Style attributes merged across adjacent cells within one [`TextRun`].
@@ -93,66 +95,121 @@ impl RowCache {
         self.rows.len()
     }
 
-    /// Updates cached rows for `snapshot`, reshaping only damaged rows unless the render key
-    /// changed (font, size, theme, viewport width, scroll offset, or grid dimensions).
-    pub(super) fn sync(&mut self, snapshot: &Arc<Snapshot>, ctx: &ShapeContext<'_>) {
+    /// Updates cached rows for `snapshot`, reshaping only damaged rows or rows whose selection
+    /// or find highlights changed, unless the render key changed.
+    pub(super) fn sync(
+        &mut self,
+        snapshot: &Arc<Snapshot>,
+        find_highlights: &[GridFindHighlight],
+        ctx: &ShapeContext<'_>,
+    ) {
         if self.key.as_ref() != Some(&ctx.key) {
-            self.rebuild_all(snapshot, ctx);
+            self.rebuild_all(snapshot, find_highlights, ctx);
             return;
         }
         let snapshot_ref = Arc::downgrade(snapshot);
-        if self
+        let same_snapshot = self
             .last_snapshot
             .as_ref()
-            .is_some_and(|prev| prev.ptr_eq(&snapshot_ref))
-        {
+            .is_some_and(|prev| prev.ptr_eq(&snapshot_ref));
+        if same_snapshot && !self.find_highlights_differ(snapshot.rows.len(), find_highlights) {
             return;
         }
         self.last_snapshot = Some(snapshot_ref);
-        self.reshape_damaged(snapshot, ctx);
+        self.reshape_damaged(snapshot, find_highlights, same_snapshot, ctx);
     }
 
     pub(super) fn row(&self, index: usize) -> Option<&CachedRow> {
         self.rows.get(index)?.as_ref()
     }
 
-    fn rebuild_all(&mut self, snapshot: &Arc<Snapshot>, ctx: &ShapeContext<'_>) {
+    fn find_highlights_differ(&self, row_count: usize, highlights: &[GridFindHighlight]) -> bool {
+        if highlights.is_empty() {
+            return self
+                .rows
+                .iter()
+                .flatten()
+                .any(|row| !row.find_ranges.is_empty());
+        }
+        for row_idx in 0..row_count {
+            let expected = row_find_ranges(highlights, row_idx);
+            let differs = self
+                .rows
+                .get(row_idx)
+                .and_then(Option::as_ref)
+                .is_none_or(|cached| cached.find_ranges != expected);
+            if differs {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn rebuild_all(
+        &mut self,
+        snapshot: &Arc<Snapshot>,
+        find_highlights: &[GridFindHighlight],
+        ctx: &ShapeContext<'_>,
+    ) {
         self.key = Some(ctx.key.clone());
         self.last_snapshot = Some(Arc::downgrade(snapshot));
         self.rows.clear();
         self.rows.reserve(snapshot.rows.len());
         for (row_idx, cells) in snapshot.rows.iter().enumerate() {
             let selected = row_selection(snapshot, row_idx, ctx.key.col_count);
-            let shaped = self.shape_row(cells, selected, ctx);
+            let find_ranges = row_find_ranges(find_highlights, row_idx);
+            let shaped = self.shape_row(cells, selected, find_ranges, ctx);
             self.rows.push(Some(shaped));
         }
     }
 
-    fn reshape_damaged(&mut self, snapshot: &Arc<Snapshot>, ctx: &ShapeContext<'_>) {
+    fn reshape_damaged(
+        &mut self,
+        snapshot: &Arc<Snapshot>,
+        find_highlights: &[GridFindHighlight],
+        same_snapshot: bool,
+        ctx: &ShapeContext<'_>,
+    ) {
         let mut shaped_flags = vec![false; snapshot.rows.len()];
-        for &row_u16 in &snapshot.damaged {
-            let row_idx = usize::from(row_u16);
-            if let Some(flag) = shaped_flags.get_mut(row_idx)
-                && !*flag
-            {
-                *flag = true;
-                let selected = row_selection(snapshot, row_idx, ctx.key.col_count);
-                let shaped = self.shape_row(&snapshot.rows[row_idx], selected, ctx);
-                self.rows[row_idx] = Some(shaped);
-            }
+        if !same_snapshot {
+            self.reshape_snapshot_damage(snapshot, find_highlights, &mut shaped_flags, ctx);
         }
         for (row_idx, cells) in snapshot.rows.iter().enumerate() {
             if shaped_flags[row_idx] {
                 continue;
             }
             let selected = row_selection(snapshot, row_idx, ctx.key.col_count);
-            let selection_changed = self.rows[row_idx]
-                .as_ref()
-                .is_none_or(|cached| cached.selection != selected);
-            if selection_changed {
-                let shaped = self.shape_row(cells, selected, ctx);
+            let find_ranges = row_find_ranges(find_highlights, row_idx);
+            let overlay_changed = self.rows[row_idx].as_ref().is_none_or(|cached| {
+                cached.selection != selected || cached.find_ranges != find_ranges
+            });
+            if overlay_changed {
+                let shaped = self.shape_row(cells, selected, find_ranges, ctx);
                 self.rows[row_idx] = Some(shaped);
             }
+        }
+    }
+
+    fn reshape_snapshot_damage(
+        &mut self,
+        snapshot: &Arc<Snapshot>,
+        find_highlights: &[GridFindHighlight],
+        shaped_flags: &mut [bool],
+        ctx: &ShapeContext<'_>,
+    ) {
+        for &row_u16 in &snapshot.damaged {
+            let row_idx = usize::from(row_u16);
+            let Some(flag) = shaped_flags.get_mut(row_idx) else {
+                continue;
+            };
+            if *flag {
+                continue;
+            }
+            *flag = true;
+            let selected = row_selection(snapshot, row_idx, ctx.key.col_count);
+            let find_ranges = row_find_ranges(find_highlights, row_idx);
+            let shaped = self.shape_row(&snapshot.rows[row_idx], selected, find_ranges, ctx);
+            self.rows[row_idx] = Some(shaped);
         }
     }
 
@@ -160,6 +217,7 @@ impl RowCache {
         &mut self,
         cells: &[Cell],
         selection: Option<Range<usize>>,
+        find_ranges: Vec<Range<usize>>,
         ctx: &ShapeContext<'_>,
     ) -> CachedRow {
         #[cfg(test)]
@@ -173,9 +231,11 @@ impl RowCache {
                 wide_glyphs: Vec::new(),
                 bg_runs,
                 selection,
+                find_ranges,
             };
         };
-        let (text, runs, wide_glyphs) = build_row_runs(&cells[..=last], selection.as_ref(), ctx);
+        let (text, runs, wide_glyphs) =
+            build_row_runs(&cells[..=last], selection.as_ref(), &find_ranges, ctx);
         let line = if text.is_empty() {
             None
         } else {
@@ -191,6 +251,7 @@ impl RowCache {
             wide_glyphs,
             bg_runs,
             selection,
+            find_ranges,
         }
     }
 
@@ -262,9 +323,21 @@ fn row_selection(snapshot: &Snapshot, row: usize, cols: usize) -> Option<Range<u
     selection_columns(selection, row, cols, snapshot.display_offset)
 }
 
+fn row_find_ranges(highlights: &[GridFindHighlight], row: usize) -> Vec<Range<usize>> {
+    if highlights.is_empty() {
+        return Vec::new();
+    }
+    highlights
+        .iter()
+        .filter(|h| usize::from(h.row) == row && h.end_col > h.start_col)
+        .map(|h| h.start_col..h.end_col)
+        .collect()
+}
+
 fn build_row_runs(
     cells: &[Cell],
     selected: Option<&Range<usize>>,
+    find_ranges: &[Range<usize>],
     ctx: &ShapeContext<'_>,
 ) -> (String, Vec<TextRun>, Vec<WideGlyph>) {
     let mut text = String::with_capacity(cells.len());
@@ -274,7 +347,9 @@ fn build_row_runs(
     let mut wide_decor: Option<RunStyle> = None;
 
     for (col, cell) in cells.iter().enumerate() {
-        let fg = if selected.is_some_and(|range| range.contains(&col)) {
+        let fg = if find_ranges.iter().any(|range| range.contains(&col)) {
+            ctx.key.colors.find_match_text
+        } else if selected.is_some_and(|range| range.contains(&col)) {
             resolve_selected_fg(cell, &ctx.key.colors)
         } else {
             resolve_cell_colors(cell, &ctx.key.colors).fg

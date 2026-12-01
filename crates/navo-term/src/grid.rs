@@ -418,6 +418,33 @@ impl Grid {
         (!trimmed.is_empty()).then_some(trimmed)
     }
 
+    /// Visits every retained line (`0..total_lines`) in ascending order, reusing one scratch
+    /// buffer and providing `(abs_line, text, byte_to_col)` where `byte_to_col.len() == text.len() + 1`
+    /// maps every UTF-8 byte offset (plus trailing sentinel) to its exact grid column index.
+    pub fn for_each_line(&self, mut visit: impl FnMut(usize, &str, &[usize])) {
+        let state = self.lock();
+        let grid = state.term.grid();
+        let history = grid.history_size();
+        let total = history.saturating_add(grid.screen_lines());
+        let cols = grid.columns();
+        if cols == 0 {
+            return;
+        }
+        let mut buf = String::with_capacity(cols);
+        let mut byte_to_col = Vec::with_capacity(cols.saturating_add(1));
+        for abs_line in 0..total {
+            let Some(line_idx) = abs_to_grid_line(abs_line, history) else {
+                break;
+            };
+            buf.clear();
+            byte_to_col.clear();
+            fill_line_with_cols(&mut buf, &mut byte_to_col, &grid[line_idx], cols);
+            if !buf.is_empty() {
+                visit(abs_line, &buf, &byte_to_col);
+            }
+        }
+    }
+
     /// The modes the shell turned on, for encoding keys and pastes.
     pub fn modes(&self) -> Modes {
         let mode = *self.lock().term.mode();
@@ -697,6 +724,46 @@ fn append_row_text(
         out.push(if cell.c == '\0' { ' ' } else { cell.c });
     }
     wrapped
+}
+
+fn fill_line_with_cols(
+    out: &mut String,
+    byte_to_col: &mut Vec<usize>,
+    row: &alacritty_terminal::grid::Row<TermCell>,
+    cols: usize,
+) {
+    let mut end_col = cols;
+    while end_col > 0 {
+        let cell = &row[Column(end_col - 1)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) || cell.c == ' ' || cell.c == '\0' {
+            end_col -= 1;
+        } else {
+            break;
+        }
+    }
+    if end_col == 0 {
+        return;
+    }
+    let mut last_end = 0usize;
+    for col in 0..end_col {
+        let cell = &row[Column(col)];
+        if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        let ch = if cell.c == '\0' { ' ' } else { cell.c };
+        let width = if cell.flags.contains(Flags::WIDE_CHAR) {
+            2
+        } else {
+            1
+        };
+        let len = ch.len_utf8();
+        out.push(ch);
+        for _ in 0..len {
+            byte_to_col.push(col);
+        }
+        last_end = col.saturating_add(width);
+    }
+    byte_to_col.push(last_end);
 }
 
 fn rows(term: &Term<GridEvents>) -> Vec<RowCells> {
