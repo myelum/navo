@@ -1,15 +1,17 @@
 //! Tests for the Classic Find overlay: General, Text, Filters, Saved tabs and Alt+F7 routing.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, Role, TestAppContext};
 use navo_core::Location;
-use navo_core::find::TextEncoding;
+use navo_core::find::{GitRules, TextEncoding};
 use navo_fs::find::FindProgress;
 
-use super::super::{DriveHooks, DriveIcon, DriveInfo, NavoWindow, StartOptions};
+use super::super::{
+    DriveHooks, DriveIcon, DriveInfo, FindHooks, NavoWindow, SavedSearch, SearchHooks, StartOptions,
+};
 use super::{fake, open_options, options_for, settle, two_panes};
 use crate::command_center::ContentSource;
 
@@ -243,4 +245,200 @@ fn classic_escape_closes_overlay_and_restores_pane_focus(cx: &mut TestAppContext
         rig.core_pane_focused(cx),
         "pane focus should be restored after closing Classic Find"
     );
+}
+
+#[derive(Default)]
+struct SavedStore {
+    next_id: i64,
+    items: Vec<SavedSearch>,
+}
+
+fn rig_with_saved(
+    cx: &mut TestAppContext,
+    initial: Vec<SavedSearch>,
+) -> (Rig, Arc<Mutex<SavedStore>>) {
+    let next_id = initial.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+    let store = Arc::new(Mutex::new(SavedStore {
+        next_id,
+        items: initial,
+    }));
+    let list_store = Arc::clone(&store);
+    let save_store = Arc::clone(&store);
+    let delete_store = Arc::clone(&store);
+    let fs = fake();
+    let state = two_panes(&fs);
+    let options = StartOptions {
+        drives: DriveHooks {
+            refresh: Arc::new(test_drives),
+            ..DriveHooks::none()
+        },
+        search: SearchHooks {
+            find: FindHooks {
+                saved: Arc::new(move || list_store.lock().expect("saved lock").items.clone()),
+                save_search: Arc::new(move |name, query, base| {
+                    let mut guard = save_store.lock().expect("saved lock");
+                    let id = guard.next_id;
+                    guard.next_id += 1;
+                    guard.items.push(SavedSearch {
+                        id,
+                        name: name.to_owned(),
+                        query: query.to_owned(),
+                        base: base.map(str::to_owned),
+                    });
+                    Ok(id)
+                }),
+                delete_saved: Arc::new(move |id| {
+                    let mut guard = delete_store.lock().expect("saved lock");
+                    guard.items.retain(|item| item.id != id);
+                    Ok(())
+                }),
+                ..FindHooks::none()
+            },
+            ..SearchHooks::none()
+        },
+        ..options_for(fs, state)
+    };
+    let (window, view) = open_options(cx, options);
+    view.update(cx, |view, _| {
+        view.command_center.content_source =
+            ContentSource::with_walk(Arc::new(|_, _, _, _| Ok(FindProgress::default())));
+    });
+    settle(cx, &view);
+    (Rig { window, view }, store)
+}
+
+#[gpui_kit::test]
+fn classic_filters_tab_builds_tokens_and_submits_query(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.open_classic(cx);
+
+    rig.press(cx, "alt-f");
+    rig.type_into(cx, "find-classic-ext", "rs,toml");
+    rig.type_into(cx, "find-classic-size", "<50MB");
+    rig.type_into(cx, "find-classic-modified", "<7d");
+    rig.type_into(cx, "find-classic-attrs", "hidden,-readonly");
+    rig.click(cx, "find-classic-archives");
+    rig.click(cx, "find-classic-git-off");
+    rig.click(cx, "find-classic-docs");
+
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        let label = window
+            .find("find-classic-token-preview")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(label.contains("ext:rs,toml"), "missing ext: {label}");
+        assert!(label.contains("size:<"), "missing size: {label}");
+        assert!(label.contains("mod:<7d"), "missing mod: {label}");
+        assert!(
+            label.contains("attr:hidden,-readonly"),
+            "missing attrs: {label}"
+        );
+        assert!(label.contains("arc:on"), "missing arc: {label}");
+        assert!(label.contains("git:off"), "missing git: {label}");
+        assert!(label.contains("docs:on"), "missing docs: {label}");
+    })
+    .expect("navo window");
+
+    rig.press(cx, "enter");
+
+    rig.view.read_with(cx, |view, cx| {
+        assert!(view.find.is_open());
+        let book = view.find.book().read(cx);
+        let tab = book.active().expect("active results tab");
+        assert_eq!(tab.query.ext, ["rs", "toml"]);
+        assert!(tab.query.size.is_some());
+        assert!(tab.query.modified.is_some());
+        assert_eq!(tab.query.attrs.len(), 2);
+        assert!(tab.query.archives);
+        assert_eq!(tab.query.git_rules, GitRules::Off);
+        assert!(tab.query.docs);
+    });
+}
+
+#[gpui_kit::test]
+fn classic_saved_tab_loads_deletes_and_saves_via_background_hooks(cx: &mut TestAppContext) {
+    let (rig, store) = rig_with_saved(
+        cx,
+        vec![
+            SavedSearch {
+                id: 1,
+                name: "Rust TODOs".to_owned(),
+                query: "TODO ext:rs case:on arc:on".to_owned(),
+                base: Some("/tmp/proj".to_owned()),
+            },
+            SavedSearch {
+                id: 2,
+                name: "Old Logs".to_owned(),
+                query: "error ext:log".to_owned(),
+                base: Some("/tmp/logs".to_owned()),
+            },
+        ],
+    );
+    rig.open_classic(cx);
+
+    // Switch to Saved tab via Alt+S; background hook loads both items.
+    rig.press(cx, "alt-s");
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("find-classic-saved-row", 1usize)).visible());
+        assert!(window.find(("find-classic-saved-row", 2usize)).visible());
+    })
+    .expect("navo window");
+
+    // Load saved search #1 -> populates form fields and token preview.
+    rig.click(cx, ("find-classic-saved-load", 1usize));
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        let label = window
+            .find("find-classic-token-preview")
+            .label()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(label.contains("TODO"), "loaded text missing: {label}");
+        assert!(label.contains("ext:rs"), "loaded ext missing: {label}");
+        assert!(label.contains("case:on"), "loaded case missing: {label}");
+        assert!(label.contains("arc:on"), "loaded arc missing: {label}");
+        assert!(
+            label.contains("in:/tmp/proj"),
+            "loaded base folder missing: {label}"
+        );
+    })
+    .expect("navo window");
+
+    // Switch back to Saved tab, delete #2, verify list refreshes and notice appears.
+    rig.press(cx, "alt-s");
+    rig.click(cx, ("find-classic-saved-delete", 2usize));
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("find-classic-saved-row", 1usize)).visible());
+        assert!(
+            window
+                .try_find(("find-classic-saved-row", 2usize))
+                .is_none()
+        );
+        let notice = window.find("find-classic-saved-notice");
+        assert!(notice.visible());
+        assert_eq!(notice.role(), Some(Role::Status));
+    })
+    .expect("navo window");
+    assert_eq!(store.lock().expect("saved lock").items.len(), 1);
+
+    // Save current query under a new name -> persists via hook and appears in list.
+    rig.type_into(cx, "find-classic-save-name", "My Saved");
+    rig.click(cx, "find-classic-save-btn");
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(("find-classic-saved-row", 3usize)).visible());
+        let notice = window.find("find-classic-saved-notice");
+        assert!(notice.visible());
+        assert_eq!(notice.role(), Some(Role::Status));
+    })
+    .expect("navo window");
+    let items = store.lock().expect("saved lock").items.clone();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1].name, "My Saved");
+    assert!(items[1].query.contains("TODO"));
+    assert!(items[1].query.contains("ext:rs"));
 }

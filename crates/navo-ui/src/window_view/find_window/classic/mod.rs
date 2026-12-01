@@ -1,6 +1,8 @@
 //! Classic Find overlay state, input synchronization, validation, and keyboard routing.
 
+mod filters;
 mod general;
+mod saved;
 mod text;
 mod view;
 
@@ -53,16 +55,26 @@ enum InputKind {
     Depth,
     Text,
     Hex,
+    Ext,
+    Size,
+    Modified,
+    Attrs,
+    SaveName,
 }
 
 impl InputKind {
-    fn field(self) -> ClassicField {
+    fn field(self) -> Option<ClassicField> {
         match self {
-            Self::Names => ClassicField::Names,
-            Self::FolderAdd => ClassicField::Folders,
-            Self::Depth => ClassicField::Depth,
-            Self::Text => ClassicField::Text,
-            Self::Hex => ClassicField::Hex,
+            Self::Names => Some(ClassicField::Names),
+            Self::FolderAdd => Some(ClassicField::Folders),
+            Self::Depth => Some(ClassicField::Depth),
+            Self::Text => Some(ClassicField::Text),
+            Self::Hex => Some(ClassicField::Hex),
+            Self::Ext => Some(ClassicField::Ext),
+            Self::Size => Some(ClassicField::Size),
+            Self::Modified => Some(ClassicField::Modified),
+            Self::Attrs => Some(ClassicField::Attrs),
+            Self::SaveName => None,
         }
     }
 }
@@ -74,6 +86,11 @@ pub(super) struct ClassicInputs {
     pub(super) depth: Entity<TextFieldState>,
     pub(super) text: Entity<TextFieldState>,
     pub(super) hex: Entity<TextFieldState>,
+    pub(super) ext: Entity<TextFieldState>,
+    pub(super) size: Entity<TextFieldState>,
+    pub(super) modified: Entity<TextFieldState>,
+    pub(super) attrs: Entity<TextFieldState>,
+    pub(super) save_name: Entity<TextFieldState>,
 }
 
 impl ClassicInputs {
@@ -84,17 +101,45 @@ impl ClassicInputs {
             depth: text_field_state(t!("find-classic-depth-placeholder"), window, cx),
             text: text_field_state(t!("find-classic-text-placeholder"), window, cx),
             hex: text_field_state(t!("find-classic-hex-placeholder"), window, cx),
+            ext: text_field_state(t!("find-classic-ext-placeholder"), window, cx),
+            size: text_field_state(t!("find-classic-size-placeholder"), window, cx),
+            modified: text_field_state(t!("find-classic-modified-placeholder"), window, cx),
+            attrs: text_field_state(t!("find-classic-attrs-placeholder"), window, cx),
+            save_name: text_field_state(t!("find-classic-save-name-placeholder"), window, cx),
         }
     }
 
-    fn entries(&self) -> [(InputKind, &Entity<TextFieldState>); 5] {
+    fn entries(&self) -> [(InputKind, &Entity<TextFieldState>); 10] {
         [
             (InputKind::Names, &self.names),
             (InputKind::FolderAdd, &self.folder_add),
             (InputKind::Depth, &self.depth),
             (InputKind::Text, &self.text),
             (InputKind::Hex, &self.hex),
+            (InputKind::Ext, &self.ext),
+            (InputKind::Size, &self.size),
+            (InputKind::Modified, &self.modified),
+            (InputKind::Attrs, &self.attrs),
+            (InputKind::SaveName, &self.save_name),
         ]
+    }
+
+    /// Populates every form text field from a loaded [`ClassicForm`].
+    pub(super) fn fill_from_form(&self, form: &ClassicForm, window: &mut Window, cx: &mut App) {
+        let depth = form.depth.map(|d| d.to_string()).unwrap_or_default();
+        let pairs = [
+            (&self.names, form.names.clone()),
+            (&self.depth, depth),
+            (&self.text, form.text.clone()),
+            (&self.hex, form.hex.clone()),
+            (&self.ext, form.ext.clone()),
+            (&self.size, form.size.clone()),
+            (&self.modified, form.modified.clone()),
+            (&self.attrs, form.attrs.clone()),
+        ];
+        for (input, value) in pairs {
+            input.update(cx, |field, cx| field.set_value(value, window, cx));
+        }
     }
 
     fn any_focused(&self, window: &Window, cx: &App) -> bool {
@@ -114,6 +159,7 @@ pub(super) struct ClassicOverlay {
     pub(super) inputs: ClassicInputs,
     pub(super) errors: Vec<(ClassicField, String)>,
     pub(super) depth_error: Option<SharedString>,
+    saved: saved::SavedState,
     pub(super) focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -169,6 +215,7 @@ impl NavoWindow {
             inputs,
             errors: Vec::new(),
             depth_error: None,
+            saved: saved::SavedState::default(),
             focus,
             _subs: subs,
         });
@@ -205,12 +252,19 @@ impl NavoWindow {
                 open.focused_field = Some(ClassicField::Text);
                 open.inputs.text.read(cx).focus_handle(cx)
             }
-            ClassicTab::Filters | ClassicTab::Saved => {
+            ClassicTab::Filters => {
+                open.focused_field = Some(ClassicField::Ext);
+                open.inputs.ext.read(cx).focus_handle(cx)
+            }
+            ClassicTab::Saved => {
                 open.focused_field = None;
-                open.focus.clone()
+                open.inputs.save_name.read(cx).focus_handle(cx)
             }
         };
         window.focus(&target, cx);
+        if tab == ClassicTab::Saved {
+            self.load_classic_saved(window, cx);
+        }
         cx.notify();
     }
 
@@ -222,6 +276,10 @@ impl NavoWindow {
         open.form.names = open.inputs.names.read(cx).value().trim().to_owned();
         open.form.text = open.inputs.text.read(cx).value().to_string();
         open.form.hex = open.inputs.hex.read(cx).value().trim().to_owned();
+        open.form.ext = open.inputs.ext.read(cx).value().trim().to_owned();
+        open.form.size = open.inputs.size.read(cx).value().trim().to_owned();
+        open.form.modified = open.inputs.modified.read(cx).value().trim().to_owned();
+        open.form.attrs = open.inputs.attrs.read(cx).value().trim().to_owned();
         let depth_raw = open.inputs.depth.read(cx).value().trim().to_owned();
         if depth_raw.is_empty() {
             open.form.depth = None;
@@ -307,26 +365,37 @@ impl NavoWindow {
             self.select_classic_tab(tab, window, cx);
             return true;
         }
-        let on_text = self
-            .find
-            .classic
-            .as_ref()
-            .is_some_and(|open| open.tab == ClassicTab::Text);
-        if !on_text {
-            return false;
+        let active_tab = self.find.classic.as_ref().map(|open| open.tab);
+        match active_tab {
+            Some(ClassicTab::Text) => {
+                let field = match key {
+                    "c" => Some(ClassicField::Case),
+                    "e" => Some(ClassicField::Regex),
+                    "w" => Some(ClassicField::Word),
+                    "n" => Some(ClassicField::Not),
+                    _ => None,
+                };
+                if let Some(field) = field {
+                    self.toggle_classic_text_flag(field, cx);
+                    return true;
+                }
+                false
+            }
+            Some(ClassicTab::Filters) => {
+                let field = match key {
+                    "a" => Some(ClassicField::Archives),
+                    "i" => Some(ClassicField::GitOff),
+                    "d" => Some(ClassicField::Docs),
+                    _ => None,
+                };
+                if let Some(field) = field {
+                    self.toggle_classic_filter_flag(field, cx);
+                    return true;
+                }
+                false
+            }
+            _ => false,
         }
-        let flag = match key {
-            "c" => Some(ClassicField::Case),
-            "e" => Some(ClassicField::Regex),
-            "w" => Some(ClassicField::Word),
-            "n" => Some(ClassicField::Not),
-            _ => None,
-        };
-        let Some(field) = flag else {
-            return false;
-        };
-        self.toggle_classic_text_flag(field, cx);
-        true
     }
 }
 
@@ -346,20 +415,17 @@ fn watch_classic_inputs(
                 move |view, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Focus => {
                         if let Some(open) = view.find.classic.as_mut() {
-                            open.focused_field = Some(kind.field());
+                            open.focused_field = kind.field();
                             cx.notify();
                         }
                     }
-                    InputEvent::Change => view.sync_classic_form(cx),
-                    InputEvent::PressEnter { .. } => {
-                        if kind == InputKind::FolderAdd
-                            && view.add_classic_folder_if_typed(window, cx)
-                        {
-                            return;
-                        }
-                        view.submit_classic_find(window, cx);
-                    }
-                    InputEvent::Blur => {}
+                    InputEvent::Change if kind != InputKind::SaveName => view.sync_classic_form(cx),
+                    InputEvent::Change | InputEvent::Blur => {}
+                    InputEvent::PressEnter { .. } => match kind {
+                        InputKind::SaveName => view.save_current_classic_search(window, cx),
+                        InputKind::FolderAdd if view.add_classic_folder_if_typed(window, cx) => {}
+                        _ => view.submit_classic_find(window, cx),
+                    },
                 },
             )
         })

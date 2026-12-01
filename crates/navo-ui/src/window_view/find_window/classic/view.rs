@@ -86,7 +86,8 @@ impl NavoWindow {
         let body = match open.tab {
             ClassicTab::General => self.classic_general_tab(open, t, cx),
             ClassicTab::Text => self.classic_text_tab(open, t, cx),
-            ClassicTab::Filters | ClassicTab::Saved => classic_placeholder_tab(t),
+            ClassicTab::Filters => self.classic_filters_tab(open, t, cx),
+            ClassicTab::Saved => self.classic_saved_tab(open, t, cx),
         };
         div()
             .id("find-classic-dialog")
@@ -385,15 +386,6 @@ fn classic_error_badge(message: SharedString, t: &Theme) -> impl IntoElement {
         .text_size(t.typography.small)
         .text_color(t.find.bad)
         .child(message)
-}
-
-fn classic_placeholder_tab(t: &Theme) -> AnyElement {
-    div()
-        .py(t.spacing.lg)
-        .text_size(t.typography.small)
-        .text_color(t.colors.muted)
-        .child(t!("find-classic-tab-coming-soon"))
-        .into_any_element()
 }
 
 fn dialog_shadow(t: &Theme) -> Vec<BoxShadow> {
