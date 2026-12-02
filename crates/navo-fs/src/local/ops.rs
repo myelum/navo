@@ -51,6 +51,99 @@ fn shell_drops_trailing_dot_or_space(path: &std::path::Path) -> bool {
     })
 }
 
+/// Maps a Windows shell / COM / Win32 recycle error code (`HRESULT` or Win32 error) to `FsErrorKind`.
+#[cfg(any(windows, test))]
+fn windows_recycle_error_kind(code: i32) -> FsErrorKind {
+    let raw = code.cast_unsigned();
+    if raw & 0xFFFF_0000 == 0x8007_0000 {
+        return match raw & 0xFFFF {
+            995 => FsErrorKind::Cancelled,
+            win32 => FsErrorKind::from_windows_code(win32),
+        };
+    }
+    match raw {
+        0x8027_0027 | 0x8027_0028 | 0x8003_0020 => FsErrorKind::SharingViolation,
+        0x8003_0021 => FsErrorKind::Locked,
+        0x8027_0002 | 0x8027_0021 | 0x8027_0022 | 0x8027_003F => FsErrorKind::AccessDenied,
+        0x8027_0023 | 0x8027_0024 => FsErrorKind::NotFound,
+        0x8027_0025 | 0x8027_0026 => FsErrorKind::NetworkLost,
+        0x8027_000E | 0x8027_0032 | 0x8027_0033 => FsErrorKind::DiskFull,
+        0x8027_001D | 0x8027_001E | 0x8027_0038 => FsErrorKind::PathTooLong,
+        0x8027_001B | 0x8027_001C | 0x8027_001F => FsErrorKind::NameInvalid,
+        0x8027_0000 | 0x8027_0001 | 995 => FsErrorKind::Cancelled,
+        other => FsErrorKind::from_windows_code(other),
+    }
+}
+
+/// Maps `trash::Error::Os` error codes using Windows HRESULT rules on Windows and errno on Unix.
+fn recycle_os_kind(code: i32) -> FsErrorKind {
+    #[cfg(windows)]
+    {
+        windows_recycle_error_kind(code)
+    }
+    #[cfg(not(windows))]
+    {
+        #[cfg(test)]
+        if code < 0 {
+            return windows_recycle_error_kind(code);
+        }
+        FsErrorKind::from_errno(code)
+    }
+}
+
+/// Attaches Restart Manager lock holders for sharing/lock failures, or upgrades an opaque shell
+/// `Unknown` error to `SharingViolation` when an active holder is found.
+fn attach_recycle_holders(
+    kind: FsErrorKind,
+    os_code: Option<i32>,
+    location: &Location,
+    lookup_holders: impl FnOnce() -> Vec<LockHolder>,
+) -> FsError {
+    let (kind, holders) = match kind {
+        FsErrorKind::SharingViolation | FsErrorKind::Locked => (kind, lookup_holders()),
+        FsErrorKind::Unknown => {
+            let found = lookup_holders();
+            let upgraded = if found.is_empty() {
+                kind
+            } else {
+                FsErrorKind::SharingViolation
+            };
+            (upgraded, found)
+        }
+        _ => (kind, Vec::new()),
+    };
+    FsError {
+        kind,
+        location: Some(location.clone()),
+        os_code,
+        holders,
+    }
+}
+
+/// Maps a `trash::delete` failure to a typed `FsError`, attributing lock holders on sharing/lock errors.
+fn map_recycle_error(
+    failure: &trash::Error,
+    location: &Location,
+    lookup_holders: impl FnOnce() -> Vec<LockHolder>,
+) -> FsError {
+    match failure {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        trash::Error::FileSystem { source, .. } => io_error(source, location),
+        trash::Error::Os { code, .. } => attach_recycle_holders(
+            recycle_os_kind(*code),
+            Some(*code),
+            location,
+            lookup_holders,
+        ),
+        trash::Error::TargetedRoot | trash::Error::ConvertOsString { .. } => {
+            error(FsErrorKind::NameInvalid, location)
+        }
+        trash::Error::CouldNotAccess { .. } => error(FsErrorKind::AccessDenied, location),
+        trash::Error::CanonicalizePath { .. } => error(FsErrorKind::NotFound, location),
+        _ => attach_recycle_holders(FsErrorKind::Unknown, None, location, lookup_holders),
+    }
+}
+
 impl ProviderOps for LocalFs {
     fn pause_git(&self, location: &Location) -> Result<Option<crate::GitPauseGuard>, FsError> {
         git_paused(location).map(|pause| Some(crate::GitPauseGuard::new(pause)))
@@ -346,7 +439,8 @@ impl ProviderOps for LocalFs {
         if shell_drops_trailing_dot_or_space(&path) {
             return Err(error(FsErrorKind::NameInvalid, location));
         }
-        trash::delete(path).map_err(|_| error(FsErrorKind::Unknown, location))
+        trash::delete(path)
+            .map_err(|failure| map_recycle_error(&failure, location, || lock_holders(location)))
     }
 
     fn make_link(&self, target_of: &Location, at: &Location) -> Result<(), FsError> {
@@ -400,7 +494,7 @@ mod tests {
     use navo_core::{FsErrorKind, Location, LockHolder, ProviderPath};
 
     use super::shell_drops_trailing_dot_or_space;
-    use super::{git_busy, with_git_holder};
+    use super::{git_busy, map_recycle_error, windows_recycle_error_kind, with_git_holder};
 
     #[test]
     fn a_paused_git_read_is_locked_and_names_git() {
@@ -454,6 +548,95 @@ mod tests {
         assert!(shell_drops_trailing_dot_or_space(Path::new(
             r"\\?\C:\dotted.\ordinary.txt"
         )));
+    }
+
+    #[test]
+    fn recycle_sharing_violation_hresults_attribute_lock_holders() {
+        let location = Location::local(ProviderPath::from_text("/tmp/locked.txt")).unwrap();
+        let holder = || {
+            vec![LockHolder {
+                name: "Windows PowerShell".into(),
+                pid: 4242,
+            }]
+        };
+        for code in [
+            0x8027_0027_u32 as i32, // COPYENGINE_E_SHARING_VIOLATION_SRC
+            0x8027_0028_u32 as i32, // COPYENGINE_E_SHARING_VIOLATION_DEST
+            0x8007_0020_u32 as i32, // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)
+            0x8003_0020_u32 as i32, // STG_E_SHAREVIOLATION
+        ] {
+            let err = trash::Error::Os {
+                code,
+                description: "in use".into(),
+            };
+            let mapped = map_recycle_error(&err, &location, holder);
+            assert_eq!(mapped.kind, FsErrorKind::SharingViolation, "{code:#010x}");
+            assert_eq!(mapped.os_code, Some(code));
+            assert_eq!(mapped.holders, holder());
+            assert!(
+                mapped.message().contains("Windows PowerShell"),
+                "{}",
+                mapped.message()
+            );
+        }
+        for code in [
+            0x8007_0021_u32 as i32, // HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION)
+            0x8003_0021_u32 as i32, // STG_E_LOCKVIOLATION
+        ] {
+            let err = trash::Error::Os {
+                code,
+                description: "locked".into(),
+            };
+            let mapped = map_recycle_error(&err, &location, holder);
+            assert_eq!(mapped.kind, FsErrorKind::Locked, "{code:#010x}");
+            assert_eq!(mapped.os_code, Some(code));
+            assert_eq!(mapped.holders, holder());
+        }
+    }
+
+    #[test]
+    fn recycle_maps_copyengine_hresults_and_probes_holders_on_opaque_shell_errors() {
+        let location = Location::local(ProviderPath::from_text("/tmp/item.txt")).unwrap();
+        let cases = [
+            (0x8027_0021_u32 as i32, FsErrorKind::AccessDenied),
+            (0x8027_0002_u32 as i32, FsErrorKind::AccessDenied),
+            (0x8007_0005_u32 as i32, FsErrorKind::AccessDenied),
+            (0x8027_0023_u32 as i32, FsErrorKind::NotFound),
+            (0x8007_0002_u32 as i32, FsErrorKind::NotFound),
+            (0x8027_0032_u32 as i32, FsErrorKind::DiskFull),
+            (0x8027_0038_u32 as i32, FsErrorKind::PathTooLong),
+            (0x8027_001B_u32 as i32, FsErrorKind::NameInvalid),
+            (0x8027_0000_u32 as i32, FsErrorKind::Cancelled),
+            (0x8007_03E3_u32 as i32, FsErrorKind::Cancelled),
+            (32, FsErrorKind::SharingViolation),
+            (33, FsErrorKind::Locked),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(windows_recycle_error_kind(code), expected, "{code:#010x}");
+        }
+
+        let opaque = trash::Error::Os {
+            code: 0x8027_0035_u32 as i32, // COPYENGINE_E_RECYCLE_UNKNOWN_ERROR
+            description: "unknown".into(),
+        };
+        let upgraded = map_recycle_error(&opaque, &location, || {
+            vec![LockHolder {
+                name: "Windows PowerShell".into(),
+                pid: 99,
+            }]
+        });
+        assert_eq!(upgraded.kind, FsErrorKind::SharingViolation);
+        assert_eq!(upgraded.holders.len(), 1);
+
+        let unowned = map_recycle_error(&opaque, &location, Vec::new);
+        assert_eq!(unowned.kind, FsErrorKind::Unknown);
+        assert_eq!(unowned.os_code, Some(0x8027_0035_u32 as i32));
+        assert!(unowned.holders.is_empty());
+
+        let root_err = map_recycle_error(&trash::Error::TargetedRoot, &location, || {
+            panic!("non-locking error should not probe Restart Manager")
+        });
+        assert_eq!(root_err.kind, FsErrorKind::NameInvalid);
     }
 
     #[cfg(windows)]

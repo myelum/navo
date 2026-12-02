@@ -3,13 +3,20 @@
 //! grants it read+execute on one file when it lacks access (S2c1). The rules live in `appcontainer_policy.rs`.
 
 use std::ffi::c_void;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
 
-use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, ERROR_INSUFFICIENT_BUFFER,
+    INVALID_HANDLE_VALUE, LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSidToSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS,
     NO_MULTIPLE_TRUSTEE, SetEntriesInAclW, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
@@ -22,15 +29,23 @@ use windows_sys::Win32::Security::{
     SetKernelObjectSecurity, SetSecurityDescriptorControl, SetSecurityDescriptorDacl,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, READ_CONTROL, ReOpenFile, WRITE_DAC,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    MOVEFILE_REPLACE_EXISTING, MoveFileExW, READ_CONTROL, ReOpenFile, WRITE_DAC,
 };
+use windows_sys::Win32::System::Threading::GetCurrentProcessId;
 
 use super::appcontainer_policy::{
     ALL_APP_PACKAGES, AceView, CONTAINER_NAME, DaclSpan, ERROR_INVALID_ACL, EVERYONE, GrantError,
-    GrantOutcome, GrantStep, READ_EXECUTE, Trustee, already_granted, check_plain_file, locate_dacl,
-    parse_dacl,
+    GrantOutcome, GrantPlan, GrantStep, READ_EXECUTE, Trustee, check_plain_file,
+    grant_helper_files, helper_targets, locate_dacl, parse_dacl, plan_grant, stage_dir_name,
 };
+
+/// `ERROR_STOPPED_ON_SYMLINK`: a staging folder is a reparse point.
+const ERROR_STOPPED_ON_SYMLINK: i32 = 681;
+
+/// Monotonic suffix for staging temp files so concurrent launches never collide.
+static STAGE_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// `SECURITY_DESCRIPTOR_REVISION` (winnt.h).
 const SD_REVISION: u32 = 1;
@@ -143,17 +158,242 @@ pub(crate) fn grant_read_execute(
     check_plain_file(attributes).map_err(|code| fail(GrantStep::CheckTarget, code))?;
     let current = read_dacl(&file).map_err(|code| fail(GrantStep::ReadDacl, code))?;
     let aces = ace_views(&current, sid).map_err(|code| fail(GrantStep::ScanDacl, code))?;
-    if already_granted(&aces) {
+    let plan = plan_grant(&aces);
+    if plan == GrantPlan::AlreadyGranted {
         return Ok(GrantOutcome::AlreadyGranted);
     }
-    let writable = reopen_for_write(&file).map_err(|code| fail(GrantStep::OpenForWrite, code))?;
+    let blocked = plan == GrantPlan::BlockedByDeny;
+    let open_step = if blocked {
+        GrantStep::ScanDacl
+    } else {
+        GrantStep::OpenForWrite
+    };
+    let writable = reopen_for_write(&file).map_err(|code| fail(open_step, code))?;
     let merged = current
         .acl()
         .and_then(|acl| merge_grant(acl, sid))
         .map_err(|code| fail(GrantStep::BuildDacl, code))?;
+    let write_step = if blocked {
+        GrantStep::ScanDacl
+    } else {
+        GrantStep::WriteDacl
+    };
     write_dacl(&writable, merged.0.cast(), current.span.control)
-        .map_err(|code| fail(GrantStep::WriteDacl, code))?;
+        .map_err(|code| fail(write_step, code))?;
     Ok(GrantOutcome::Added)
+}
+
+/// Size and modification stamp of a verified plain source file being staged for AppContainer launch.
+#[derive(Clone, Copy)]
+struct FileStamp {
+    size: u64,
+    mtime: u64,
+    modified: Option<SystemTime>,
+}
+
+/// Stages a user-owned copy of `(program, pdfium.dll)` under `%LOCALAPPDATA%\Navo\pdf-helper\`
+/// and grants `sid` read+execute on that staged pair, keeping full zero-capability AppContainer
+/// confinement when the install directory's DACL is not writable by the current user.
+pub(crate) fn stage_helper_files(
+    program: &Path,
+    sid: &ContainerSid,
+) -> Result<PathBuf, GrantError> {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            GrantError::new(
+                GrantStep::OpenForWrite,
+                Some(program),
+                ERROR_ACCESS_DENIED as i32,
+            )
+        })?;
+    let stage_root = PathBuf::from(local).join("Navo").join("pdf-helper");
+    stage_helper_files_in(program, &stage_root, sid)
+}
+
+/// Stages `(program, pdfium.dll)` inside `stage_root` and grants `sid` read+execute on the copy.
+fn stage_helper_files_in(
+    program: &Path,
+    stage_root: &Path,
+    sid: &ContainerSid,
+) -> Result<PathBuf, GrantError> {
+    let [exe_src, dll_src] = helper_targets(program)?;
+    let exe_name = exe_src
+        .file_name()
+        .ok_or_else(|| GrantError::new(GrantStep::LocateExe, Some(program), 0))?;
+    let (mut exe_file, exe_stamp) = open_plain_source(&exe_src)?;
+    let (mut dll_file, dll_stamp) = open_plain_source(&dll_src)?;
+    let key = stage_dir_name(
+        exe_stamp.size,
+        exe_stamp.mtime,
+        dll_stamp.size,
+        dll_stamp.mtime,
+    );
+    ensure_plain_dir(stage_root)?;
+    let stage_dir = stage_root.join(&key);
+    ensure_plain_dir(&stage_dir)?;
+    let staged_exe = stage_dir.join(exe_name);
+    let staged_dll = stage_dir.join("pdfium.dll");
+    copy_staged_file(&mut exe_file, &staged_exe, exe_stamp)?;
+    copy_staged_file(&mut dll_file, &staged_dll, dll_stamp)?;
+    prune_old_stage_dirs(stage_root, &key);
+    grant_helper_files(&staged_exe, |target| grant_read_execute(target, sid))?;
+    Ok(staged_exe)
+}
+
+/// Opens a source file without following reparse points and confirms it is a plain file.
+fn open_plain_source(path: &Path) -> Result<(File, FileStamp), GrantError> {
+    let fail = |step, code| GrantError::new(step, Some(path), code);
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|e| fail(GrantStep::OpenFile, e.raw_os_error().unwrap_or(-1)))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| fail(GrantStep::CheckTarget, e.raw_os_error().unwrap_or(-1)))?;
+    check_plain_file(meta.file_attributes()).map_err(|code| fail(GrantStep::CheckTarget, code))?;
+    let stamp = FileStamp {
+        size: meta.file_size(),
+        mtime: meta.last_write_time(),
+        modified: meta.modified().ok(),
+    };
+    Ok((file, stamp))
+}
+
+/// Ensures `dir` exists and is a real directory, not a junction or symlink reparse point.
+fn ensure_plain_dir(dir: &Path) -> Result<(), GrantError> {
+    let fail = |step, code| GrantError::new(step, Some(dir), code);
+    fs::create_dir_all(dir)
+        .map_err(|e| fail(GrantStep::OpenForWrite, e.raw_os_error().unwrap_or(-1)))?;
+    let handle = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(dir)
+        .map_err(|e| fail(GrantStep::CheckTarget, e.raw_os_error().unwrap_or(-1)))?;
+    let attrs = handle
+        .metadata()
+        .map_err(|e| fail(GrantStep::CheckTarget, e.raw_os_error().unwrap_or(-1)))?
+        .file_attributes();
+    if attrs & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(fail(GrantStep::CheckTarget, ERROR_STOPPED_ON_SYMLINK));
+    }
+    Ok(())
+}
+
+/// True when `path` is already a plain file matching `stamp`.
+fn staged_matches(path: &Path, stamp: FileStamp) -> Result<bool, GrantError> {
+    let Ok(existing) = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+    else {
+        return Ok(false);
+    };
+    let meta = existing.metadata().map_err(|e| {
+        GrantError::new(
+            GrantStep::CheckTarget,
+            Some(path),
+            e.raw_os_error().unwrap_or(-1),
+        )
+    })?;
+    check_plain_file(meta.file_attributes())
+        .map_err(|code| GrantError::new(GrantStep::CheckTarget, Some(path), code))?;
+    Ok(meta.file_size() == stamp.size && meta.last_write_time() == stamp.mtime)
+}
+
+/// Copies `source` into `dst` via a sibling `create_new` temp file unless `dst` already matches `stamp`.
+fn copy_staged_file(source: &mut File, dst: &Path, stamp: FileStamp) -> Result<(), GrantError> {
+    if staged_matches(dst, stamp)? {
+        return Ok(());
+    }
+    let parent = dst
+        .parent()
+        .ok_or_else(|| GrantError::new(GrantStep::LocateExe, Some(dst), 0))?;
+    // SAFETY: `GetCurrentProcessId` has no preconditions.
+    let pid = unsafe { GetCurrentProcessId() };
+    let seq = STAGE_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".stage-{pid}-{seq}.tmp"));
+    let write_res = write_temp_copy(source, &tmp, stamp);
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = move_staged_into_place(&tmp, dst, stamp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Writes `source` into a brand-new non-reparse temp file and stamps its modification time.
+fn write_temp_copy(source: &mut File, tmp: &Path, stamp: FileStamp) -> Result<(), GrantError> {
+    let fail = |e: io::Error| {
+        GrantError::new(
+            GrantStep::OpenForWrite,
+            Some(tmp),
+            e.raw_os_error().unwrap_or(-1),
+        )
+    };
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(tmp)
+        .map_err(fail)?;
+    io::copy(source, &mut out).map_err(fail)?;
+    if let Some(modified) = stamp.modified {
+        let _ = out.set_modified(modified);
+    }
+    out.sync_all().map_err(fail)
+}
+
+/// Atomically renames `tmp` onto `dst`, tolerating a concurrent race that produced the same `stamp`.
+fn move_staged_into_place(tmp: &Path, dst: &Path, stamp: FileStamp) -> Result<(), GrantError> {
+    let from: Vec<u16> = tmp.as_os_str().encode_wide().chain([0]).collect();
+    let to: Vec<u16> = dst.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: both slices are NUL-terminated UTF-16 paths living for the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        return Ok(());
+    }
+    let code = last_error();
+    let exists = matches!(code as u32, ERROR_ALREADY_EXISTS | ERROR_FILE_EXISTS);
+    if exists && staged_matches(dst, stamp)? {
+        let _ = fs::remove_file(tmp);
+        return Ok(());
+    }
+    // SAFETY: both slices are NUL-terminated UTF-16 paths living for the call.
+    if exists && unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING) } != 0
+    {
+        return Ok(());
+    }
+    Err(GrantError::new(
+        GrantStep::OpenForWrite,
+        Some(dst),
+        if exists { last_error() } else { code },
+    ))
+}
+
+/// Best-effort cleanup of stale staged helper directories from older builds.
+fn prune_old_stage_dirs(stage_root: &Path, keep: &str) {
+    let Ok(entries) = fs::read_dir(stage_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(text) = name.to_str() else {
+            continue;
+        };
+        if !text.starts_with("v1-") || text == keep {
+            continue;
+        }
+        let is_plain_dir = entry.metadata().is_ok_and(|meta| {
+            meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+        });
+        if is_plain_dir {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Reopens the same file object as `file` with WRITE_DAC added. Fails with the Win32 error, for
@@ -577,5 +817,44 @@ mod tests {
         assert_ne!(ok, 0);
         let kept = SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED;
         assert_eq!(ours.span.control, control & kept);
+    }
+
+    #[test]
+    fn staging_copies_and_grants_helper_pair_and_reuses_unchanged_copy() {
+        let src = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        let exe = src.path().join("navo.exe");
+        let dll = src.path().join("pdfium.dll");
+        std::fs::write(&exe, b"exe-bytes").unwrap();
+        std::fs::write(&dll, b"dll-bytes").unwrap();
+        let sid = ContainerSid::derive().unwrap();
+
+        let first = stage_helper_files_in(&exe, stage.path(), &sid).unwrap();
+        assert_eq!(first.file_name().unwrap(), "navo.exe");
+        assert_eq!(std::fs::read(&first).unwrap(), b"exe-bytes");
+        let staged_dll = first.with_file_name("pdfium.dll");
+        assert_eq!(std::fs::read(&staged_dll).unwrap(), b"dll-bytes");
+        assert_eq!(read_back(&first, &sid).0, [(0, READ_EXECUTE)]);
+        assert_eq!(read_back(&staged_dll, &sid).0, [(0, READ_EXECUTE)]);
+
+        let second = stage_helper_files_in(&exe, stage.path(), &sid).unwrap();
+        assert_eq!(second, first);
+    }
+
+    #[test]
+    fn staging_without_pdfium_reports_missing_engine_at_open_file() {
+        let src = tempfile::tempdir().unwrap();
+        let stage = tempfile::tempdir().unwrap();
+        let exe = src.path().join("navo.exe");
+        std::fs::write(&exe, b"exe-bytes").unwrap();
+        let sid = ContainerSid::derive().unwrap();
+
+        let err = stage_helper_files_in(&exe, stage.path(), &sid).unwrap_err();
+        assert_eq!(err.step, GrantStep::OpenFile);
+        assert_eq!(err.code, 2);
+        assert_eq!(
+            err.target.as_deref(),
+            Some(src.path().join("pdfium.dll").as_path())
+        );
     }
 }

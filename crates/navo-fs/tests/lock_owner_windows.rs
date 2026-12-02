@@ -36,11 +36,7 @@ fn wait_until_locked(owner: &mut LockOwner) {
     );
 }
 
-#[test]
-fn sharing_violation_names_the_child_holding_the_file() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("locked.txt");
-    fs::write(&path, b"locked").unwrap();
+fn spawn_lock_owner(path: &std::path::Path) -> LockOwner {
     let mut owner = LockOwner(
         Command::new("powershell")
             .args([
@@ -49,13 +45,22 @@ fn sharing_violation_names_the_child_holding_the_file() {
                 "-Command",
                 "$ErrorActionPreference='Stop'; $f=[IO.File]::Open($env:NAVO_LOCK_TEST_PATH,'Open','ReadWrite','None'); [Console]::Out.WriteLine('locked'); [Console]::Out.Flush(); Start-Sleep 30",
             ])
-            .env("NAVO_LOCK_TEST_PATH", &path)
+            .env("NAVO_LOCK_TEST_PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap(),
     );
     wait_until_locked(&mut owner);
+    owner
+}
+
+#[test]
+fn sharing_violation_names_the_child_holding_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("locked.txt");
+    fs::write(&path, b"locked").unwrap();
+    let owner = spawn_lock_owner(&path);
 
     let failure = LocalFs::new().remove_file(&location_of(&path)).unwrap_err();
     assert_eq!(failure.kind, FsErrorKind::SharingViolation);
@@ -64,6 +69,24 @@ fn sharing_violation_names_the_child_holding_the_file() {
         .iter()
         .find(|holder| holder.pid == owner.0.id())
         .expect("the error must identify the child holding the file");
+    assert!(!holder.name.is_empty());
+    assert!(failure.message().contains(&holder.name));
+}
+
+#[test]
+fn recycle_sharing_violation_names_the_child_holding_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("locked.txt");
+    fs::write(&path, b"locked").unwrap();
+    let owner = spawn_lock_owner(&path);
+
+    let failure = LocalFs::new().recycle(&location_of(&path)).unwrap_err();
+    assert_eq!(failure.kind, FsErrorKind::SharingViolation);
+    let holder = failure
+        .holders
+        .iter()
+        .find(|holder| holder.pid == owner.0.id())
+        .expect("recycle must identify the child holding the file");
     assert!(!holder.name.is_empty());
     assert!(failure.message().contains(&holder.name));
 }

@@ -51,15 +51,16 @@ pub fn spawn_confined(
     args: &[OsString],
     limits: HelperLimits,
 ) -> io::Result<ConfinedChild> {
-    let mut application = wide(program.as_os_str())?;
+    let _ = wide(program.as_os_str())?;
     let args = args
         .iter()
         .map(|arg| wide(arg.as_os_str()))
         .collect::<io::Result<Vec<_>>>()?;
+    let (container, effective_program) = Container::prepare(program)?;
+    let mut application = wide(effective_program.as_os_str())?;
     let mut line = command_line(&application, args.iter().map(Vec::as_slice));
     line.push(0);
     application.push(0);
-    let container = Container::prepare(program)?;
     let job = HelperJob::create(limits)?;
     let (child_in, parent_in) = io::pipe()?;
     let (parent_out, child_out) = io::pipe()?;

@@ -86,6 +86,20 @@ const NOT_ENOUGH_MEMORY: u32 = 8;
 const OUTOFMEMORY: u32 = 14;
 const NO_SYSTEM_RESOURCES: u32 = 1450;
 
+/// Win32 errors that mean the current user lacks permission to edit a read-only/admin-owned DACL.
+const ACCESS_DENIED: u32 = 5;
+const WRITE_PROTECT: u32 = 19;
+
+/// Unwraps a Win32 error from a facility-Win32 HRESULT (`0x8007xxxx`), leaving other codes as-is.
+fn win32_code(code: i32) -> u32 {
+    let raw = code as u32;
+    if raw & 0xFFFF_0000 == 0x8007_0000 {
+        raw & 0xFFFF
+    } else {
+        raw
+    }
+}
+
 /// The step of a grant that failed; the diagnostics log names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantStep {
@@ -140,14 +154,7 @@ impl GrantError {
 
     /// Sorts the error: sharing or lock violations and low memory are transient, the rest permanent.
     pub fn kind(&self) -> ErrorKind {
-        // An HRESULT of facility Win32 (0x8007xxxx) carries the Win32 error in its low 16 bits.
-        let raw = self.code as u32;
-        let win32 = if raw & 0xFFFF_0000 == 0x8007_0000 {
-            raw & 0xFFFF
-        } else {
-            raw
-        };
-        match win32 {
+        match win32_code(self.code) {
             SHARING_VIOLATION | LOCK_VIOLATION | NOT_ENOUGH_MEMORY | OUTOFMEMORY
             | NO_SYSTEM_RESOURCES => ErrorKind::Transient,
             _ => ErrorKind::Permanent,
@@ -189,11 +196,19 @@ pub struct AceView {
     pub trustee: Trustee,
 }
 
-/// True when the DACL already lets the container read and execute the file: plain allow ACEs for
-/// the container or ALL APPLICATION PACKAGES (inherited too) cover every bit, no deny ACE that
-/// reaches the container (its SID, ALL APPLICATION PACKAGES or Everyone) touches them, and no ACE
-/// is of an unknown type. Callback and object allows are conditional: they neither grant nor block.
-pub fn already_granted(aces: &[AceView]) -> bool {
+/// Result of inspecting a target file's existing DACL for the helper AppContainer SID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantPlan {
+    /// Plain allow ACEs cover read+execute and no blocking deny or unknown ACE exists.
+    AlreadyGranted,
+    /// No blocking deny exists, but an explicit read+execute allow ACE must be added.
+    NeedsGrant,
+    /// A deny ACE reaching the container (or an unknown ACE type) blocks access; never bypass by staging.
+    BlockedByDeny,
+}
+
+/// Evaluates `aces` against the container's read+execute requirement.
+pub fn plan_grant(aces: &[AceView]) -> GrantPlan {
     let mut allowed = 0;
     for ace in aces.iter().filter(|ace| ace.flags & INHERIT_ONLY_ACE == 0) {
         let reaches = ace.trustee != Trustee::Other;
@@ -203,13 +218,26 @@ pub fn already_granted(aces: &[AceView]) -> bool {
             }
         } else if DENY_ACE_TYPES.contains(&ace.ace_type) {
             if reaches && ace.mask & DENY_RELEVANT != 0 {
-                return false;
+                return GrantPlan::BlockedByDeny;
             }
         } else if !ALLOW_ACE_TYPES.contains(&ace.ace_type) {
-            return false;
+            return GrantPlan::BlockedByDeny;
         }
     }
-    allowed & READ_EXECUTE == READ_EXECUTE
+    if allowed & READ_EXECUTE == READ_EXECUTE {
+        GrantPlan::AlreadyGranted
+    } else {
+        GrantPlan::NeedsGrant
+    }
+}
+
+/// True when the DACL already lets the container read and execute the file: plain allow ACEs for
+/// the container or ALL APPLICATION PACKAGES (inherited too) cover every bit, no deny ACE that
+/// reaches the container (its SID, ALL APPLICATION PACKAGES or Everyone) touches them, and no ACE
+/// is of an unknown type. Callback and object allows are conditional: they neither grant nor block.
+#[cfg(test)]
+pub fn already_granted(aces: &[AceView]) -> bool {
+    plan_grant(aces) == GrantPlan::AlreadyGranted
 }
 
 /// Where a self-relative security descriptor's DACL lies, and the DACL control bits a write keeps.
@@ -385,6 +413,39 @@ where
         grant(&target)?;
     }
     Ok(())
+}
+
+/// True when an in-place grant failed only because the current user cannot edit the install
+/// folder's DACL (admin-owned or read-only folder), so staging a user-owned copy of `(exe,
+/// pdfium.dll)` preserves full zero-capability AppContainer confinement.
+pub fn should_stage_helper(error: &GrantError) -> bool {
+    if !matches!(error.step, GrantStep::OpenForWrite | GrantStep::WriteDacl) {
+        return false;
+    }
+    matches!(win32_code(error.code), ACCESS_DENIED | WRITE_PROTECT)
+}
+
+/// Deterministic ASCII directory name keying a staged `(exe, pdfium.dll)` pair by size and mtime.
+pub fn stage_dir_name(exe_size: u64, exe_mtime: u64, dll_size: u64, dll_mtime: u64) -> String {
+    format!("v1-{exe_size:x}-{exe_mtime:x}-{dll_size:x}-{dll_mtime:x}")
+}
+
+/// Prepares the helper executable for AppContainer launch: tries granting in-place first, and when
+/// the install folder's DACL is read-only / admin-owned, falls back to staging a user-owned copy.
+pub fn prepare_helper_with_staging<G, S>(
+    exe: &Path,
+    grant: G,
+    stage: S,
+) -> Result<PathBuf, GrantError>
+where
+    G: FnMut(&Path) -> Result<GrantOutcome, GrantError>,
+    S: FnOnce(&Path) -> Result<PathBuf, GrantError>,
+{
+    match grant_helper_files(exe, grant) {
+        Ok(()) => Ok(exe.to_path_buf()),
+        Err(error) if should_stage_helper(&error) => stage(exe),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -864,5 +925,86 @@ mod tests {
         for (name, descriptor) in cases {
             assert_eq!(locate_dacl(&descriptor), Err(ERROR_INVALID_ACL), "{name}");
         }
+    }
+
+    #[test]
+    fn open_for_write_access_denied_stages_helper_instead_of_refusing() {
+        let exe = Path::new("/opt/navo/navo.exe");
+        let staged = PathBuf::from("/home/user/.local/navo/pdf-helper/v1/navo.exe");
+        let mut staged_calls = 0;
+        let result = prepare_helper_with_staging(
+            exe,
+            |target| Err(GrantError::new(GrantStep::OpenForWrite, Some(target), 5)),
+            |source| {
+                staged_calls += 1;
+                assert_eq!(source, exe);
+                Ok(staged.clone())
+            },
+        );
+        assert_eq!(result, Ok(staged));
+        assert_eq!(staged_calls, 1);
+    }
+
+    #[test]
+    fn staging_policy_allows_only_dacl_write_denial_and_never_bypasses_acl_denies() {
+        let exe = Path::new("/opt/navo/navo.exe");
+        for (step, code, expected) in [
+            (GrantStep::OpenForWrite, 5, true),
+            (GrantStep::OpenForWrite, 19, true),
+            (GrantStep::WriteDacl, 5, true),
+            (GrantStep::OpenForWrite, 0x8007_0005_u32 as i32, true),
+            (GrantStep::OpenForWrite, 32, false),
+            (GrantStep::ScanDacl, 5, false),
+            (GrantStep::OpenFile, 2, false),
+            (GrantStep::OpenFile, 5, false),
+            (GrantStep::CheckTarget, 681, false),
+            (GrantStep::ReadDacl, 1336, false),
+            (GrantStep::CreateProfile, 5, false),
+        ] {
+            let err = GrantError::new(step, Some(exe), code);
+            assert_eq!(should_stage_helper(&err), expected, "{step:?} {code:#x}");
+        }
+
+        assert_eq!(
+            plan_grant(&[ace(0, 0, READ_EXECUTE, Trustee::Container)]),
+            GrantPlan::AlreadyGranted
+        );
+        assert_eq!(plan_grant(&[]), GrantPlan::NeedsGrant);
+        assert_eq!(
+            plan_grant(&[ace(1, 0, 0x20, Trustee::Everyone)]),
+            GrantPlan::BlockedByDeny
+        );
+        assert_eq!(
+            plan_grant(&[ace(0x11, 0, 0, Trustee::Unknown)]),
+            GrantPlan::BlockedByDeny
+        );
+
+        for (step, code) in [
+            (GrantStep::ScanDacl, 5),
+            (GrantStep::OpenFile, 2),
+            (GrantStep::CheckTarget, 681),
+            (GrantStep::OpenForWrite, 32),
+        ] {
+            let expected = GrantError::new(step, Some(exe), code);
+            let result = prepare_helper_with_staging(
+                exe,
+                |_| Err(expected.clone()),
+                |_| panic!("staging must not run for {step:?} {code}"),
+            );
+            assert_eq!(result, Err(expected));
+        }
+
+        let in_place = prepare_helper_with_staging(
+            exe,
+            |_| Ok(GrantOutcome::AlreadyGranted),
+            |_| panic!("staging must not run when in-place grant succeeds"),
+        );
+        assert_eq!(in_place, Ok(exe.to_path_buf()));
+
+        assert_ne!(
+            stage_dir_name(100, 1, 200, 2),
+            stage_dir_name(100, 1, 201, 2)
+        );
+        assert!(stage_dir_name(100, 1, 200, 2).starts_with("v1-"));
     }
 }

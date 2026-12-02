@@ -75,7 +75,7 @@ impl ContainerError {
     }
 
     /// The Win32 error or HRESULT of the failed step.
-    fn code(&self) -> i32 {
+    pub(super) fn code(&self) -> i32 {
         match &self.0 {
             Cause::Grant(error) => error.code,
             Cause::Attribute(code) => *code,

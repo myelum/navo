@@ -5,7 +5,7 @@
 
 use std::io;
 use std::mem::size_of;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use windows_sys::Win32::Security::Isolation::{
@@ -16,8 +16,10 @@ use windows_sys::Win32::System::Threading::{
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, UpdateProcThreadAttribute,
 };
 
-use super::appcontainer_policy::{CONTAINER_NAME, GrantError, GrantStep, grant_helper_files};
-use super::appcontainer_win::{ContainerSid, grant_read_execute};
+use super::appcontainer_policy::{
+    CONTAINER_NAME, GrantError, GrantStep, prepare_helper_with_staging,
+};
+use super::appcontainer_win::{ContainerSid, grant_read_execute, stage_helper_files};
 use super::container_error::{ContainerError, profile_removal};
 use super::spawn_win::AttributeList;
 
@@ -30,20 +32,30 @@ pub(super) struct Container {
 
 impl Container {
     /// Registers the container's profile, derives its SID and grants it read+execute on `program`
-    /// and the `pdfium.dll` beside it. Fails closed with the step that failed; the diagnostics log
-    /// names it too.
-    pub(super) fn prepare(program: &Path) -> Result<Self, ContainerError> {
+    /// and the `pdfium.dll` beside it (staging a user-owned copy when the install folder's DACL is
+    /// not writable). Returns the container and the helper executable path to launch.
+    pub(super) fn prepare(program: &Path) -> Result<(Self, PathBuf), ContainerError> {
         register_profile().map_err(|error| refused(error, None))?;
         let sid = ContainerSid::derive().map_err(|error| refused(error, None))?;
-        grant_helper_files(program, |target| grant_read_execute(target, &sid))
-            .map_err(|error| refused(error, Some(&sid)))?;
+        let effective = prepare_helper_with_staging(
+            program,
+            |target| grant_read_execute(target, &sid),
+            |source| stage_helper_files(source, &sid),
+        )
+        .map_err(|error| refused(error, Some(&sid)))?;
+        if effective != program {
+            tracing::info!(
+                sid = %sid_text(&sid),
+                "staged PDF helper in user profile for AppContainer confinement"
+            );
+        }
         let capabilities = SECURITY_CAPABILITIES {
             AppContainerSid: sid.as_psid(),
             Capabilities: ptr::null_mut(),
             CapabilityCount: 0,
             Reserved: 0,
         };
-        Ok(Self { sid, capabilities })
+        Ok((Self { sid, capabilities }, effective))
     }
 }
 
@@ -122,7 +134,13 @@ pub fn remove_pdf_container_profile() -> Result<(), i32> {
 fn refused(error: GrantError, sid: Option<&ContainerSid>) -> ContainerError {
     let error = ContainerError::grant(error);
     let sid = sid.map_or_else(|| "unknown".to_owned(), sid_text);
-    tracing::warn!(%error, %sid, transient = error.is_transient(), "the PDF helper was not started");
+    tracing::warn!(
+        %error,
+        code = format_args!("{:#x}", error.code()),
+        %sid,
+        transient = error.is_transient(),
+        "the PDF helper was not started"
+    );
     error
 }
 
