@@ -1,9 +1,10 @@
 use std::sync::atomic::AtomicBool;
 
 use navo_automotive::dbc;
+use navo_ui::window_view::{FileHooks, Kinds};
 
 use super::*;
-use crate::window_view::viewer::Kinds;
+use crate::register;
 
 const DBC: &[u8] = b"BO_ 42 Frame: 8 Sender\n SG_ Speed : 0|8@1+ (1,0) [0|255] \"rpm\" Receiver\n";
 const A2L: &[u8] = br#"ASAP2_VERSION 1 71
@@ -18,13 +19,14 @@ const A2L: &[u8] = br#"ASAP2_VERSION 1 71
 
 #[test]
 fn descriptions_pick_rich_and_keep_simple_text_available() {
+    let all = register(Kinds::builtin(), true);
     for (name, head, id) in [("sample.dbc", DBC, "dbc"), ("sample.a2l", A2L, "a2l")] {
         let sniff = Sniff {
             head,
             name,
             len: head.len() as u64,
         };
-        let kinds = Kinds::builtin().choose(&sniff);
+        let kinds = all.choose(&sniff);
         assert_eq!((kinds[0].id(), kinds[0].slot()), (id, Slot::Rich));
         assert!(
             kinds
@@ -36,13 +38,14 @@ fn descriptions_pick_rich_and_keep_simple_text_available() {
 
 #[test]
 fn a_description_extension_without_matching_content_stays_text() {
+    let all = register(Kinds::builtin(), true);
     for name in ["notes.dbc", "notes.a2l"] {
         let sniff = Sniff {
             head: b"invented notes",
             name,
             len: 14,
         };
-        let kinds = Kinds::builtin().choose(&sniff);
+        let kinds = all.choose(&sniff);
         assert_eq!(kinds[0].id(), "text");
         assert!(!kinds.iter().any(|kind| kind.slot() == Slot::Rich));
     }
@@ -54,12 +57,12 @@ fn load_description(
     cancel: bool,
 ) -> Result<DescriptionFile, String> {
     let data = bytes.to_vec();
-    let hooks = crate::window_view::viewer::FileHooks {
+    let hooks = FileHooks {
         range: std::sync::Arc::new(move |_, offset, len| {
             let start = (offset as usize).min(data.len());
             Ok(data[start..(start + len).min(data.len())].to_vec())
         }),
-        ..crate::window_view::viewer::FileHooks::none()
+        ..FileHooks::none()
     };
     let location = navo_core::Location::new("/invented/sample").expect("location");
     let sniff = Sniff {

@@ -5,14 +5,14 @@ use std::sync::Arc;
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{Action, Role, Stateful};
 use navo_automotive::{Outline, OutlineRow};
-
-use super::{Bind, DescriptionView, LeftDrawer};
-use crate::prelude::*;
-use crate::primitives::{IconName, icon};
-use crate::tokens::Theme;
-use crate::window_view::viewer::{
-    FindOnEnter, GoEnd, GoStart, RowDown, RowUp, ScrollLeft, ScrollRight,
+use navo_ui::prelude::*;
+use navo_ui::primitives::{IconName, icon};
+use navo_ui::tokens::Theme;
+use navo_ui::viewer_sdk::actions::{
+    FindOnEnter, GoEnd, GoStart, LeftDrawer, RowDown, RowUp, ScrollLeft, ScrollRight,
 };
+
+use super::{Bind, DescriptionView};
 
 const INDENT: f32 = 18.;
 

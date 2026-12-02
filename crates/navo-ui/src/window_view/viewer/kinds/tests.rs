@@ -396,8 +396,6 @@ fn a_table_or_outline_viewer_owns_the_inspector_toggle_only() {
     for kind in [
         &super::mdf::MdfKind as &dyn ViewerKind,
         &super::trace::TraceKind,
-        &super::description::DbcKind,
-        &super::description::A2lKind,
     ] {
         assert_eq!(listed(kind), ["view.opens_inspector"]);
     }

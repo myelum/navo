@@ -1,3 +1,5 @@
+//! Outline viewer for automotive description files (DBC and A2L).
+
 mod outline;
 
 use std::any::Any;
@@ -8,33 +10,32 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::{AnyView, FocusHandle, KeyDownEvent, Role, Stateful};
 use navo_automotive::{A2lModel, DbcModel, Outline, a2l, a2l::Links, dbc};
 use navo_l10n::t;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{ListScroll, VirtualList};
+use navo_ui::settings::Values;
+use navo_ui::tokens::{self, Theme};
+use navo_ui::viewer_sdk::parts::{AUTOMOTIVE_OUTLINE, PartSet};
+use navo_ui::viewer_sdk::rich_header::{HeaderParts, header};
+use navo_ui::window_view::{BodyKeys, Host, ViewerBody};
 
-use super::LeftDrawer;
-use super::body::{BodyKeys, Host, ViewerBody};
-use super::parts::{AUTOMOTIVE_OUTLINE, PartSet};
-use super::rich_header::{HeaderParts, header};
-use crate::prelude::*;
-use crate::primitives::{ListScroll, VirtualList};
-use crate::settings::Values;
-use crate::tokens::{self, Theme};
 use outline::OutlineState;
 
 type Listener<E> = Rc<dyn Fn(&E, &mut Window, &mut App)>;
 type Bind = Box<dyn Fn(Stateful<Div>) -> Stateful<Div>>;
 
-pub(super) enum DescModel {
+pub(crate) enum DescModel {
     Dbc(DbcModel),
     A2l(A2lModel, Links),
 }
 
-pub(super) struct DescriptionFile {
+pub(crate) struct DescriptionFile {
     pub len: u64,
     pub outline: Arc<Outline>,
     pub model: Arc<DescModel>,
 }
 
 impl DescriptionFile {
-    pub(super) fn new(len: u64, model: DescModel) -> Self {
+    pub(crate) fn new(len: u64, model: DescModel) -> Self {
         let outline = match &model {
             DescModel::Dbc(model) => dbc::outline(model),
             DescModel::A2l(model, _links) => a2l::outline(model),
@@ -220,10 +221,10 @@ impl Render for DescriptionView {
     }
 }
 
-pub(super) struct DescriptionBody(Entity<DescriptionView>);
+pub(crate) struct DescriptionBody(Entity<DescriptionView>);
 
 impl DescriptionBody {
-    pub(super) fn new(file: DescriptionFile, host: Host, cx: &mut App) -> Self {
+    pub(crate) fn new(file: DescriptionFile, host: Host, cx: &mut App) -> Self {
         Self(cx.new(|cx| DescriptionView::new(file, host, cx)))
     }
 }

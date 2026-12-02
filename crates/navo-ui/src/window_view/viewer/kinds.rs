@@ -1,5 +1,4 @@
 mod archive;
-mod description;
 mod font;
 mod hex;
 mod image;
@@ -184,8 +183,6 @@ impl Kinds {
             Arc::new(font::Font),
             Arc::new(memory::MemoryKind),
             Arc::new(mdf::MdfKind),
-            Arc::new(description::DbcKind),
-            Arc::new(description::A2lKind),
             Arc::new(trace::TraceKind),
             Arc::new(pdf::Pdf),
         ])

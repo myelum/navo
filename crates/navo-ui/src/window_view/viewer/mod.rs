@@ -3,7 +3,6 @@ mod archive;
 pub(in crate::window_view) mod background;
 mod body;
 mod cancel;
-mod description;
 mod editor;
 mod encoding;
 mod files;

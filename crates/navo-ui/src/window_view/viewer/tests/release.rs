@@ -12,13 +12,6 @@ use crate::window_view::tests::{press, settle};
 use crate::window_view::viewer::mdf::tests::DEMO as MDF;
 use crate::window_view::viewer::{Kinds, VIEWER_DOCUMENTS};
 
-const DBC: &[u8] = b"BO_ 42 Frame: 8 Sender\n SG_ Speed : 0|8@1+ (1,0) [0|255] \"rpm\" Receiver\n";
-const A2L: &[u8] = br#"ASAP2_VERSION 1 71
-/begin PROJECT Invented ""
-/begin MODULE Demo ""
-/end MODULE
-/end PROJECT
-"#;
 const ASC: &[u8] = b"date Mon Oct 27 10:00:00.000 am 2026\nbase hex  timestamps absolute\n   0.010000 1  123             Rx   d 2 01 02\n";
 const INTEL_HEX: &[u8] = b":0400000001020304F2\n:00000001FF\n";
 
@@ -30,8 +23,6 @@ fn every_kind() -> Vec<(&'static str, Vec<u8>)> {
         ("app.hex", INTEL_HEX.to_vec()),
         ("bus.asc", ASC.to_vec()),
         ("chips.mdf", MDF.as_bytes().to_vec()),
-        ("sample.a2l", A2L.to_vec()),
-        ("sample.dbc", DBC.to_vec()),
     ]);
     files
 }
@@ -112,8 +103,6 @@ fn every_kind_closed_in_the_viewer_holds_no_view_file_or_gpu_image(cx: &mut Test
         "memory",
         "can-trace",
         "memory-definition",
-        "a2l",
-        "dbc",
     ];
     assert_eq!(shown_kinds, expected);
 }

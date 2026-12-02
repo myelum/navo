@@ -1,11 +1,10 @@
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, px, size};
+use navo_ui::test_support::{Setup, label, press, redraw, text_of, visible};
+use navo_ui::viewer_sdk::actions::ViewRich;
+use navo_ui::window_view::NavoWindow;
 
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::press;
-use crate::window_view::viewer::ViewRich;
-use crate::window_view::viewer::tests::structured::open_named;
-use crate::window_view::viewer::tests::{Setup, label, redraw, text_of, visible};
+use crate::tests::helpers_bcde::open_named;
 
 const DBC: &[u8] = br#"VERSION ""
 BU_: Alpha Beta
@@ -33,7 +32,7 @@ const A2L: &[u8] = br#"ASAP2_VERSION 1 71
 "#;
 
 fn open(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<NavoWindow>) {
-    let (window, view, _) = open_named(cx, "sample.dbc", Setup::new(DBC.to_vec()));
+    let (window, view) = open_named(cx, "sample.dbc", Setup::new(DBC.to_vec()));
     cx.update_window(window, |_, window, cx| {
         window.dispatch_action(Box::new(ViewRich), cx);
     })
@@ -175,7 +174,7 @@ fn clicking_a_group_folds_it_and_clicking_an_item_selects_it(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a2l_opens_with_its_module_info_and_groups(cx: &mut TestAppContext) {
-    let (window, view, _) = open_named(cx, "sample.a2l", Setup::new(A2L.to_vec()));
+    let (window, view) = open_named(cx, "sample.a2l", Setup::new(A2L.to_vec()));
     press(cx, window, &view, "ctrl-i");
     for (row, name) in [
         (0, "Module Demo"),

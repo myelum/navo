@@ -5,6 +5,7 @@
 //! gallery and widget tests.
 #![forbid(unsafe_code)]
 
+mod description;
 mod elf;
 pub mod firmware_diff;
 pub mod kinds;
@@ -25,7 +26,11 @@ pub fn register(kinds: Kinds, enabled: bool) -> Kinds {
     if !enabled {
         return kinds;
     }
-    kinds.with(kinds::elf::ElfKind).with(kinds::map::MapKind)
+    kinds
+        .with(kinds::elf::ElfKind)
+        .with(kinds::map::MapKind)
+        .with(kinds::description::DbcKind)
+        .with(kinds::description::A2lKind)
 }
 
 /// Binds the automotive viewer action namespaces for standalone widget tests and `navo-ui-gallery`.

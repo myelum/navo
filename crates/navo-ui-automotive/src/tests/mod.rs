@@ -1,12 +1,15 @@
 //! Integration and command-parity test harness for `navo-ui-automotive`.
 
 mod commands;
+mod commands_bcde;
 mod elf_rich;
 mod elf_view;
 mod helpers;
+pub(crate) mod helpers_bcde;
 mod map_rich;
 mod map_view;
 mod release;
+mod release_bcde;
 mod space_keys;
 mod space_large;
 mod space_scroll;
