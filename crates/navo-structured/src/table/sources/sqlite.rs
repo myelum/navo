@@ -29,15 +29,15 @@ const PROGRESS_STEP_INTERVAL: i32 = 10_000;
 /// Maximum progress ticks per operation (5,000,000 VM steps).
 const MAX_PROGRESS_TICKS: u32 = 500;
 
-/// Maximum byte length of a single SQLite string/BLOB allocation (16 MiB).
-const MAX_SQLITE_LENGTH: i32 = 16 * 1024 * 1024;
+/// Maximum byte length of a single SQLite string/BLOB allocation (1 MiB).
+const MAX_SQLITE_LENGTH: i32 = 1024 * 1024;
 
 /// Minimum per-column SQLite value limit when dividing [`ROW_LENGTH_BUDGET`] across columns.
 const MIN_SQLITE_COLUMN_LENGTH: usize = 64 * 1024;
 
-/// Total per-row SQLite value budget (64 MiB), divided across statement columns to bound
-/// generated-column amplification.
-const ROW_LENGTH_BUDGET: usize = 64 * 1024 * 1024;
+/// Total per-row SQLite value budget (8 MiB), divided across statement columns to bound
+/// generated-column and DISTINCT-view amplification.
+const ROW_LENGTH_BUDGET: usize = 8 * 1024 * 1024;
 
 /// Maximum number of columns accepted by SQLite (matching SQLite's compile-time ceiling).
 const MAX_SQLITE_COLUMNS: i32 = 2000;
@@ -50,7 +50,7 @@ const MAX_SQLITE_EXPR_DEPTH: i32 = 256;
 
 /// Divides [`ROW_LENGTH_BUDGET`] across `column_count` so one row cannot amplify memory.
 fn per_column_length_limit(column_count: usize) -> i32 {
-    let max_len = usize::try_from(MAX_SQLITE_LENGTH).unwrap_or(16 * 1024 * 1024);
+    let max_len = usize::try_from(MAX_SQLITE_LENGTH).unwrap_or(1024 * 1024);
     let per_col =
         (ROW_LENGTH_BUDGET / column_count.max(1)).clamp(MIN_SQLITE_COLUMN_LENGTH, max_len);
     i32::try_from(per_col).unwrap_or(MAX_SQLITE_LENGTH)
@@ -132,16 +132,11 @@ impl SqliteTableSource {
         Ok(statement_columns(&stmt))
     }
 
-    /// Returns the total row count of `sheet`.
+    /// Returns the total row count of `sheet`, guarded by the sheet's per-row length limit.
     pub fn sheet_row_count(&self, sheet: &str) -> Result<u64, SourceError> {
         self.ensure_sheet(sheet)?;
-        self.reset_progress_budget();
-        let sql = format!("SELECT COUNT(*) FROM {}", quote_identifier(sheet));
-        let count: i64 = self
-            .conn
-            .query_row(&sql, [], |row| row.get(0))
-            .map_err(classify_sqlite_error)?;
-        Ok(u64::try_from(count).unwrap_or(0))
+        let column_count = self.sheet_column_count(sheet)?;
+        self.sheet_row_count_with_columns(sheet, column_count)
     }
 
     /// Reads a page of rows starting at `offset` with at most `limit` rows.
@@ -152,14 +147,15 @@ impl SqliteTableSource {
         limit: usize,
     ) -> Result<TablePage, SourceError> {
         self.ensure_sheet(sheet)?;
-        let total_rows = self.sheet_row_count(sheet)?;
-        self.reset_progress_budget();
         let sql = format!(
             "SELECT * FROM {} LIMIT ?1 OFFSET ?2",
             quote_identifier(sheet)
         );
         let mut stmt = self.conn.prepare(&sql).map_err(classify_sqlite_error)?;
-        let _limit = self.limit_for_columns(stmt.column_count())?;
+        let column_count = stmt.column_count();
+        let total_rows = self.sheet_row_count_with_columns(sheet, column_count)?;
+        self.reset_progress_budget();
+        let _limit = self.limit_for_columns(column_count)?;
         let columns = statement_columns(&stmt);
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
         let offset_i64 = i64::try_from(offset).unwrap_or(i64::MAX);
@@ -201,6 +197,27 @@ impl SqliteTableSource {
             nulls: collected.nulls,
             truncated: has_more,
         })
+    }
+
+    fn sheet_column_count(&self, sheet: &str) -> Result<usize, SourceError> {
+        let sql = format!("SELECT * FROM {} LIMIT 0", quote_identifier(sheet));
+        let stmt = self.conn.prepare(&sql).map_err(classify_sqlite_error)?;
+        Ok(stmt.column_count())
+    }
+
+    fn sheet_row_count_with_columns(
+        &self,
+        sheet: &str,
+        column_count: usize,
+    ) -> Result<u64, SourceError> {
+        self.reset_progress_budget();
+        let _limit = self.limit_for_columns(column_count)?;
+        let sql = format!("SELECT COUNT(*) FROM {}", quote_identifier(sheet));
+        let count: i64 = self
+            .conn
+            .query_row(&sql, [], |row| row.get(0))
+            .map_err(classify_sqlite_error)?;
+        Ok(u64::try_from(count).unwrap_or(0))
     }
 
     fn reset_progress_budget(&self) {

@@ -455,11 +455,56 @@ fn generated_column_amplification_is_bounded_by_per_row_length_budget() {
         "64x16MB generated columns in query_read_only must fail with SQLITE_TOOBIG, got Ok with {} rows",
         query.as_ref().map_or(0, |q| q.rows.len())
     );
-    // Default 16 MiB limit must be restored after the wide query errors.
+    // Default 1 MiB limit must be restored after the wide query errors (above the 65-col 128 KiB cap).
     let narrow = source
-        .query_read_only("SELECT length(zeroblob(2 * 1024 * 1024)) AS n", 10)
-        .expect("default 16 MiB limit must be restored after wide query");
-    assert_eq!(narrow.rows, vec![vec!["2097152"]]);
+        .query_read_only("SELECT length(zeroblob(512 * 1024)) AS n", 10)
+        .expect("default 1 MiB limit must be restored after wide query");
+    assert_eq!(narrow.rows, vec![vec!["524288"]]);
+    assert!(
+        source
+            .query_read_only("SELECT length(zeroblob(2 * 1024 * 1024)) AS n", 10)
+            .is_err(),
+        "2 MiB allocation must fail under lowered 1 MiB base SQLITE_LIMIT_LENGTH"
+    );
+}
+
+#[test]
+fn distinct_view_row_count_and_single_column_view_are_bounded_by_length_limit() {
+    use std::fmt::Write as _;
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("distinct_view.sqlite");
+    let conn = Connection::open(&db_path).unwrap();
+    let mut ddl = String::from("CREATE TABLE t(a INTEGER");
+    for i in 0..32 {
+        let _ = write!(ddl, ", g{i} TEXT AS (printf('%.*c', 400000, 'x')) VIRTUAL");
+    }
+    ddl.push_str(
+        "); INSERT INTO t(a) VALUES (1); \
+         CREATE VIEW v AS SELECT DISTINCT * FROM t; \
+         CREATE VIEW big_one AS SELECT printf('%.*c', 1500000, 'x') AS c1;",
+    );
+    conn.execute_batch(&ddl).unwrap();
+    drop(conn);
+
+    let source = SqliteTableSource::open(&db_path).unwrap();
+    let count = source.sheet_row_count("v");
+    assert!(
+        count.is_err(),
+        "sheet_row_count on DISTINCT view over 32x400KB generated cols must fail with SQLITE_TOOBIG, got {count:?}"
+    );
+    let page = source.read_page("v", 0, 10);
+    assert!(
+        page.is_err(),
+        "read_page on DISTINCT view over 32x400KB generated cols must fail with SQLITE_TOOBIG, got Ok with {} rows",
+        page.as_ref().map_or(0, |p| p.rows.len())
+    );
+    let big_one = source.read_page("big_one", 0, 10);
+    assert!(
+        big_one.is_err(),
+        "1.5 MiB single-column view must fail under lowered 1 MiB base SQLITE_LIMIT_LENGTH, got Ok with {} rows",
+        big_one.as_ref().map_or(0, |p| p.rows.len())
+    );
 }
 
 #[test]
@@ -518,7 +563,8 @@ fn sqlite_column_stats_counts_sql_null_as_null_and_preserves_literal_null_text()
     assert_eq!(q_amount.min.as_deref(), Some("420.25"));
     assert_eq!(q_amount.max.as_deref(), Some("9900"));
 
-    // Sorting a numeric SQLite column with SQL NULL stays numeric and places NULL last.
+    // Sorting numeric and text SQLite columns places SQL NULL last in both asc and desc,
+    // while literal text "NULL" sorts normally between "gamma" and "ok".
     let table = Arc::new(Table {
         header: page.columns.clone(),
         rows: page.rows.clone(),
@@ -527,6 +573,20 @@ fn sqlite_column_stats_counts_sql_null_as_null_and_preserves_literal_null_text()
         widest: page.columns.len(),
     });
     let mut memo = SortMemo::default();
-    let asc = memo.sort_order(&table, 1, false);
-    assert_eq!(asc, vec![1, 4, 6, 0, 3, 5, 2, 7]);
+    assert_eq!(
+        memo.sort_order(&table, 1, false),
+        vec![1, 4, 6, 0, 3, 5, 2, 7]
+    );
+    assert_eq!(
+        memo.sort_order(&table, 1, true),
+        vec![2, 5, 3, 0, 6, 4, 1, 7]
+    );
+    assert_eq!(
+        memo.sort_order(&table, 2, false),
+        vec![5, 6, 7, 0, 2, 3, 1, 4]
+    );
+    assert_eq!(
+        memo.sort_order(&table, 2, true),
+        vec![2, 3, 0, 7, 6, 5, 1, 4]
+    );
 }

@@ -41,7 +41,7 @@ fn direction(descending: bool, ordering: Ordering) -> Ordering {
 
 enum SortKeys {
     Numbers(Vec<Option<f64>>),
-    Text(Vec<String>),
+    Text(Vec<Option<String>>),
 }
 
 struct ColumnKeys {
@@ -126,8 +126,12 @@ impl SortKeys {
         match self {
             Self::Numbers(keys) => (keys.capacity() * std::mem::size_of::<Option<f64>>()) as u64,
             Self::Text(keys) => {
-                let slots = keys.capacity() * std::mem::size_of::<String>();
-                let text: usize = keys.iter().map(String::capacity).sum();
+                let slots = keys.capacity() * std::mem::size_of::<Option<String>>();
+                let text: usize = keys
+                    .iter()
+                    .filter_map(Option::as_ref)
+                    .map(String::capacity)
+                    .sum();
                 (slots.saturating_add(text)) as u64
             }
         }
@@ -143,10 +147,10 @@ fn parse_keys(table: &Table, column: usize) -> SortKeys {
             .map(|row| {
                 count_parsed();
                 if table.is_null_cell(row, column) {
-                    String::new()
-                } else {
-                    cell(&table.rows, row, column).to_lowercase()
+                    return None;
                 }
+                let text = cell(&table.rows, row, column);
+                (!text.is_empty()).then(|| text.to_lowercase())
             })
             .collect(),
     )
@@ -188,14 +192,13 @@ fn sort_ids(keys: &SortKeys, rows: usize, descending: bool) -> Vec<u32> {
         }
         SortKeys::Text(text) => {
             let keyed = row_ids(rows)
-                .filter_map(|(row, id)| text.get(row).map(|key| (key.as_str(), id)))
+                .map(|(row, id)| (text.get(row).and_then(Option::as_deref), id))
                 .collect();
-            ordered(keyed, |left, right| {
-                match (left.is_empty(), right.is_empty()) {
-                    (false, true) => Ordering::Less,
-                    (true, false) => Ordering::Greater,
-                    _ => direction(descending, left.cmp(right)),
-                }
+            ordered(keyed, |left, right| match (left, right) {
+                (Some(left), Some(right)) => direction(descending, left.cmp(right)),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
             })
         }
     }
