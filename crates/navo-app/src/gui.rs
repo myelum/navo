@@ -243,10 +243,7 @@ pub(crate) fn open(mut launch: Launch) {
             editor: editor::hooks(|name| std::env::var(name).ok()),
             search,
             files: services.files,
-            kinds: navo_ui_automotive::register(
-                navo_ui::window_view::Kinds::builtin(),
-                settings.values.automotive_module_on(),
-            ),
+            kinds: viewer_kinds(settings.values.automotive_module_on()),
             drives: drives::hooks(),
             app_menu: app_menu::hooks(
                 std::env::current_exe().ok().as_deref(),
@@ -397,6 +394,13 @@ fn drive_identity(letter: char) -> Option<DriveIdentity> {
         VolumeIdentity::Serial(serial) => DriveIdentity::Serial(serial),
         VolumeIdentity::Remote(remote) => DriveIdentity::Remote(remote),
     })
+}
+
+/// Builds the viewer kind list gated by the `[modules] automotive` setting.
+///
+/// When `automotive_enabled` is `false`, returns only core `Kinds::builtin()`.
+pub(crate) fn viewer_kinds(automotive_enabled: bool) -> navo_ui::window_view::Kinds {
+    navo_ui_automotive::register(navo_ui::window_view::Kinds::builtin(), automotive_enabled)
 }
 
 /// Builds the semantic diff provider registry gated by the `[modules] automotive` setting.

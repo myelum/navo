@@ -264,42 +264,9 @@ fn the_line_ends_row_is_left_out_while_editing(cx: &mut TestAppContext) {
     assert!(rows.iter().any(|(text, _)| text == "Line numbers"));
 }
 
-fn table_rows(preset: usize, inspector: bool) -> Vec<(String, bool)> {
-    let presets = ["Simple", "Rich", "Custom"]
-        .iter()
-        .enumerate()
-        .map(|(at, label)| ((*label).to_owned(), at == preset));
-    presets
-        .chain([
-            (String::new(), false),
-            ("Open the inspector".to_owned(), inspector),
-            (String::new(), false),
-            ("Keep as default".to_owned(), false),
-            ("Reset to defaults".to_owned(), false),
-        ])
-        .collect()
-}
-
-fn click(rig: &Rig, cx: &mut TestAppContext, id: (&'static str, usize)) {
-    cx.update_window(rig.window, |_, window, cx| window.click(id, cx))
-        .expect("window");
-    rig.settle(cx);
-}
-
-fn choose_rich(rig: &Rig, cx: &mut TestAppContext) {
-    rig.press(cx, "alt-v");
-    run_item(cx, rig.window, "Rich");
-    press_key(cx, rig.window, "escape");
-    press_key(cx, rig.window, "escape");
-    rig.settle(cx);
-    assert!(rig.menu_items(cx).is_none());
-    assert!(viewer_open(cx, &rig.view));
-}
-
 #[gpui_kit::test]
 fn the_view_menu_context_line_reads_view(cx: &mut TestAppContext) {
     let rig = rig(cx, ("a.txt", "b.txt"), TEXT);
     rig.press(cx, "alt-v");
     assert_eq!(label(cx, rig.window, ("menu-context", 0)), "View");
 }
-

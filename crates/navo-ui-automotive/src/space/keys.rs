@@ -46,9 +46,16 @@ pub enum Part {
     Treemap,
 }
 
-/// Binds the `space_view` action namespace into GPUI's keymap.
+/// Binds the `space_view` action namespace into GPUI's keymap (idempotent when shared by ELF and map kinds).
 pub fn bind_keys(cx: &mut App) {
-    navo_ui::commands::bind_namespace(cx, "space_view");
+    let already_bound = cx
+        .key_bindings()
+        .borrow()
+        .bindings()
+        .any(|binding| binding.action().name().starts_with("space_view::"));
+    if !already_bound {
+        navo_ui::commands::bind_namespace(cx, "space_view");
+    }
 }
 
 /// Builds a GPUI key context combining the host viewer context with `Space`.

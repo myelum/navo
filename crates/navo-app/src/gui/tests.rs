@@ -359,6 +359,93 @@ fn semantic_diff_registry_respects_automotive_module_switch() {
     assert_eq!(backend_on.semantic_diff().len(), 1);
 }
 
+const AUTOMOTIVE_SAMPLES: [(&str, &[u8], &str, &str); 7] = [
+    (
+        "app.map",
+        b"TASKING VX-toolset for TriCore linker map file\n* Link Result\n* Locate Result\n",
+        "linker-map",
+        "text",
+    ),
+    (
+        "app.elf",
+        b"\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+        "elf",
+        "hex",
+    ),
+    (
+        "bus.dbc",
+        b"BO_ 42 Frame: 8 Sender\n SG_ Speed : 0|8@1+ (1,0) [0|255] \"rpm\" Receiver\n",
+        "dbc",
+        "text",
+    ),
+    (
+        "ecu.a2l",
+        b"ASAP2_VERSION 1 71\n/begin PROJECT Demo \"\"\n/end PROJECT\n",
+        "a2l",
+        "text",
+    ),
+    (
+        "chips.mdf",
+        b"space linear 1 8\nchip pflash0 10 8 0x4000 rom\nmap 1 0x80000000 0x2000 10 0\n",
+        "memory-definition",
+        "text",
+    ),
+    (
+        "bus.asc",
+        b"date Mon Oct 27 10:00:00.000 am 2026\nbase hex  timestamps absolute\n   0.010000 1  123 Rx d 2 01 02\n",
+        "can-trace",
+        "text",
+    ),
+    (
+        "app.hex",
+        b":0400000001020304F2\n:00000001FF\n",
+        "memory",
+        "text",
+    ),
+];
+
+#[test]
+fn automotive_module_switch_controls_viewer_kinds_and_semantic_diff() {
+    use navo_ui::window_view::Sniff;
+
+    let off = super::viewer_kinds(false);
+    let on = super::viewer_kinds(true);
+    let off_diff = super::semantic_diff_registry(false);
+    let on_diff = super::semantic_diff_registry(true);
+
+    assert!(off_diff.is_empty());
+    assert_eq!(
+        on_diff.provider_ids().collect::<Vec<_>>(),
+        vec!["firmware-diff"]
+    );
+
+    let automotive_ids: [&str; 7] = AUTOMOTIVE_SAMPLES.map(|(_, _, id, _)| id);
+    for (name, head, automotive_id, core_fallback) in AUTOMOTIVE_SAMPLES {
+        let sniff = Sniff {
+            head,
+            name,
+            len: head.len() as u64,
+        };
+        let off_ids: Vec<&str> = off.choose(&sniff).into_iter().map(|k| k.id()).collect();
+        assert!(
+            off_ids.iter().all(|id| !automotive_ids.contains(id)),
+            "{name}: automotive=false must not sniff automotive kinds, got {off_ids:?}"
+        );
+        assert_eq!(
+            off_ids.first().copied(),
+            Some(core_fallback),
+            "{name}: automotive=false should fall back to {core_fallback}, got {off_ids:?}"
+        );
+
+        let on_ids: Vec<&str> = on.choose(&sniff).into_iter().map(|k| k.id()).collect();
+        assert_eq!(
+            on_ids.first().copied(),
+            Some(automotive_id),
+            "{name}: automotive=true should prefer {automotive_id}, got {on_ids:?}"
+        );
+    }
+}
+
 mod main_compat;
 
 mod startup;

@@ -6,7 +6,6 @@ mod markdown;
 mod pdf;
 mod table;
 mod text;
-mod toggles;
 mod tree;
 
 use super::syntax::LanguageChoice;

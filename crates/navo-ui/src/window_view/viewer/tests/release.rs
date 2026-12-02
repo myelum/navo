@@ -78,18 +78,8 @@ fn every_kind_closed_in_the_viewer_holds_no_view_file_or_gpu_image(cx: &mut Test
         assert_released(cx, name, (&weak, &rig.2));
     }
     let expected = [
-        "hex",
-        "archive",
-        "tree",
-        "font",
-        "tree",
-        "pdf",
-        "text",
-        "image",
-        "markdown",
-        "table",
-        "tree",
-        "image",
+        "hex", "archive", "tree", "font", "tree", "pdf", "text", "image", "markdown", "table",
+        "tree", "image",
     ];
     assert_eq!(shown_kinds, expected);
 }

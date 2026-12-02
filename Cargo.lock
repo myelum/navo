@@ -7246,7 +7246,6 @@ dependencies = [
  "kamadak-exif",
  "lofty",
  "lsp-types",
- "navo-automotive",
  "navo-cache",
  "navo-core",
  "navo-diag",
