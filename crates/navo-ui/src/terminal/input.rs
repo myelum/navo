@@ -10,11 +10,16 @@ const PASTE_END: &str = "\x1b[201~";
 
 /// Encodes a GPUI [`Keystroke`] into bytes for the terminal backend, respecting `modes`.
 ///
-/// Returns `None` for bare modifier keys, platform shortcuts, or Navo's global `Ctrl+\`` toggle.
+/// Returns `None` for bare modifier keys, platform shortcuts, `Alt+F4` window close, or Navo's
+/// global `Ctrl+\`` toggle.
 #[must_use]
 pub fn encode_key(keystroke: &Keystroke, modes: Modes) -> Option<Vec<u8>> {
     let modifiers = keystroke.modifiers;
-    if modifiers.platform || is_modifier_key(&keystroke.key) || is_toggle_shortcut(keystroke) {
+    if modifiers.platform
+        || is_modifier_key(&keystroke.key)
+        || is_toggle_shortcut(keystroke)
+        || is_window_close_shortcut(keystroke)
+    {
         return None;
     }
     if let Some(bytes) = encode_special_key(&keystroke.key, modifiers, modes) {
@@ -52,6 +57,13 @@ pub fn encode_paste(text: &str, modes: Modes) -> Vec<u8> {
 pub fn is_toggle_shortcut(keystroke: &Keystroke) -> bool {
     let m = keystroke.modifiers;
     keystroke.key == "`" && m.control && !m.alt && !m.platform && !m.shift
+}
+
+/// Returns whether `keystroke` is the standard `Alt+F4` window-close shortcut.
+#[must_use]
+pub fn is_window_close_shortcut(keystroke: &Keystroke) -> bool {
+    let m = keystroke.modifiers;
+    keystroke.key == "f4" && m.alt && !m.control && !m.shift && !m.platform
 }
 
 fn strip_paste_end(text: &str) -> String {

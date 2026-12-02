@@ -10,7 +10,7 @@ use navo_core::{EntryKind, Location, ProviderPath, SavedFind};
 use navo_fs::find::{FindProgress, FoundBatch, FoundFile};
 use navo_fs::{Attributes, FsEntry};
 
-use super::super::find_window::test_raw_handle;
+use super::super::find_window::{find_window_options, test_raw_handle};
 use super::super::open_requests;
 use super::super::{
     FindHooks, NavoWindow, OpenRequest, OpenSender, RawWindowHandle, ResidentHooks,
@@ -483,4 +483,18 @@ fn user_close_activates_navo_persists_and_trims(cx: &mut TestAppContext) {
             }
         });
     });
+}
+
+#[test]
+fn find_window_options_set_localized_non_empty_title() {
+    let options = find_window_options(None, gpui_kit::WindowBounds::default());
+    let titlebar = options
+        .titlebar
+        .expect("find window options must include titlebar options for native window title");
+    let title = titlebar
+        .title
+        .expect("find window must carry a localized native title");
+    assert_eq!(title.as_ref(), navo_l10n::t!("find-title-empty"));
+    assert!(!title.is_empty());
+    assert!(titlebar.appears_transparent);
 }

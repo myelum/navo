@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::{KeyDownEvent, Keystroke};
 use navo_term::Size;
 
-use super::super::input::is_toggle_shortcut;
+use super::super::input::{is_toggle_shortcut, is_window_close_shortcut};
 use super::super::session::{SessionState, TerminalSession};
 use super::{RESIZE_DEBOUNCE, TerminalDrawer};
 use crate::prelude::*;
@@ -22,6 +22,7 @@ impl TerminalDrawer {
         if marks_keys
             || is_session_shortcut(&event.keystroke)
             || is_toggle_shortcut(&event.keystroke)
+            || is_window_close_shortcut(&event.keystroke)
         {
             return;
         }

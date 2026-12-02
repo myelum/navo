@@ -732,3 +732,61 @@ fn sync_completion_updates_session_tab_folder_label(cx: &mut TestAppContext) {
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn popout_width_typed_waiting_reason_uses_compact_copy_and_preserves_long_tab_width(
+    cx: &mut TestAppContext,
+) {
+    let windows_powershell = ShellSpec {
+        kind: ShellKind::Pwsh,
+        program: PathBuf::from("powershell.exe"),
+        args: Vec::new(),
+        label: String::from("Windows PowerShell"),
+    };
+    let (window, _drawer, handle) = open_drawer_for_sync(
+        cx,
+        px(820.0),
+        windows_powershell,
+        PathBuf::from("/navo-test/qa-money/multi"),
+        PathBuf::from("/navo-test/qa-money/batch"),
+    );
+
+    handle.emit(&osc_prompt_ready());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    // Type at the prompt so Sync enters SyncWait::Typed.
+    cx.simulate_keystrokes(window, "d i r");
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let header = window.find("terminal-drawer-header").bounds();
+        let tab = window.within("terminal-tabs").find(0usize);
+        let reason = window.find("terminal-sync-reason");
+        let tools = window.find("terminal-header-tools");
+
+        let label = reason.label().unwrap_or_default();
+        assert_eq!(
+            label,
+            navo_l10n::tr("terminal-sync-wait-typed-short"),
+            "at 820 px single-row width the typed waiting readout must use concise copy instead of truncating, got {label:?}"
+        );
+        assert!(
+            tab.bounds().size.width >= px(200.0),
+            "long shell tab must keep ample width at 820 px instead of squeezing: tab={:?} header={:?}",
+            tab.bounds(),
+            header
+        );
+        assert!(
+            reason.bounds().right() <= tools.bounds().left(),
+            "waiting reason must stay cleanly left of tools: reason={:?} tools={:?}",
+            reason.bounds(),
+            tools.bounds()
+        );
+    })
+    .unwrap();
+}

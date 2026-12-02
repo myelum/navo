@@ -106,12 +106,19 @@ fn folder_title(folder: &Location, count: usize) -> SharedString {
 }
 
 impl NavoWindow {
-    pub(super) fn rename_row(&mut self, row: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn rename_row(
+        &mut self,
+        row: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let marks = self.browser.state().active_tab().selection().marked().len();
         if marks >= 2 {
             self.open_multi_rename(window, cx);
+            !self.is_multi_rename_open()
         } else {
             self.ask_rename(row);
+            true
         }
     }
 

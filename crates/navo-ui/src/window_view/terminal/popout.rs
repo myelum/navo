@@ -3,7 +3,8 @@
 
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{
-    DisplayId, Subscription, WindowBackgroundAppearance, WindowHandle, WindowKind, point,
+    DisplayId, KeyDownEvent, Subscription, WindowBackgroundAppearance, WindowHandle, WindowKind,
+    point,
 };
 
 use super::super::placement;
@@ -11,7 +12,7 @@ use super::super::settings_window::update_navo;
 use super::super::{NavoWindow, keys};
 use crate::prelude::*;
 use crate::settings::ToggleSettings;
-use crate::terminal::{TerminalDrawer, TerminalPlacement};
+use crate::terminal::{TerminalDrawer, TerminalPlacement, is_window_close_shortcut};
 use crate::title_bar::NavoTitleBar;
 use crate::tokens;
 
@@ -91,6 +92,14 @@ fn wire_popout_close(popout_window: &mut Window, main: WindowHandle<NavoWindow>,
     });
 }
 
+fn close_popout_window(main: WindowHandle<NavoWindow>, window: &mut Window, cx: &mut App) {
+    let closing = window.window_handle();
+    defer_navo(main, cx, move |navo, navo_window, cx| {
+        navo.dock_terminal_from_popout(closing, navo_window, cx);
+    });
+    window.remove_window();
+}
+
 impl Render for TerminalPopout {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens::current(cx).clone();
@@ -104,6 +113,7 @@ impl Render for TerminalPopout {
         let main_sync = self.main;
         let main_insert = self.main;
         let main_settings = self.main;
+        let main_key_close = self.main;
         let main_close = self.main;
         let title = navo_l10n::tr("terminal-window-title");
 
@@ -116,6 +126,12 @@ impl Render for TerminalPopout {
             .text_color(t.colors.text)
             .font_family(t.typography.ui_font.clone())
             .text_size(t.typography.body)
+            .on_key_down(cx.listener(move |_, event: &KeyDownEvent, window, cx| {
+                if is_window_close_shortcut(&event.keystroke) {
+                    cx.stop_propagation();
+                    close_popout_window(main_key_close, window, cx);
+                }
+            }))
             .on_action(
                 cx.listener(move |_, _: &keys::MoveTerminalPlacement, _, cx| {
                     defer_navo(main_cycle, cx, |navo, window, cx| {
@@ -141,13 +157,7 @@ impl Render for TerminalPopout {
             .child(
                 NavoTitleBar::new(title)
                     .menu_arrow(false)
-                    .on_close(move |window, cx| {
-                        let closing = window.window_handle();
-                        defer_navo(main_close, cx, move |navo, navo_window, cx| {
-                            navo.dock_terminal_from_popout(closing, navo_window, cx);
-                        });
-                        window.remove_window();
-                    }),
+                    .on_close(move |window, cx| close_popout_window(main_close, window, cx)),
             )
             .child(
                 div()

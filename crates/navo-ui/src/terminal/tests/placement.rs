@@ -881,3 +881,54 @@ fn grid_style_supports_explicit_top_and_bottom_corner_radii() {
     assert_eq!(style.bottom_radius, px(8.0));
     assert!(style.paint_background);
 }
+
+#[gpui_kit::test]
+fn alt_f4_in_popout_window_docks_back_without_sending_bytes_to_pty(cx: &mut TestAppContext) {
+    let (window, view, log) = open_navo_with_terminal(cx);
+
+    render(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-`");
+    render(cx, window);
+
+    let session_id = view
+        .read_with(cx, |v, cx| v.terminal_active_session_id(cx))
+        .expect("initial session id");
+    let handle = log.handles.lock().unwrap()[0].clone();
+    handle.emit(b"ALT-F4-ALIVE\r\n");
+    cx.run_until_parked();
+
+    // Drawer -> Side -> Window
+    cx.simulate_keystrokes(window, "ctrl-shift-m");
+    cx.run_until_parked();
+    render(cx, window);
+    cx.simulate_keystrokes(window, "ctrl-shift-m");
+    cx.run_until_parked();
+    render(cx, window);
+
+    let popout = popout_window(cx, window).expect("pop-out window must be open");
+    render(cx, popout);
+
+    // Press Alt+F4 while focused in the pop-out terminal window.
+    cx.simulate_keystrokes(popout, "alt-f4");
+    cx.run_until_parked();
+    render(cx, window);
+
+    assert!(
+        handle.written().is_empty(),
+        "Alt+F4 must not forward escape bytes to the PTY, got {:?}",
+        String::from_utf8_lossy(&handle.written())
+    );
+    assert!(
+        popout_window(cx, window).is_none(),
+        "Alt+F4 must close the pop-out terminal window"
+    );
+    assert_same_session(
+        cx,
+        &view,
+        &log,
+        TerminalPlacement::Drawer,
+        session_id,
+        "ALT-F4-ALIVE",
+    );
+    assert!(!handle.is_dropped());
+}

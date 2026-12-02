@@ -529,3 +529,55 @@ fn closing_last_session_hides_drawer_and_restores_pane_focus(cx: &mut TestAppCon
         .unwrap()
     );
 }
+
+#[gpui_kit::test]
+fn exited_long_shell_tab_keeps_status_and_close_inside_tab_bounds(cx: &mut TestAppContext) {
+    let detected = vec![shell(
+        ShellKind::Pwsh,
+        "powershell.exe",
+        "Windows PowerShell",
+    )];
+    let DrawerFixture { window, spawns, .. } = open_configured_drawer(
+        cx,
+        px(820.0),
+        "",
+        detected,
+        PathBuf::from("/navo-test/qa-money/multi"),
+    );
+
+    let handle = spawns.lock().unwrap()[0].handle.clone();
+    handle.exit(0);
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let header = window.find("terminal-drawer-header").bounds();
+        let tab = window.within("terminal-tabs").find(0usize).bounds();
+        let status = window
+            .within("terminal-tabs")
+            .find(("tab-status", 0usize))
+            .bounds();
+        let close = window
+            .within("terminal-tabs")
+            .find(("tab-close", 0usize))
+            .bounds();
+
+        assert_eq!(status.size.width, px(TAB_STATUS_SIZE));
+        assert!(
+            tab.right() <= header.right(),
+            "exited tab must fit inside header: tab={tab:?} header={header:?}"
+        );
+        assert!(
+            status.right() <= close.left(),
+            "exited status glyph must not overlap close button: status={status:?} close={close:?}"
+        );
+        assert!(
+            close.right() <= tab.right(),
+            "close button must remain inside exited tab bounds: close={close:?} tab={tab:?}"
+        );
+    })
+    .unwrap();
+}

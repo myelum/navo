@@ -12,7 +12,7 @@ use navo_term::ShellSpec;
 use super::placement::{
     PlacementHandler, TerminalPlacement, render_dock_back_button, render_placement_switcher,
 };
-use super::sync_bar::{SyncStatus, render_sync_bar};
+use super::sync_bar::{SyncLayout, SyncStatus, render_sync_bar};
 use crate::prelude::*;
 use crate::primitives::popup_menu::{
     ChooseHandler, Keys, PopupMenu, choose, toggle, wire_anchor, wire_keys,
@@ -28,7 +28,7 @@ const PICKER_BTN_WIDTH: f32 = 22.0;
 const NEW_GROUP_WIDTH: f32 = NEW_BTN_WIDTH + PICKER_BTN_WIDTH + 4.0;
 /// Guaranteed floor for the session tab strip in single-row mode so long Sync waiting text never
 /// crushes or hides the active session tab pill.
-const MIN_TABS_STRIP_WIDTH: f32 = 220.0;
+const MIN_TABS_STRIP_WIDTH: f32 = 260.0;
 const PICKER_MENU_WIDTH: f32 = 232.0;
 const PICKER_ROW_HEIGHT: f32 = 30.0;
 const ICON_SIZE: f32 = 14.0;
@@ -51,7 +51,7 @@ pub(crate) struct HeaderModel {
     pub active: usize,
     pub is_focused: bool,
     pub is_two_row: bool,
-    pub is_compact: bool,
+    pub sync_layout: SyncLayout,
     pub placement: TerminalPlacement,
     pub active_summary: SharedString,
     pub sync: SyncStatus,
@@ -80,7 +80,7 @@ pub(crate) fn render_header(model: HeaderModel, actions: HeaderActions, cx: &App
     let is_popout = model.placement == TerminalPlacement::Window;
     let summary = model.active_summary.clone();
     let tabs_strip = build_tabs_strip(&model, &actions, t, cx);
-    let sync_bar = render_sync_bar(model.sync, model.is_compact, actions.on_sync, cx);
+    let sync_bar = render_sync_bar(model.sync, model.sync_layout, actions.on_sync, cx);
     let tools = build_tools(
         model.placement,
         actions.on_find,

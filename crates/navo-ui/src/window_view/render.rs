@@ -24,7 +24,7 @@ impl Render for NavoWindow {
         let frame = self.perf_frame(window);
         self.watch_start(window, cx);
         let below_title_bar = self.below_title_bar(window, cx);
-        let classic_open = self.is_classic_find_open();
+        let modal_scrim_open = self.is_classic_find_open() || self.is_multi_rename_open();
         let root = root_surface(cx)
             .child(Self::button_watch(cx))
             .children(trace)
@@ -35,7 +35,7 @@ impl Render for NavoWindow {
                     view.track_modifiers(event.modifiers, window, cx);
                 }),
             )
-            .when(!classic_open, |root| global_actions(root, cx))
+            .when(!modal_scrim_open, |root| global_actions(root, cx))
             .children(Self::noted_modal(self.modal_view(window, cx)))
             .children(self.app_menu_view(cx))
             .children(self.shell_menu_view())
@@ -51,7 +51,7 @@ impl Render for NavoWindow {
         let root = Self::dialog_input_on(root, cx);
         let root = self.pane_swap_layer(root, cx);
         let root = self.tab_drag_layer(root, window, cx);
-        if classic_open {
+        if modal_scrim_open {
             return root;
         }
         let root = Self::open_window_menu_on(Self::multi_rename_on(root, cx), cx);

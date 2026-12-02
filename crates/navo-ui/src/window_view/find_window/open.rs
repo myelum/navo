@@ -22,6 +22,24 @@ pub(in crate::window_view) fn test_raw_handle(handle: AnyWindowHandle) -> RawWin
     RawWindowHandle::Web(raw_window_handle::WebWindowHandle::new(id))
 }
 
+/// Builds the GPUI [`WindowOptions`] for the floating find-results window.
+pub(in crate::window_view) fn find_window_options(
+    display_id: Option<DisplayId>,
+    bounds: WindowBounds,
+) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(bounds),
+        window_min_size: Some(size(px(MIN_W), px(MIN_H))),
+        kind: WindowKind::Floating,
+        is_movable: true,
+        is_resizable: true,
+        is_minimizable: false,
+        display_id,
+        app_id: Some(navo_core::brand::SLUG.into()),
+        ..crate::title_bar::window_options(navo_l10n::t!("find-title-empty"))
+    }
+}
+
 impl NavoWindow {
     /// Focuses or opens the results window when tabs exist; otherwise opens Ctrl+K Content mode.
     pub(in crate::window_view) fn focus_find_results(
@@ -46,18 +64,7 @@ impl NavoWindow {
             return;
         }
         let (display_id, bounds) = self.find_placement(window, cx);
-        let options = WindowOptions {
-            window_bounds: Some(bounds),
-            window_min_size: Some(size(px(MIN_W), px(MIN_H))),
-            titlebar: None,
-            kind: WindowKind::Floating,
-            is_movable: true,
-            is_resizable: true,
-            is_minimizable: false,
-            display_id,
-            app_id: Some(navo_core::brand::SLUG.into()),
-            ..WindowOptions::default()
-        };
+        let options = find_window_options(display_id, bounds);
         let book = self.find.book().clone();
         let pinned = self.browser.state().find_memory().pinned;
         let sides = pane_sides(self);

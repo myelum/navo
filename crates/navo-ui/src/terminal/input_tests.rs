@@ -164,6 +164,16 @@ fn terminal_input_encodes_ctrl_and_alt_combos() {
 }
 
 #[test]
+fn terminal_input_does_not_encode_alt_f4_window_close_shortcut() {
+    let modes = Modes::default();
+    assert_eq!(
+        encode_key(&key("f4", None, Modifiers::alt()), modes),
+        None,
+        "Alt+F4 must stay a window-close shortcut and never be sent to the PTY"
+    );
+}
+
+#[test]
 fn terminal_input_bracketed_paste_wraps_and_strips_embedded_end_sequences() {
     let off = Modes::default();
     assert_eq!(encode_paste("echo hi\x1b[201~", off), b"echo hi\x1b[201~");

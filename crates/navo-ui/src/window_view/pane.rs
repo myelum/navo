@@ -364,7 +364,7 @@ impl NavoWindow {
             FileListAction::Filter(edit) => {
                 self.filter(*edit);
             }
-            FileListAction::Rename(row) => self.rename_row(*row, window, cx),
+            FileListAction::Rename(row) => return self.rename_row(*row, window, cx),
             FileListAction::NewFolder => self.ask_new_folder(),
             FileListAction::NewFile => self.ask_new_file(),
             FileListAction::CopyPath => self.copy_full_paths(cx),

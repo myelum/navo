@@ -515,3 +515,65 @@ fn enter_with_nothing_to_rename_keeps_the_tool_open(cx: &mut TestAppContext) {
         names(&["docs", "a.txt", "b.txt", "c.txt", "d.txt"])
     );
 }
+
+#[gpui_kit::test]
+fn f2_with_multiple_marks_focuses_modal_closes_on_escape_and_blocks_pane_shortcuts(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig(cx);
+    rig.press(cx, &["ctrl-a", "f2"]);
+    assert!(
+        rig.is_open(cx),
+        "F2 with multiple marks must open multi-rename"
+    );
+    assert!(
+        !rig.pane_has_focus(cx),
+        "opening multi-rename with F2 must capture focus away from the underlying file pane"
+    );
+    let mask_focused = cx
+        .update_window(rig.window, |_, window, cx| {
+            let inputs = rig.view.read(cx).multi_rename_inputs().expect("open");
+            inputs
+                .name_mask
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+        .expect("window");
+    assert!(
+        mask_focused,
+        "initial focus must land on the Name mask field inside the modal"
+    );
+
+    // Pane and window shortcuts must not fire behind the open multi-rename modal.
+    rig.press(cx, &["alt-d", "f5", "ctrl-k"]);
+    assert!(
+        rig.is_open(cx),
+        "modal must remain open after blocked pane shortcuts"
+    );
+    let leaked_path_or_op = rig.view.read_with(cx, |view, _| {
+        view.browser.pending().is_some() || view.prompt.is_some()
+    });
+    assert!(
+        !leaked_path_or_op,
+        "F5/Alt+D must not trigger pane operations or prompts while multi-rename is open"
+    );
+    let path_edit_open = cx
+        .update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("path-input").is_some() || window.try_find("command-center").is_some()
+        })
+        .expect("window");
+    assert!(
+        !path_edit_open,
+        "Alt+D/Ctrl+K must not open path edit or command center behind multi-rename"
+    );
+
+    // Esc immediately closes the modal and restores focus to the active pane.
+    rig.press(cx, &["escape"]);
+    assert!(!rig.is_open(cx), "Esc must close the multi-rename modal");
+    assert!(
+        rig.pane_has_focus(cx),
+        "closing multi-rename with Esc must restore focus to the active file pane"
+    );
+}

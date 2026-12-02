@@ -15,13 +15,27 @@ use crate::prelude::*;
 use crate::primitives::{IconName, Kbd, Tooltip, icon};
 use crate::tokens::{self, Theme};
 
-/// Terminal width threshold below which Sync drops its key cap and long waiting text (SPEC / NV13f).
+/// Terminal width threshold below which Sync drops its key cap and shortens its button label.
 pub const SYNC_COMPACT_WIDTH: Pixels = px(520.0);
+/// Single-row terminal width threshold above which the full waiting-reason sentence fits beside
+/// session tabs without squeezing the active tab label.
+pub const SYNC_FULL_REASON_WIDTH: Pixels = px(1080.0);
 
 const SYNC_BTN_HEIGHT: f32 = 28.0;
 const SYNC_ICON_SIZE: f32 = 14.0;
-/// Upper width bound for inline waiting-reason copy before ellipsis truncation kicks in.
-const MAX_WAITING_REASON_WIDTH: f32 = 280.0;
+/// Upper width bound for the Sync button's folder label so very long folder names stay bounded.
+const MAX_SYNC_BUTTON_LABEL_WIDTH: f32 = 180.0;
+/// Upper width bound for full inline waiting-reason copy.
+const MAX_WAITING_REASON_WIDTH: f32 = 360.0;
+/// Upper width bound for concise inline waiting-reason copy in moderate single-row headers.
+const MAX_COMPACT_REASON_WIDTH: f32 = 220.0;
+
+/// Responsive density flags for the Sync control and inline waiting readout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SyncLayout {
+    pub compact_button: bool,
+    pub compact_reason: bool,
+}
 
 type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -73,7 +87,7 @@ pub(crate) fn compute_sync_status(session: &TerminalSession, target: Option<&Pat
 /// Renders the Sync control and optional inline waiting reason, or `None` when [`SyncStatus::Hidden`].
 pub(crate) fn render_sync_bar(
     status: SyncStatus,
-    is_compact: bool,
+    layout: SyncLayout,
     on_sync: Callback,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -86,7 +100,7 @@ pub(crate) fn render_sync_bar(
             folder_path,
         } => vec![render_ready_button(
             (folder_name, folder_path),
-            is_compact,
+            layout.compact_button,
             on_sync,
             t,
         )],
@@ -95,8 +109,8 @@ pub(crate) fn render_sync_bar(
             reason,
             ..
         } => vec![
-            render_waiting_button(folder_name, &reason, is_compact, t),
-            render_waiting_reason(&reason, is_compact, t),
+            render_waiting_button(folder_name, &reason, layout.compact_button, t),
+            render_waiting_reason(&reason, layout.compact_reason, t),
         ],
     };
 
@@ -238,6 +252,7 @@ fn sync_button_label(folder_name: SharedString, is_compact: bool) -> AnyElement 
     };
     div()
         .min_w_0()
+        .max_w(px(MAX_SYNC_BUTTON_LABEL_WIDTH))
         .whitespace_nowrap()
         .truncate()
         .child(text)
@@ -246,6 +261,12 @@ fn sync_button_label(folder_name: SharedString, is_compact: bool) -> AnyElement 
 
 fn render_waiting_reason(reason: &SyncWait, is_compact: bool, t: &Theme) -> AnyElement {
     let spoken = waiting_reason_text(reason, is_compact);
+    let full_tip = waiting_reason_text(reason, false);
+    let max_width = if is_compact {
+        MAX_COMPACT_REASON_WIDTH
+    } else {
+        MAX_WAITING_REASON_WIDTH
+    };
     div()
         .id("terminal-sync-reason")
         .role(Role::Status)
@@ -253,11 +274,12 @@ fn render_waiting_reason(reason: &SyncWait, is_compact: bool, t: &Theme) -> AnyE
         .test_support()
         .flex_shrink(1.)
         .min_w_0()
-        .max_w(px(MAX_WAITING_REASON_WIDTH))
+        .max_w(px(max_width))
         .overflow_hidden()
         .truncate()
         .text_size(t.typography.small)
         .text_color(t.colors.muted)
+        .tooltip(move |window, cx| Tooltip::new(full_tip.clone()).build(window, cx))
         .child(spoken)
         .into_any_element()
 }

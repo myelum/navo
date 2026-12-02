@@ -222,13 +222,21 @@ pub(super) fn render_tab(tab: Tab, props: TabProps) -> BaseTab {
         .rounded(t.radii.lg)
         .text_color(color)
         .when_some(tab.icon, |base, name| {
-            base.child(icon(name, t.spacing.icon - px(1.), color))
+            base.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(name, t.spacing.icon - px(1.), color)),
+            )
         })
         .child(
             div()
                 .min_w_0()
+                .flex_shrink(1.)
                 .when(tab.pinned, |d| d.max_w(t.spacing.pinned_tab_label))
-                .when(tab.italic, |d| d.italic())
+                .when(tab.italic, |d| d.italic().pr(t.spacing.xs))
                 .truncate()
                 .child(tab.label),
         )

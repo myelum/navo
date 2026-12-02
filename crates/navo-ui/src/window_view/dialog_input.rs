@@ -39,7 +39,10 @@ impl NavoWindow {
     }
 
     pub(super) fn dialog_is_open(&self) -> bool {
-        self.prompt.is_some() || self.own_pending_op().is_some() || self.is_classic_find_open()
+        self.prompt.is_some()
+            || self.own_pending_op().is_some()
+            || self.is_classic_find_open()
+            || self.is_multi_rename_open()
     }
 
     pub(super) fn dialog_input_on(root: Div, cx: &mut Context<Self>) -> Div {

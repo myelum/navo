@@ -43,7 +43,7 @@ pub use drawer::{
 };
 pub use grid::{BlockKind, GridFindHighlight, GridStyle, RowBlock, TerminalGrid};
 pub use header::HEADER_WRAP_WIDTH;
-pub use input::{encode_key, encode_paste};
+pub use input::{encode_key, encode_paste, is_window_close_shortcut};
 pub use palette::{
     BgRun, CellColors, block_cursor_glyph_color, coalesce_bg_runs, resolve_cell_colors,
     resolve_selected_fg,

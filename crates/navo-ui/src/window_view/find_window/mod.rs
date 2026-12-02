@@ -28,7 +28,7 @@ use crate::window_view::search_hooks::FindHooks;
 #[cfg(test)]
 pub(super) use list_rows::highlight_display_line;
 #[cfg(test)]
-pub(super) use open::test_raw_handle;
+pub(super) use open::{find_window_options, test_raw_handle};
 pub(super) use view::FindWindow;
 
 /// Owns the per-window find book and tracks the floating results window handle and hooks.

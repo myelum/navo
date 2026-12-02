@@ -18,7 +18,9 @@ use super::super::placement::{TerminalPlacement, popout_background};
 use super::super::selection::GridLayout;
 use super::super::session::{MissingShellInfo, SessionState, default_shell_index};
 use super::super::states::{render_exit_bar, render_missing_shell};
-use super::super::sync_bar::{SYNC_COMPACT_WIDTH, SyncStatus, compute_sync_status};
+use super::super::sync_bar::{
+    SYNC_COMPACT_WIDTH, SYNC_FULL_REASON_WIDTH, SyncLayout, SyncStatus, compute_sync_status,
+};
 use super::super::{grid_dimensions, measure_cell};
 use super::{
     CONTEXT, Clear, CloseSession, Copy, CopyCommand, CopyCommandOutput, Find, NewSession,
@@ -92,12 +94,18 @@ impl TerminalDrawer {
             .map_or(SyncStatus::Hidden, |entry| {
                 compute_sync_status(entry.entity.read(cx), self.sync_target.as_deref())
             });
+        let is_two_row = width < HEADER_WRAP_WIDTH;
+        let compact_button = width < SYNC_COMPACT_WIDTH;
+        let compact_reason = compact_button || (!is_two_row && width < SYNC_FULL_REASON_WIDTH);
         let model = HeaderModel {
             tabs,
             active: self.active,
             is_focused: self.focus.is_focused(window),
-            is_two_row: width < HEADER_WRAP_WIDTH,
-            is_compact: width < SYNC_COMPACT_WIDTH,
+            is_two_row,
+            sync_layout: SyncLayout {
+                compact_button,
+                compact_reason,
+            },
             placement: self.placement,
             active_summary,
             sync,
@@ -106,13 +114,18 @@ impl TerminalDrawer {
             shell_picker: self.shell_picker.clone(),
             tabs_menu: self.tabs_menu.clone(),
         };
+        let actions = self.header_actions(cx);
+        render_header(model, actions, cx)
+    }
+
+    fn header_actions(&self, cx: &Context<Self>) -> HeaderActions {
         let weak_select = cx.weak_entity();
         let weak_close = cx.weak_entity();
         let weak_new = cx.weak_entity();
         let weak_pick = cx.weak_entity();
         let weak_sync = cx.weak_entity();
         let weak_find = cx.weak_entity();
-        let actions = HeaderActions {
+        HeaderActions {
             on_select: Rc::new(move |index, window, cx| {
                 let idx = *index;
                 let _ = weak_select.update(cx, |this, cx| this.select_session(idx, window, cx));
@@ -137,8 +150,7 @@ impl TerminalDrawer {
             }),
             on_set_placement: Rc::clone(&self.on_set_placement),
             on_hide: Rc::clone(&self.on_hide),
-        };
-        render_header(model, actions, cx)
+        }
     }
 
     fn body(
