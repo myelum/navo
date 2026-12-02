@@ -128,8 +128,8 @@ impl Exclusions {
             return true;
         }
         std::iter::successors(location.parent(), Location::parent).any(|ancestor| {
-            let anc_name = ancestor.name().map(|n| n.to_text()).unwrap_or_default();
-            self.matches(&ancestor, &anc_name)
+            let ancestor_name = ancestor.name().map(|n| n.to_text()).unwrap_or_default();
+            self.matches(&ancestor, &ancestor_name)
         })
     }
 }
