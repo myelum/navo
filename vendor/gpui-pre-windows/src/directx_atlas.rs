@@ -70,6 +70,17 @@ impl DirectXAtlas {
             textures.subpixel_textures = AtlasTextureList::default();
         });
     }
+
+    /// Navo patch: drops every atlas texture of a closing window so its glyph and image
+    /// tiles are freed with the window instead of when the last atlas handle goes away.
+    pub(crate) fn release_textures(&self) {
+        let mut lock = self.0.lock();
+        lock.clear(|textures| {
+            textures.monochrome_textures = AtlasTextureList::default();
+            textures.polychrome_textures = AtlasTextureList::default();
+            textures.subpixel_textures = AtlasTextureList::default();
+        });
+    }
 }
 
 impl PlatformAtlas for DirectXAtlas {
