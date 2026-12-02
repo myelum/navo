@@ -314,6 +314,33 @@ fn ctrl_comma_inside_settings_closes_the_window_and_clears_host(cx: &mut TestApp
     assert_eq!(cx.windows().len(), 1);
 }
 
+#[gpui_kit::test]
+fn closing_settings_releases_its_view_and_navo_observer(cx: &mut TestAppContext) {
+    let rig = rig(cx, false);
+    open_settings(cx, &rig);
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+    let content = cx
+        .update_window(handle, |_, window, cx| {
+            let root = window.root::<gpui_kit::base::Root>()??;
+            Some(root.read(cx).view().clone().downgrade())
+        })
+        .expect("settings window")
+        .expect("settings root view");
+
+    press_settings(cx, handle, "ctrl-,");
+    rig.view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+
+    assert!(
+        content.upgrade().is_none(),
+        "the Settings view (and its Navo observer) must drop with its window"
+    );
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.settings.host.is_open())
+    );
+}
+
 fn shows_in(cx: &mut TestAppContext, handle: AnyWindowHandle, id: impl Into<ElementId>) -> bool {
     let id = id.into();
     cx.update_window(handle, |_, window, cx| {
