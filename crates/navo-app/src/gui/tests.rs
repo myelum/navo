@@ -319,6 +319,46 @@ fn overwrite_undo_requires_retention_and_kept_overwrites_when_the_dialog_opens()
     assert!(!undoes(), "an unreadable setting fails closed");
 }
 
+#[test]
+fn semantic_diff_registry_respects_automotive_module_switch() {
+    let disabled = super::semantic_diff_registry(false);
+    assert!(disabled.is_empty());
+    assert_eq!(disabled.len(), 0);
+    assert!(
+        disabled
+            .find(std::path::Path::new("a.map"), std::path::Path::new("b.map"))
+            .is_none()
+    );
+    assert!(
+        disabled
+            .find(std::path::Path::new("a.elf"), std::path::Path::new("b.elf"))
+            .is_none()
+    );
+    let backend_off = crate::compare::diff::DiffBackend::default().with_semantic_diff(disabled);
+    assert!(backend_off.semantic_diff().is_empty());
+
+    let enabled = super::semantic_diff_registry(true);
+    assert_eq!(enabled.len(), 1);
+    assert_eq!(
+        enabled.provider_ids().collect::<Vec<_>>(),
+        vec!["firmware-diff"]
+    );
+    assert_eq!(
+        enabled
+            .find(std::path::Path::new("a.map"), std::path::Path::new("b.map"))
+            .map(|provider| provider.id()),
+        Some("firmware-diff")
+    );
+    assert_eq!(
+        enabled
+            .find(std::path::Path::new("a.elf"), std::path::Path::new("b.elf"))
+            .map(|provider| provider.id()),
+        Some("firmware-diff")
+    );
+    let backend_on = crate::compare::diff::DiffBackend::default().with_semantic_diff(enabled);
+    assert_eq!(backend_on.semantic_diff().len(), 1);
+}
+
 mod main_compat;
 
 mod startup;

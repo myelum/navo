@@ -30,7 +30,9 @@ pub(crate) mod hash_cache;
 pub(crate) mod local;
 
 pub use pane::{LocalTarget, PaneCompare};
-pub use sidewise_host::compare::{convert, dirs, entry, handle, pane, rules, settings, std_side};
+pub use sidewise_host::compare::{
+    convert, dirs, entry, handle, pane, rules, semantic, settings, std_side,
+};
 
 #[cfg(test)]
 mod tests;

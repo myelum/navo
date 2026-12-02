@@ -12,7 +12,7 @@ mod viewed;
 
 pub use copy_port::CopyHost;
 pub use hooks::DiffBackend;
-pub use navo_backend::{diff_backend, navo_compare_dirs};
+pub use navo_backend::{build_diff_backend, diff_backend, navo_compare_dirs};
 pub use sidewise_host::compare::diff::{
     bytes, cards, convert, copy_port, digest, hooks, image, large, load, pair, sources, stream,
 };

@@ -23,6 +23,7 @@ use super::stream::{LoadFn, StreamParts, StreamSession};
 use super::viewed::{LazyViewed, MemoryViewed, OpenViewed, ViewedMarks};
 use crate::compare::convert::settings_from;
 use crate::compare::dirs::CompareDirs;
+use crate::compare::semantic::SemanticDiffRegistry;
 
 /// Builds one side from its `Location`; it touches the file system, so only workers call it.
 pub type SideFn = Arc<dyn Fn(&Location, &CompareSettings) -> Result<Side, Reason> + Send + Sync>;
@@ -34,6 +35,7 @@ pub struct DiffBackend {
     side: SideFn,
     viewed: Arc<LazyViewed>,
     copy: Option<Arc<dyn CopyHost>>,
+    semantic: SemanticDiffRegistry,
 }
 
 /// What a host passes to build a backend: its folders, its side builder and its Viewed opener.
@@ -65,6 +67,7 @@ impl DiffBackend {
             side: parts.side,
             viewed: Arc::new(LazyViewed::new(parts.viewed)),
             copy: None,
+            semantic: SemanticDiffRegistry::new(),
         }
     }
 
@@ -81,6 +84,18 @@ impl DiffBackend {
     pub fn with_copy_host(mut self, host: Arc<dyn CopyHost>) -> Self {
         self.copy = Some(host);
         self
+    }
+
+    /// Attaches a registry of optional semantic diff providers to this backend.
+    pub fn with_semantic_diff(mut self, registry: SemanticDiffRegistry) -> Self {
+        self.semantic = registry;
+        self
+    }
+
+    /// Returns the registered semantic diff providers for this backend.
+    #[must_use]
+    pub fn semantic_diff(&self) -> &SemanticDiffRegistry {
+        &self.semantic
     }
 
     /// The Viewed marks this backend reads and writes, opened on first use.

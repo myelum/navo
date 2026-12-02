@@ -1,3 +1,4 @@
-//! Tests for the moved compare conversion glue.
+//! Tests for compare conversion and semantic diff registry glue.
 
 mod convert;
+mod semantic;

@@ -7287,8 +7287,11 @@ name = "navo-ui-automotive"
 version = "0.9.6"
 dependencies = [
  "gpui-kit",
+ "navo-automotive",
  "navo-fs",
  "navo-ui",
+ "sidewise-host",
+ "tempfile",
 ]
 
 [[package]]

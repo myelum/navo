@@ -8,12 +8,16 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+navo-automotive = { path = "../navo-automotive" }
 navo-ui = { path = "../navo-ui" }
+sidewise-host = { path = "../sidewise-host" }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.9.1", features = ["test-support"] }
+navo-automotive = { path = "../navo-automotive", features = ["sample"] }
 navo-fs = { path = "../navo-fs" }
 navo-ui = { path = "../navo-ui", features = ["test-support"] }
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

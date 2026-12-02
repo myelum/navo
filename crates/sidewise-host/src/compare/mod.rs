@@ -8,8 +8,14 @@ pub mod handle;
 pub mod hash_cache;
 pub mod pane;
 pub mod rules;
+pub mod semantic;
 pub mod settings;
 pub mod std_side;
+
+pub use semantic::{
+    SemanticDiffProvider, SemanticDiffRegistry, SemanticDiffReport, SemanticRegionDelta,
+    SemanticSymbolDelta,
+};
 
 #[cfg(test)]
 mod tests;

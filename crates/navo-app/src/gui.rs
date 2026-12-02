@@ -223,7 +223,11 @@ pub(crate) fn open(mut launch: Launch) {
         .sessions
         .as_ref()
         .map(|holds| holds.compare_factory(launch.experimental_retention.then(|| local.clone())));
-    let diff = crate::compare::diff::diff_backend(copy, &local, compare_dirs, cache_db);
+    let semantic = semantic_diff_registry(settings.values.automotive_module_on());
+    let diff = Arc::new(
+        crate::compare::diff::build_diff_backend(copy, &local, compare_dirs, cache_db)
+            .with_semantic_diff(semantic),
+    );
     let exit = (disk, visits, services.sessions);
     files::prewarm_pdf(PDF_WARM_DELAY);
     let quit_git = git.clone();
@@ -393,6 +397,20 @@ fn drive_identity(letter: char) -> Option<DriveIdentity> {
         VolumeIdentity::Serial(serial) => DriveIdentity::Serial(serial),
         VolumeIdentity::Remote(remote) => DriveIdentity::Remote(remote),
     })
+}
+
+/// Builds the semantic diff provider registry gated by the `[modules] automotive` setting.
+///
+/// When `automotive_enabled` is `false`, returns an empty registry without touching any
+/// automotive module code.
+pub(crate) fn semantic_diff_registry(
+    automotive_enabled: bool,
+) -> sidewise_host::compare::semantic::SemanticDiffRegistry {
+    let mut registry = sidewise_host::compare::semantic::SemanticDiffRegistry::new();
+    if automotive_enabled {
+        registry.register(navo_ui_automotive::firmware_diff::firmware_diff_provider());
+    }
+    registry
 }
 
 #[cfg(test)]

@@ -17,6 +17,21 @@ use super::sources::SPOOL_DIR;
 use super::viewed::opener;
 use crate::compare::dirs::CompareDirs;
 
+/// Builds Navo's unshared `DiffBackend` so hosts can attach optional extensions (such as semantic
+/// diff providers) before sharing it via [`Arc`].
+pub fn build_diff_backend(
+    copy: Option<LogFactory>,
+    local: &Arc<dyn ProviderOps>,
+    dirs: CompareDirs,
+    cache_db: Option<PathBuf>,
+) -> DiffBackend {
+    let backend = DiffBackend::new(navo_parts(dirs, cache_db));
+    match copy {
+        Some(factory) => backend.with_copy_host(Arc::new(CopyService::new(factory, local.clone()))),
+        None => backend,
+    }
+}
+
 /// The diff hooks; with `copy`, copies and saves keep their old files through that job factory.
 /// `dirs` are Navo's compare folders, built once from the profile by `navo_compare_dirs`;
 /// `cache_db` is the profile's `cache.db`, which holds the Viewed marks (memory if `None`).
@@ -26,11 +41,7 @@ pub fn diff_backend(
     dirs: CompareDirs,
     cache_db: Option<PathBuf>,
 ) -> Arc<DiffBackend> {
-    let backend = DiffBackend::new(navo_parts(dirs, cache_db));
-    Arc::new(match copy {
-        Some(factory) => backend.with_copy_host(Arc::new(CopyService::new(factory, local.clone()))),
-        None => backend,
-    })
+    Arc::new(build_diff_backend(copy, local, dirs, cache_db))
 }
 
 /// Navo's compare folders for profile `dirs`: the spool sits in the profile data folder, beside

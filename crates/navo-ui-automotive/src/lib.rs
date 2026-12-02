@@ -5,6 +5,7 @@
 //! gallery and widget tests.
 #![forbid(unsafe_code)]
 
+pub mod firmware_diff;
 pub mod kinds;
 
 #[cfg(test)]
