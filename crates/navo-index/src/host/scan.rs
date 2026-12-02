@@ -18,14 +18,20 @@ const LOCK_BUDGET: Duration = Duration::from_millis(20);
 /// the table write lock for table work only.
 enum Prepared {
     Removed(Option<Location>),
-    Refreshed {
-        location: Location,
-        entry: Result<FsEntry, FsError>,
-    },
-    Renamed {
-        from: Option<Location>,
-        to: Option<Location>,
-    },
+    Refreshed(PreparedRefresh),
+    Renamed(PreparedRename),
+}
+
+struct PreparedRefresh {
+    location: Location,
+    created: bool,
+    entry: Result<FsEntry, FsError>,
+}
+
+struct PreparedRename {
+    from: Option<Location>,
+    to: Option<Location>,
+    to_entry: Option<Result<FsEntry, FsError>>,
 }
 
 impl Worker {
@@ -131,8 +137,15 @@ impl Worker {
         let name = table.name(old).unwrap_or_default().to_owned();
         let flags = table.flags(old).unwrap_or(Flags::FOLDER);
         table.remove(old);
-        let parent = table.compact().get(parent).unwrap_or(NO_PARENT);
-        if let Err(error) = reserve_append(table, walked, &name) {
+        let compacted = table.is_sparse(1);
+        let parent = if compacted {
+            table.compact().get(parent).unwrap_or(NO_PARENT)
+        } else {
+            parent
+        };
+        if (compacted || walked.len() >= 1_024)
+            && let Err(error) = reserve_append(table, walked, &name)
+        {
             self.queue_rescan(root);
             return Err(error);
         }
@@ -207,7 +220,7 @@ impl Worker {
         }
     }
 
-    /// Reads the disk metadata of every created or modified path before the
+    /// Reads the disk metadata of every created, modified, or renamed path before the
     /// table lock is taken, so the lock is held for table work only.
     fn prepare(&self, changes: Vec<WatchChange>) -> Vec<Prepared> {
         let mut prepared = Vec::with_capacity(changes.len());
@@ -216,23 +229,34 @@ impl Worker {
                 WatchChange::Removed(path) => {
                     prepared.push(Prepared::Removed(self.resolve(&path)));
                 }
-                WatchChange::Created(path) | WatchChange::Modified(path) => {
-                    prepared.extend(self.prepared_refresh(&path));
+                WatchChange::Created(path) => {
+                    prepared.extend(self.prepared_refresh(&path, true));
                 }
-                WatchChange::Renamed { from, to } => prepared.push(Prepared::Renamed {
-                    from: self.resolve(&from),
-                    to: self.resolve(&to),
-                }),
+                WatchChange::Modified(path) => {
+                    prepared.extend(self.prepared_refresh(&path, false));
+                }
+                WatchChange::Renamed { from, to } => {
+                    let from = self.resolve(&from);
+                    let to = self.resolve(&to);
+                    let to_entry = to
+                        .as_ref()
+                        .map(|location| self.options.provider.metadata(location));
+                    prepared.push(Prepared::Renamed(PreparedRename { from, to, to_entry }));
+                }
             }
         }
         prepared
     }
 
     /// Resolves one created or modified path and reads its metadata.
-    fn prepared_refresh(&self, path: &ProviderPath) -> Option<Prepared> {
+    fn prepared_refresh(&self, path: &ProviderPath, created: bool) -> Option<Prepared> {
         let location = self.resolve(path)?;
         let entry = self.options.provider.metadata(&location);
-        Some(Prepared::Refreshed { location, entry })
+        Some(Prepared::Refreshed(PreparedRefresh {
+            location,
+            created,
+            entry,
+        }))
     }
 
     /// Applies one change; a lookup past the lock budget leaves its folder for a rescan.
@@ -249,21 +273,79 @@ impl Worker {
                 Ok(id) => remove(table, lookup, id),
                 Err(_) => roots.push(self.parent_of(&location)),
             },
-            Prepared::Refreshed { location, entry } => {
-                if let Some(root) = self.refresh(table, lookup, &location, entry)? {
+            Prepared::Refreshed(change) => {
+                if let Some(root) = self.refresh(table, lookup, change)? {
                     roots.push(root);
                 }
             }
-            Prepared::Renamed { from, to } => {
-                roots.extend(
-                    [from, to]
-                        .into_iter()
-                        .flatten()
-                        .map(|location| self.parent_of(&location)),
-                );
+            Prepared::Renamed(rename) => {
+                self.apply_rename(table, lookup, rename, roots)?;
             }
         }
         Ok(())
+    }
+
+    fn apply_rename(
+        &self,
+        table: &mut NameTable,
+        lookup: &mut BatchLookup,
+        rename: PreparedRename,
+        roots: &mut Vec<Location>,
+    ) -> Result<(), String> {
+        let PreparedRename { from, to, to_entry } = rename;
+        let from_id = match from.as_ref() {
+            Some(location) => match lookup.entry(table, location) {
+                Ok(id) => id,
+                Err(_) => {
+                    self.push_rename_parents(roots, from, to);
+                    return Ok(());
+                }
+            },
+            None => None,
+        };
+        let from_is_folder = from_id.is_some_and(|id| {
+            table.flags(id).is_some_and(|flags| {
+                flags.contains(Flags::FOLDER) && !flags.contains(Flags::REPARSE)
+            })
+        });
+        let to_needs_rescan = match to_entry.as_ref() {
+            Some(Ok(entry)) => entry.kind == EntryKind::Folder,
+            Some(Err(error)) => error.kind != navo_core::FsErrorKind::NotFound,
+            None => false,
+        };
+        if from_is_folder || to_needs_rescan {
+            self.push_rename_parents(roots, from, to);
+            return Ok(());
+        }
+        remove(table, lookup, from_id);
+        if let (Some(location), Some(entry)) = (to, to_entry)
+            && let Some(root) = self.refresh(
+                table,
+                lookup,
+                PreparedRefresh {
+                    location,
+                    created: true,
+                    entry,
+                },
+            )?
+        {
+            roots.push(root);
+        }
+        Ok(())
+    }
+
+    fn push_rename_parents(
+        &self,
+        roots: &mut Vec<Location>,
+        from: Option<Location>,
+        to: Option<Location>,
+    ) {
+        roots.extend(
+            [from, to]
+                .into_iter()
+                .flatten()
+                .map(|location| self.parent_of(&location)),
+        );
     }
 
     fn parent_of(&self, location: &Location) -> Location {
@@ -276,11 +358,15 @@ impl Worker {
         &self,
         table: &mut NameTable,
         lookup: &mut BatchLookup,
-        location: &Location,
-        entry: Result<FsEntry, FsError>,
+        change: PreparedRefresh,
     ) -> Result<Option<Location>, String> {
-        let parent_location = self.parent_of(location);
-        let Ok(old) = lookup.entry(table, location) else {
+        let PreparedRefresh {
+            location,
+            created,
+            entry,
+        } = change;
+        let parent_location = self.parent_of(&location);
+        let Ok(old) = lookup.entry(table, &location) else {
             return Ok(Some(parent_location));
         };
         let entry = match entry {
@@ -291,11 +377,59 @@ impl Worker {
             }
             Err(error) => return Err(error.message()),
         };
+        let flags = flags(&entry);
         if entry.kind == EntryKind::Folder {
-            return Ok(Some(parent_location));
+            return self.refresh_folder(
+                table,
+                lookup,
+                (&location, &parent_location),
+                (old, created, &entry, flags),
+            );
         }
-        let Ok(Some(parent)) = lookup.folder(table, &parent_location) else {
-            return Ok(Some(parent_location));
+        if old.is_some_and(|id| table.flags(id) == Some(flags)) {
+            return Ok(None);
+        }
+        remove(table, lookup, old);
+        self.insert_entry(table, lookup, &parent_location, (&entry, flags))
+    }
+
+    fn refresh_folder(
+        &self,
+        table: &mut NameTable,
+        lookup: &mut BatchLookup,
+        (location, parent_location): (&Location, &Location),
+        (old, created, entry, flags): (Option<u32>, bool, &FsEntry, Flags),
+    ) -> Result<Option<Location>, String> {
+        if old == Some(0) {
+            return Ok(created.then(|| location.clone()));
+        }
+        if let Some(id) = old {
+            if table.flags(id) == Some(flags) {
+                return Ok(created.then(|| location.clone()));
+            }
+            if table
+                .flags(id)
+                .is_some_and(|old_flags| old_flags.contains(Flags::FOLDER))
+            {
+                return Ok(Some(parent_location.clone()));
+            }
+            remove(table, lookup, Some(id));
+        }
+        if let Some(rescan) = self.insert_entry(table, lookup, parent_location, (entry, flags))? {
+            return Ok(Some(rescan));
+        }
+        Ok(Some(location.clone()))
+    }
+
+    fn insert_entry(
+        &self,
+        table: &mut NameTable,
+        lookup: &mut BatchLookup,
+        parent_location: &Location,
+        (entry, flags): (&FsEntry, Flags),
+    ) -> Result<Option<Location>, String> {
+        let Ok(Some(parent)) = lookup.folder(table, parent_location) else {
+            return Ok(Some(parent_location.clone()));
         };
         if table
             .flags(parent)
@@ -303,11 +437,6 @@ impl Worker {
         {
             return Ok(None);
         }
-        let flags = flags(&entry);
-        if old.is_some_and(|id| table.flags(id) == Some(flags)) {
-            return Ok(None);
-        }
-        remove(table, lookup, old);
         if table.len() >= self.options.limits.max_entries {
             return Err("index entry limit reached".into());
         }
@@ -405,9 +534,9 @@ fn compact_if_sparse(table: &mut NameTable) {
 fn reserve_append(table: &mut NameTable, walked: &NameTable, name: &str) -> Result<(), String> {
     table
         .try_reserve_total(
-            table.len() + walked.len(),
+            table.slots() as usize + walked.len(),
             table.folder_count() + walked.folder_count(),
-            table.live_name_bytes() + walked.live_name_bytes() + name.len() + 1,
+            table.raw_parts().0.len() + walked.live_name_bytes() + name.len() + 1,
         )
         .map_err(|error| format!("reserving index subtree: {error}"))
 }
@@ -444,7 +573,10 @@ fn append_children(table: &mut NameTable, root: u32, walked: &NameTable) -> Resu
 
 fn flags(entry: &FsEntry) -> Flags {
     [
-        (entry.attributes.link_to_folder, Flags::FOLDER),
+        (
+            entry.kind == EntryKind::Folder || entry.attributes.link_to_folder,
+            Flags::FOLDER,
+        ),
         (entry.kind == EntryKind::Link, Flags::REPARSE),
         (entry.attributes.hidden, Flags::HIDDEN),
         (entry.attributes.system, Flags::SYSTEM),

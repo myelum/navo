@@ -228,6 +228,15 @@ impl Provider for LocalFs {
                 .map_err(|e| io_error(&e, folder))
         })
     }
+
+    #[cfg(windows)]
+    fn watch_tree_names(&self, folder: &Location, sink: WatchSink) -> Result<Watch, FsError> {
+        let path = os_path(folder)?;
+        Watch::start_tree(folder, sink, |raw| {
+            win_watch::start_names(&path, folder, raw, Depth::Subtree)
+                .map_err(|e| io_error(&e, folder))
+        })
+    }
 }
 
 fn open_failure(failure: &io::Error, path: &Path, folder: &Location) -> FsError {

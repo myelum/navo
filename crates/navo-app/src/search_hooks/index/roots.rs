@@ -1,6 +1,7 @@
 use navo_core::Location;
 use navo_index::pipe::Status;
 use navo_shell::{Drive, DriveKind};
+use navo_store::StoreDirs;
 use navo_ui::command_center::IndexOptions;
 use navo_ui::command_center::index_source::drive_root;
 
@@ -116,7 +117,11 @@ pub(super) fn contains(parent: &Location, child: &Location) -> bool {
     std::iter::successors(Some(child.clone()), Location::parent).any(|path| path.same_place(parent))
 }
 
-pub(super) fn exclusions(options: &IndexOptions, available: &[Drive]) -> Vec<String> {
+pub(super) fn exclusions(
+    options: &IndexOptions,
+    available: &[Drive],
+    dirs: Option<&StoreDirs>,
+) -> Vec<String> {
     let mut exclude = options.exclude.clone();
     exclude.extend(
         available
@@ -127,6 +132,12 @@ pub(super) fn exclusions(options: &IndexOptions, available: &[Drive]) -> Vec<Str
             })
             .map(|drive| drive.root.clone()),
     );
+    if let Some(dirs) = dirs {
+        let data = dirs.data.to_string_lossy();
+        if !data.is_empty() && !exclude.iter().any(|item| item == data.as_ref()) {
+            exclude.push(data.into_owned());
+        }
+    }
     exclude
 }
 
@@ -382,6 +393,21 @@ mod tests {
         assert_eq!(
             roots(&options, &available, Vec::new(), replied(&status)),
             [Location::new(r"D:\").unwrap()]
+        );
+    }
+
+    #[test]
+    fn exclusions_include_navo_data_directory() {
+        let dirs = StoreDirs {
+            config: std::path::PathBuf::from(r"C:\Users\admin\AppData\Roaming\Navo"),
+            data: std::path::PathBuf::from(r"C:\Users\admin\AppData\Local\Navo"),
+        };
+        let excluded = exclusions(&IndexOptions::default(), &[], Some(&dirs));
+        assert!(
+            excluded
+                .iter()
+                .any(|entry| entry == r"C:\Users\admin\AppData\Local\Navo"),
+            "StoreDirs::data must be excluded from walk index: {excluded:?}"
         );
     }
 }

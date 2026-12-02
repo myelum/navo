@@ -37,6 +37,8 @@ const FILTER: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
     | FILE_NOTIFY_CHANGE_SIZE
     | FILE_NOTIFY_CHANGE_LAST_WRITE
     | FILE_NOTIFY_CHANGE_ATTRIBUTES;
+const FILTER_NAMES: u32 =
+    FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES;
 
 pub(super) struct FolderWatch {
     stop: Arc<OwnedHandle>,
@@ -59,6 +61,25 @@ pub(super) fn start(
     raw: RawSender,
     depth: Depth,
 ) -> io::Result<FolderWatch> {
+    start_with_filter(path, folder, raw, (depth, FILTER))
+}
+
+/// Starts a watch that reports only name and attribute changes (no write or size notifications).
+pub(super) fn start_names(
+    path: &Path,
+    folder: &Location,
+    raw: RawSender,
+    depth: Depth,
+) -> io::Result<FolderWatch> {
+    start_with_filter(path, folder, raw, (depth, FILTER_NAMES))
+}
+
+fn start_with_filter(
+    path: &Path,
+    folder: &Location,
+    raw: RawSender,
+    (depth, filter): (Depth, u32),
+) -> io::Result<FolderWatch> {
     let stop = Arc::new(new_event()?);
     let (path, folder, stopper) = (path.to_owned(), folder.clone(), Arc::clone(&stop));
     let subtree = i32::from(depth == Depth::Subtree);
@@ -66,7 +87,7 @@ pub(super) fn start(
         .name("folder-watch-rdcw".to_owned())
         .spawn(move || {
             if let Some(reader) = Reader::open(&path, folder, raw, stopper) {
-                reader.run(subtree);
+                reader.run(subtree, filter);
             }
         })?;
     Ok(FolderWatch {
@@ -147,10 +168,10 @@ impl Reader {
         }
     }
 
-    fn run(self, subtree: i32) {
+    fn run(self, subtree: i32, filter: u32) {
         let mut buffer = vec![0u32; BUFFER_WORDS];
         loop {
-            let delivered = match self.wait_for_changes(&mut buffer, subtree) {
+            let delivered = match self.wait_for_changes(&mut buffer, subtree, filter) {
                 Outcome::Filled(0) | Outcome::Overflow => self.raw.overflow(),
                 Outcome::Filled(bytes) => {
                     self.raw.count_read();
@@ -167,7 +188,7 @@ impl Reader {
         }
     }
 
-    fn wait_for_changes(&self, buffer: &mut [u32], subtree: i32) -> Outcome {
+    fn wait_for_changes(&self, buffer: &mut [u32], subtree: i32, filter: u32) -> Outcome {
         let directory = self.directory.as_raw_handle();
         let changed = self.changed.as_raw_handle();
         let mut overlapped = OVERLAPPED {
@@ -185,7 +206,7 @@ impl Reader {
                 buffer.as_mut_ptr().cast(),
                 BUFFER_BYTES,
                 subtree,
-                FILTER,
+                filter,
                 ptr::null_mut(),
                 request,
                 None,

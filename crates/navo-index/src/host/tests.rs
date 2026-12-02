@@ -555,7 +555,7 @@ fn close_after_saving_completed_work_does_not_save_again() {
 }
 
 #[test]
-fn renaming_a_deep_file_walks_only_its_parent() {
+fn renaming_a_deep_file_updates_in_place_without_walking_its_parent() {
     let rig = Rig::new();
     rig.fs.add_file("tree/left/deep/old.txt", 1);
     rig.fs.add_file("tree/unrelated/kept.txt", 1);
@@ -572,12 +572,12 @@ fn renaming_a_deep_file_walks_only_its_parent() {
     assert!(found.contains("kept.txt"));
     assert_eq!(rig.fs.calls("tree", FakeOp::List), 1);
     assert_eq!(rig.fs.calls("tree/left", FakeOp::List), 1);
-    assert_eq!(rig.fs.calls("tree/left/deep", FakeOp::List), 2);
+    assert_eq!(rig.fs.calls("tree/left/deep", FakeOp::List), 1);
     assert_eq!(rig.fs.calls("tree/unrelated", FakeOp::List), 1);
 }
 
 #[test]
-fn created_folder_with_files_walks_only_its_parent() {
+fn created_folder_with_files_walks_only_itself() {
     let rig = Rig::new();
     rig.fs.add_folder("tree/left/deep");
     rig.fs.add_file("tree/unrelated/kept.txt", 1);
@@ -597,7 +597,7 @@ fn created_folder_with_files_walks_only_its_parent() {
     assert!(paths.contains("tree/unrelated/kept.txt"));
     assert_eq!(rig.fs.calls("tree", FakeOp::List), 1);
     assert_eq!(rig.fs.calls("tree/left", FakeOp::List), 1);
-    assert_eq!(rig.fs.calls("tree/left/deep", FakeOp::List), 2);
+    assert_eq!(rig.fs.calls("tree/left/deep", FakeOp::List), 1);
     assert_eq!(rig.fs.calls("tree/left/deep/created", FakeOp::List), 1);
     assert_eq!(rig.fs.calls("tree/unrelated", FakeOp::List), 1);
 }
@@ -630,6 +630,13 @@ fn a_refreshed_folder_compacts_after_its_dead_slots_double() {
     for round in 0..2 {
         refresh(&host, || {
             provider.add_folder(&format!("refresh-{round}"));
+        });
+        refresh(&host, || {
+            host.sender
+                .send(Message::Watch(WatchEvent::Changed(vec![
+                    WatchChange::Created(ProviderPath::from_text("big")),
+                ])))
+                .unwrap();
         });
     }
     let shared = host.table();
@@ -1034,5 +1041,161 @@ fn queued_overflows_coalesce_into_one_root_scan() {
         rig.fs.calls("tree", FakeOp::List),
         2,
         "five queued overflows must coalesce into one rescan"
+    );
+}
+
+#[test]
+fn modified_event_on_indexed_folder_with_unchanged_flags_triggers_zero_rescans() {
+    let rig = Rig::new();
+    rig.fs.add_file("tree/sub/a.txt", 1);
+    rig.fs.add_file("tree/other/b.txt", 1);
+    let host = rig.start();
+    built(&host);
+    assert_eq!(rig.fs.calls("tree", FakeOp::List), 1);
+    assert_eq!(rig.fs.calls("tree/sub", FakeOp::List), 1);
+
+    let status = refresh(&host, || {
+        host.sender
+            .send(Message::Watch(WatchEvent::Changed(vec![
+                WatchChange::Modified(ProviderPath::from_text("sub")),
+            ])))
+            .unwrap();
+    });
+    assert!(status.errors.is_empty(), "{:?}", status.errors);
+    assert_eq!(
+        rig.fs.calls("tree", FakeOp::List),
+        1,
+        "folder Modified with unchanged flags must not rescan parent"
+    );
+    assert_eq!(
+        rig.fs.calls("tree/sub", FakeOp::List),
+        1,
+        "folder Modified with unchanged flags must not rescan folder"
+    );
+}
+
+#[test]
+fn plain_file_rename_updates_in_place_without_rescan_while_folder_rename_updates_subtree() {
+    let rig = Rig::new();
+    rig.fs.add_file("tree/left/deep/old.txt", 1);
+    rig.fs.add_file("tree/left/folder/inside.txt", 1);
+    rig.fs.add_file("tree/unrelated/kept.txt", 1);
+    let host = rig.start();
+    built(&host);
+
+    let status = refresh(&host, || {
+        rig.fs
+            .rename_entry("tree/left/deep/old.txt", "tree/left/deep/new.txt");
+    });
+    assert!(status.errors.is_empty(), "{:?}", status.errors);
+    let found = names(&host.table().read().unwrap());
+    assert!(found.contains("new.txt") && !found.contains("old.txt"));
+    assert_eq!(
+        rig.fs.calls("tree/left/deep", FakeOp::List),
+        1,
+        "plain file rename must update in-place without rescanning its parent"
+    );
+    assert_eq!(rig.fs.calls("tree", FakeOp::List), 1);
+
+    let status = refresh(&host, || {
+        rig.fs.rename_entry("tree/left/folder", "tree/left/moved");
+    });
+    assert!(status.errors.is_empty(), "{:?}", status.errors);
+    let table = host.table();
+    let table = table.read().unwrap();
+    let indexed = paths(&table);
+    assert!(
+        indexed.contains("tree/left/moved/inside.txt"),
+        "{indexed:?}"
+    );
+    assert!(
+        !indexed.contains("tree/left/folder/inside.txt"),
+        "{indexed:?}"
+    );
+}
+
+#[test]
+fn excluded_navo_data_dir_is_skipped_on_walk_and_watch_case_insensitively_on_windows() {
+    let rig = Rig::new();
+    rig.fs
+        .add_file("tree/AppData/Local/Navo/index/walk.index", 1);
+    rig.fs.add_file("tree/AppData/Local/Other/keep.txt", 1);
+    let mut options = rig.options(rig.fs.clone());
+    options.limits.exclude.push(
+        rig.fs
+            .location("tree/AppData/Local/Navo")
+            .as_str()
+            .to_owned(),
+    );
+    let (now, base) = (Arc::clone(&rig.now), rig.base);
+    let host = Host::start_with_clock(
+        options,
+        Arc::new(move || base + Duration::from_millis(now.load(Ordering::SeqCst))),
+    )
+    .unwrap();
+    built(&host);
+    assert_eq!(rig.fs.calls("tree/AppData/Local/Navo", FakeOp::List), 0);
+    assert!(!names(&host.table().read().unwrap()).contains("walk.index"));
+
+    let status = refresh(&host, || {
+        rig.fs.add_file("tree/AppData/Local/Navo/logs/navo.log", 1);
+        rig.fs.rename_entry(
+            "tree/AppData/Local/Navo/index/walk.index",
+            "tree/AppData/Local/Navo/index/walk.index.new",
+        );
+    });
+    assert!(status.errors.is_empty(), "{:?}", status.errors);
+    assert_eq!(rig.fs.calls("tree", FakeOp::List), 1);
+    assert_eq!(rig.fs.calls("tree/AppData/Local", FakeOp::List), 1);
+    assert_eq!(rig.fs.calls("tree/AppData/Local/Navo", FakeOp::List), 0);
+    assert_eq!(
+        rig.fs
+            .calls("tree/AppData/Local/Navo/logs/navo.log", FakeOp::Metadata),
+        0
+    );
+
+    // Windows paths must also exclude case-insensitively regardless of host OS.
+    let win_root = Location::new(r"C:\Users\admin").unwrap();
+    let win_navo = Location::new(r"c:\users\ADMIN\appdata\local\navo").unwrap();
+    let exclude = vec![r"C:\Users\admin\AppData\Local\Navo".to_owned()];
+    let exclusions = Exclusions::compile(&exclude, win_root.folds_case());
+    let worker = Worker {
+        status: HostStatus::default(),
+        slot: JobSlot {
+            volume: volume_of(&win_root),
+            priority: Priority::Idle,
+            owner: rig.queue.owner().id(),
+        },
+        options: HostOptions {
+            provider: rig.fs.clone(),
+            queue: Arc::clone(&rig.queue),
+            root: win_root,
+            snapshot: rig.path(),
+            limits: Limits {
+                max_entries: 100_000,
+                exclude,
+            },
+        },
+        exclusions,
+        clock: Arc::new(Instant::now),
+        events: mpsc::channel().1,
+        statuses: Arc::new(Latest::default()),
+        table: Arc::new(RwLock::new(NameTable::new())),
+        cancel: CancelToken::new(),
+        dirty: None,
+        rescan: Vec::new(),
+        retrying: false,
+    };
+    assert!(
+        worker.excluded(&win_navo, "navo"),
+        "Windows exclusion must match case-insensitively"
+    );
+    assert!(
+        worker
+            .resolve(&ProviderPath::from_text(
+                r"appdata\local\navo\index\walk.index"
+            ))
+            .is_none(),
+        "Windows watcher path inside excluded StoreDirs::data must resolve to None"
     );
 }

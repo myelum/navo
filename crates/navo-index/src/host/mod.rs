@@ -15,7 +15,7 @@ use navo_fs::{
 use crate::file::{self, FileError, Header};
 use crate::latest::Latest;
 use crate::table::NameTable;
-use crate::walker::{Limits, Progress};
+use crate::walker::{Exclusions, Limits, Progress};
 
 const POLL: Duration = Duration::from_millis(100);
 type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
@@ -63,6 +63,7 @@ impl Host {
         let table = Arc::new(RwLock::new(NameTable::new()));
         let cancel = CancelToken::new();
         let owner = options.queue.owner();
+        let exclusions = Exclusions::compile(&options.limits.exclude, options.root.folds_case());
         let worker = Worker {
             status: HostStatus::default(),
             slot: JobSlot {
@@ -71,6 +72,7 @@ impl Host {
                 owner: owner.id(),
             },
             options,
+            exclusions,
             clock,
             events,
             statuses: Arc::clone(&statuses),
@@ -116,6 +118,7 @@ impl Drop for Host {
 
 struct Worker {
     options: HostOptions,
+    exclusions: Exclusions,
     clock: Clock,
     table: Arc<RwLock<NameTable>>,
     events: Receiver<Message>,
@@ -133,7 +136,7 @@ struct Worker {
 impl Worker {
     fn run(mut self, sender: Sender<Message>) {
         self.load();
-        let watch = self.options.provider.watch_tree(
+        let watch = self.options.provider.watch_tree_names(
             &self.options.root,
             Box::new(move |event| {
                 let _ = sender.send(Message::Watch(event));
@@ -209,9 +212,7 @@ impl Worker {
                 let excluded: Vec<_> = table
                     .iter()
                     .filter_map(|(id, name)| {
-                        let location = self.location(&table, id);
-                        location
-                            .is_none_or(|location| self.excluded(&location, name))
+                        self.excluded_entry(self.location(&table, id), name)
                             .then_some(id)
                     })
                     .collect();
@@ -234,7 +235,10 @@ impl Worker {
     fn resolve(&self, path: &ProviderPath) -> Option<Location> {
         let mut location = self.options.root.clone();
         let name = location.name().map(|name| name.to_text());
-        if self.excluded(&location, name.as_deref().unwrap_or_default()) {
+        if self
+            .exclusions
+            .matches_or_inside(&location, name.as_deref().unwrap_or_default())
+        {
             return None;
         }
         let text = path.to_text();
@@ -254,10 +258,11 @@ impl Worker {
     }
 
     fn excluded(&self, location: &Location, name: &str) -> bool {
-        let path = location.path().to_text();
-        let paths = [name, path.as_str(), location.as_str()];
-        let exclude = &self.options.limits.exclude;
-        exclude.iter().any(|name| paths.contains(&name.as_str()))
+        self.exclusions.matches(location, name)
+    }
+
+    fn excluded_entry(&self, location: Option<Location>, name: &str) -> bool {
+        location.is_none_or(|loc| self.exclusions.matches_or_inside(&loc, name))
     }
 
     fn location(&self, table: &NameTable, id: u32) -> Option<Location> {

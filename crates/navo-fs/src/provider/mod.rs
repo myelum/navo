@@ -173,4 +173,9 @@ pub trait Provider: Send + Sync {
     fn watch_tree(&self, folder: &Location, sink: WatchSink) -> Result<Watch, FsError> {
         self.watch(folder, sink)
     }
+    /// Watches `folder` and its descendants for name and attribute changes only, skipping
+    /// content writes and size updates for name-only indexes.
+    fn watch_tree_names(&self, folder: &Location, sink: WatchSink) -> Result<Watch, FsError> {
+        self.watch_tree(folder, sink)
+    }
 }

@@ -8,7 +8,7 @@ use navo_fs::{CancelToken, FakeFs, FakeOp, IoQueue, JobSlot, Priority, volume_of
 use super::super::{HostOptions, HostStatus, Worker};
 use super::{Flags, Location, NO_PARENT, NameTable, subtree_len};
 use crate::latest::Latest;
-use crate::walker::Limits;
+use crate::walker::{Exclusions, Limits};
 
 /// A worker over `table` and the `tree/left/big` root it merges, without a host thread.
 fn worker_over(fs: &Arc<FakeFs>, table: NameTable) -> (Worker, Location) {
@@ -34,6 +34,7 @@ fn worker_over(fs: &Arc<FakeFs>, table: NameTable) -> (Worker, Location) {
                 exclude: Vec::new(),
             },
         },
+        exclusions: Exclusions::compile(&[], false),
         clock: Arc::new(Instant::now),
         events,
         statuses,
@@ -179,4 +180,28 @@ fn the_children_dfs_counts_every_subtree_like_the_parent_chain() {
     for (id, _) in table.iter() {
         assert_eq!(subtree_len(&table, id), chain_len(&table, id), "entry {id}");
     }
+}
+
+#[test]
+fn merge_subtree_skips_compaction_when_table_is_not_sparse() {
+    let fs = Arc::new(FakeFs::new());
+    let mut fixture = merge_fixture(1);
+    let other = fixture.find_folder("tree/other").unwrap();
+    for at in 0..50 {
+        fixture
+            .push(other, &format!("extra-{at}.txt"), Flags::NONE)
+            .unwrap();
+    }
+    let slots_before = fixture.slots();
+    let (mut worker, root) = worker_over(&fs, fixture);
+    let walked = walked_fixture(1);
+    let shared = worker.table.clone();
+    let mut table = shared.write().unwrap();
+    assert_eq!(worker.merge_subtree(&mut table, &root, &walked), Ok(true));
+    assert_eq!(
+        table.slots(),
+        slots_before + walked.len() as u32,
+        "non-sparse table must not compact during a small subtree merge"
+    );
+    assert!(table.valid_structure());
 }

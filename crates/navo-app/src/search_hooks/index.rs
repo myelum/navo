@@ -273,7 +273,7 @@ impl Hosts {
             self.options = Some(options.clone());
             self.desired = desired;
         }
-        self.exclude = exclusions(options, &available);
+        self.exclude = exclusions(options, &available, self.dirs.as_ref());
         if let Some(configured) = wanted {
             let mut in_use = self.retirement.retiring();
             in_use.extend(self.roots.iter().map(|root| root.location.clone()));

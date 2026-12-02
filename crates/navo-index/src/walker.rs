@@ -3,7 +3,7 @@ use std::ops::ControlFlow;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use navo_core::{FsErrorKind, Location};
+use navo_core::{FsErrorKind, Location, ProviderPath, WindowsFoldKey};
 use navo_fs::{CancelToken, EntryBatch, EntryKind, FsEntry, Provider};
 
 use crate::table::{Flags, NO_PARENT, NameTable, TableError};
@@ -11,6 +11,147 @@ use crate::table::{Flags, NO_PARENT, NameTable, TableError};
 const WORKERS: usize = 4;
 const MAX_DEPTH: u16 = 256;
 const PROGRESS_EVERY: usize = 10_000;
+
+/// Compiled exclusion rules for walking and watching one index root.
+#[derive(Debug, Clone)]
+pub(crate) struct Exclusions {
+    names: Vec<NameRule>,
+    paths: Vec<PathRule>,
+}
+
+#[derive(Debug, Clone)]
+enum NameRule {
+    Exact(String),
+    AsciiFold(String),
+    WindowsFold(WindowsFoldKey),
+}
+
+impl NameRule {
+    fn compile(text: &str, folds_case: bool) -> Self {
+        if !folds_case {
+            Self::Exact(text.to_owned())
+        } else if text.is_ascii() {
+            Self::AsciiFold(text.to_owned())
+        } else {
+            Self::WindowsFold(ProviderPath::from_text(text).windows_fold_key())
+        }
+    }
+
+    fn matches(&self, candidate: &str) -> bool {
+        match self {
+            Self::Exact(rule) => candidate == rule,
+            Self::AsciiFold(rule) => candidate.eq_ignore_ascii_case(rule),
+            Self::WindowsFold(key) => ProviderPath::from_text(candidate).windows_fold_key() == *key,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PathRule {
+    raw: String,
+    location: Option<Location>,
+    leaf: Option<NameRule>,
+}
+
+impl PathRule {
+    fn compile(entry: &str, folds_case: bool) -> Self {
+        let trimmed = trim_trailing_sep(entry);
+        let normalized = normalize_windows_sep(trimmed, folds_case);
+        let location = Location::new(&normalized).ok();
+        let leaf_text = location
+            .as_ref()
+            .and_then(|loc| loc.name().map(|name| name.to_text()))
+            .or_else(|| {
+                trimmed
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .filter(|part| !part.is_empty() && !part.ends_with(':'))
+                    .map(str::to_owned)
+            });
+        let leaf = leaf_text
+            .as_deref()
+            .map(|text| NameRule::compile(text, folds_case));
+        Self {
+            raw: trimmed.to_owned(),
+            location,
+            leaf,
+        }
+    }
+
+    fn matches(&self, location: &Location, name: &str) -> bool {
+        match &self.leaf {
+            Some(leaf) if !leaf.matches(name) => return false,
+            None if location.name().is_some() => return false,
+            _ => {}
+        }
+        if self
+            .location
+            .as_ref()
+            .is_some_and(|rule| location.same_place(rule))
+        {
+            return true;
+        }
+        let path = location.path().to_text();
+        path == self.raw || location.as_str() == self.raw
+    }
+}
+
+impl Exclusions {
+    /// Compiles `exclude` entries for a root whose case-folding rule is `folds_case`.
+    pub(crate) fn compile(exclude: &[String], folds_case: bool) -> Self {
+        let mut names = Vec::new();
+        let mut paths = Vec::new();
+        for entry in exclude {
+            if entry.is_empty() {
+                continue;
+            }
+            if entry.contains('/') || entry.contains('\\') || entry.contains(':') {
+                paths.push(PathRule::compile(entry, folds_case));
+            } else {
+                names.push(NameRule::compile(entry, folds_case));
+            }
+        }
+        Self { names, paths }
+    }
+
+    /// True when `location` (with leaf `name`) matches an exclusion rule directly.
+    pub(crate) fn matches(&self, location: &Location, name: &str) -> bool {
+        if self.names.iter().any(|rule| rule.matches(name)) {
+            return true;
+        }
+        self.paths.iter().any(|rule| rule.matches(location, name))
+    }
+
+    /// True when `location` itself or any ancestor of `location` matches an exclusion rule.
+    pub(crate) fn matches_or_inside(&self, location: &Location, name: &str) -> bool {
+        if self.matches(location, name) {
+            return true;
+        }
+        std::iter::successors(location.parent(), Location::parent).any(|ancestor| {
+            let anc_name = ancestor.name().map(|n| n.to_text()).unwrap_or_default();
+            self.matches(&ancestor, &anc_name)
+        })
+    }
+}
+
+fn trim_trailing_sep(entry: &str) -> &str {
+    let trimmed = entry.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        entry
+    } else if trimmed.len() == 2 && trimmed.as_bytes()[1] == b':' {
+        &entry[..entry.len().min(3)]
+    } else {
+        trimmed
+    }
+}
+
+fn normalize_windows_sep(entry: &str, folds_case: bool) -> String {
+    if folds_case && !entry.contains("://") && entry.contains('/') {
+        entry.replace('/', "\\")
+    } else {
+        entry.to_owned()
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Limits {
@@ -48,9 +189,11 @@ pub fn walk(
     cancel: &CancelToken,
     on_progress: impl FnMut(&NameTable, Progress) + Send,
 ) -> Result<WalkResult, TableError> {
+    let exclusions = Exclusions::compile(&limits.exclude, root.folds_case());
     let mut state = State {
         table: NameTable::new(),
         limits,
+        exclusions,
         on_progress,
         pending: VecDeque::new(),
         next: VecDeque::new(),
@@ -96,6 +239,7 @@ struct Folder {
 struct State<F> {
     table: NameTable,
     limits: Limits,
+    exclusions: Exclusions,
     on_progress: F,
     pending: VecDeque<Folder>,
     next: VecDeque<Folder>,
@@ -114,7 +258,7 @@ impl<F: FnMut(&NameTable, Progress)> State<F> {
             return Ok(());
         }
         let name = root.name().map(|name| name.to_text()).unwrap_or_default();
-        if self.excluded(root, &name) {
+        if self.exclusions.matches_or_inside(root, &name) {
             self.outcome = Some(Outcome::Complete);
             return Ok(());
         }
@@ -194,11 +338,7 @@ impl<F: FnMut(&NameTable, Progress)> State<F> {
     }
 
     fn excluded(&self, location: &Location, name: &str) -> bool {
-        let path = location.path().to_text();
-        self.limits
-            .exclude
-            .iter()
-            .any(|exclude| exclude == name || exclude == &path || exclude == location.as_str())
+        self.exclusions.matches(location, name)
     }
 
     fn progress(&self) -> Progress {
