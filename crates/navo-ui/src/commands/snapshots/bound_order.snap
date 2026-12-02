@@ -351,18 +351,6 @@ markdown.previous_link | shift-tab | Markdown
 markdown.copy_block | ctrl-c | Markdown
 [memory_image]
 memory.go_to_item | enter | MemoryImage
-[map_view]
-map.pick_item | enter | Map
-map.next_table | alt-t | Map
-map.sort_by_name | ctrl-f3 | Map
-map.sort_by_second | ctrl-f4 | Map
-map.sort_by_address | ctrl-f5 | Map
-map.sort_by_size | ctrl-f6 | Map
-map.type_n | n | MapTable
-map.type_p | p | MapTable
-map.type_one | 1 | MapTable
-map.type_three | 3 | MapTable
-map.type_five | 5 | MapTable
 [space_view]
 space.next_part | tab | Space
 space.previous_part | shift-tab | Space

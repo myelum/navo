@@ -4,12 +4,12 @@ use super::loaded::Loaded;
 use super::select::{Column, Table};
 use super::text::{cells, heads};
 use super::{Index, MapView};
-use crate::prelude::*;
-use crate::primitives::{
+use navo_ui::prelude::*;
+use navo_ui::primitives::{
     ColumnAlign, ColumnEvent, ColumnHead, ColumnSet, ColumnSpec, Fitted, fit_name, map_prefix,
     symbol_prefix,
 };
-use crate::tokens;
+use navo_ui::tokens;
 
 const FIT_ROWS: usize = 200;
 

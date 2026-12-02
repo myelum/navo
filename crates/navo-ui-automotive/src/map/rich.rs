@@ -4,14 +4,15 @@ use std::sync::Arc;
 use gpui_kit::FocusHandle;
 use navo_automotive::space::{GroupBy, Grouping, Origin, OwnerRef, Owners, Region, lit_blocks};
 
+use navo_ui::window_view::{Host, Key};
+
 use super::loaded::Loaded;
 use super::select::{Column, Order, Table};
 use super::{Focus, Index, MapView};
-use crate::prelude::*;
-use crate::window_view::viewer::background::{Job, spawn_job};
-use crate::window_view::viewer::body::{Host, Key};
-use crate::window_view::viewer::parts::LayoutParts;
-use crate::window_view::viewer::space::{
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, spawn_job};
+use navo_ui::viewer_sdk::parts::LayoutParts;
+use navo_ui::viewer_sdk::space::{
     GroupingOptions, Item as StripItem, Label, Part, Pick, RichHost, RichModel, RichSpace,
     StripData, build_map_model, part_keys, regrouped, start_siblings, stem_of,
 };

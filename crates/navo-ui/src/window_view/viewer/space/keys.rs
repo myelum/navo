@@ -383,5 +383,3 @@ pub fn space_keys<V: RichHost>(root: Stateful<Div>, cx: &mut Context<V>) -> Stat
 
 #[cfg(test)]
 mod rebuild;
-#[cfg(test)]
-mod tests;

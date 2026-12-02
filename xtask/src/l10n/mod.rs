@@ -17,7 +17,13 @@ const LOCALES: [&str; 2] = [
     "crates/navo-l10n/locales/en-US",
     "crates/sidewise-l10n/locales/en-US",
 ];
-const RATCHET_CRATES: [&str; 4] = ["navo-ui", "navo-app", "sidewise-ui", "sidewise-host"];
+const RATCHET_CRATES: [&str; 5] = [
+    "navo-ui",
+    "navo-ui-automotive",
+    "navo-app",
+    "sidewise-ui",
+    "sidewise-host",
+];
 const OWN_CRATE: &str = "navo-l10n";
 
 pub fn run(args: &[String]) -> ExitCode {

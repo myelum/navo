@@ -1,13 +1,18 @@
-use navo_automotive::sniff_map;
+//! Viewer kind for TASKING linker map files.
 
-use super::{Load, Loaded, Slot, Sniff, ViewerKind, named, toggles};
-use crate::prelude::*;
-use crate::window_view::viewer::body::{Attach, ViewerBody};
-use crate::window_view::viewer::map::{MapBody, MapFile};
+use navo_automotive::sniff_map;
+use navo_ui::commands::CommandSpec;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::named;
+use navo_ui::window_view::{Attach, Load, Loaded, Slot, Sniff, ViewerBody, ViewerKind};
+
+use super::toggles;
+use crate::map::{MapBody, MapFile};
 
 const LINKER_MAP: u8 = 70;
 
-pub(super) struct MapKind;
+/// Viewer kind that sniffs TASKING `.map` files and opens the rich linker-map viewer.
+pub struct MapKind;
 
 fn is_map(sniff: &Sniff<'_>) -> bool {
     named(sniff.name, &["map"]) && !sniff.looks_binary() && sniff_map(sniff.head).is_some()
@@ -52,7 +57,11 @@ impl ViewerKind for MapKind {
         Ok(Box::new(MapBody::new(&file, &attach.host, cx)))
     }
 
-    fn commands(&self) -> &'static [crate::commands::CommandSpec] {
+    fn commands(&self) -> &'static [CommandSpec] {
         toggles::LAYOUT
+    }
+
+    fn bind_keys(&self, cx: &mut App) {
+        crate::map::bind_keys(cx);
     }
 }

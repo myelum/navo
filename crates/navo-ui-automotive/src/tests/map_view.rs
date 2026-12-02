@@ -3,14 +3,12 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, point, px};
 
-use super::find::bottom_keys;
-use super::structured::open_named;
-use super::{Setup, has_editor, label, redraw, text_of, visible};
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle, type_in};
-use crate::window_view::viewer::map::tests::{
-    SAMPLE, column_width, probe, sort_by_size_then_finish_parsing,
+use super::helpers::{bottom_keys, open_named};
+use crate::map::tests::{SAMPLE, column_width, probe, sort_by_size_then_finish_parsing};
+use navo_ui::test_support::{
+    Setup, label, press, redraw, settle, text_of, type_in, viewer_has_editor, viewer_open, visible,
 };
+use navo_ui::window_view::NavoWindow;
 
 fn settle_motion(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<NavoWindow>) {
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -90,14 +88,14 @@ fn f3_on_a_tasking_map_shows_the_memory_table_and_a_status(cx: &mut TestAppConte
 fn a_map_file_that_is_not_a_tasking_map_opens_as_text(cx: &mut TestAppContext) {
     let gnu = "Memory Configuration\n\nName Origin Length Attributes\nFLASH 0x0 0x1000 xr\n";
     let (window, view) = open_text(cx, "firmware.map", gnu);
-    assert!(has_editor(cx, &view));
+    assert!(viewer_has_editor(cx, &view));
     assert!(!visible(cx, window, "map-status"));
 }
 
 #[gpui_kit::test]
 fn a_tasking_text_that_is_not_named_map_opens_as_text(cx: &mut TestAppContext) {
     let (window, view) = open_text(cx, "notes.txt", SAMPLE);
-    assert!(has_editor(cx, &view));
+    assert!(viewer_has_editor(cx, &view));
     assert!(!visible(cx, window, "map-status"));
 }
 
@@ -181,7 +179,7 @@ fn every_letter_and_digit_types_into_the_filter_and_escape_clears_it(cx: &mut Te
     assert!(text_of(cx, window, "filter").starts_with("Filter np135, 0 items"));
     keys(cx, window, &view, &["escape"]);
     assert!(!visible(cx, window, "filter"));
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
     assert_eq!(text_of(cx, window, "map-count"), "6 symbols");
 }
 
@@ -266,9 +264,9 @@ fn escape_closes_the_drawer_then_clears_the_filter_then_closes_the_viewer(cx: &m
     keys(cx, window, &view, &["escape"]);
     assert!(!visible(cx, window, "filter"));
     assert!(!visible(cx, window, "map-scope"));
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
     keys(cx, window, &view, &["escape"]);
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_none()));
+    assert!(!viewer_open(cx, &view));
 }
 
 #[gpui_kit::test]
@@ -391,11 +389,11 @@ fn problems_always_show_in_the_status_line(cx: &mut TestAppContext) {
 fn alt_1_shows_the_text_and_alt_5_brings_the_map_back(cx: &mut TestAppContext) {
     let (window, view) = open(cx);
     keys(cx, window, &view, &["alt-1"]);
-    assert!(has_editor(cx, &view));
+    assert!(viewer_has_editor(cx, &view));
     assert!(!visible(cx, window, "map-status"));
     keys(cx, window, &view, &["alt-5"]);
     assert!(visible(cx, window, "map-status"));
-    assert!(!has_editor(cx, &view));
+    assert!(!viewer_has_editor(cx, &view));
 }
 
 #[gpui_kit::test]

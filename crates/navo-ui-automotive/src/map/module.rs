@@ -7,8 +7,8 @@ use navo_automotive::space::{Grouping, Origin};
 use navo_core::Location;
 
 use super::MapView;
-use crate::prelude::*;
-use crate::window_view::viewer::space::{Pick, RichHost, RichModel, regrouped};
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::space::{Pick, RichHost, RichModel, regrouped};
 
 #[derive(Default)]
 struct Modules(HashMap<Location, String>);

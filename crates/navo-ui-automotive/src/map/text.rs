@@ -3,16 +3,8 @@ use navo_l10n::t;
 
 use super::loaded::Loaded;
 use super::select::{Column, Head, Table, per_mille};
-use crate::format;
-
-pub(super) fn parse_address(text: &str) -> Result<u64, String> {
-    let trimmed = text.trim();
-    let digits = trimmed
-        .strip_prefix("0x")
-        .or_else(|| trimmed.strip_prefix("0X"))
-        .unwrap_or(trimmed);
-    u64::from_str_radix(digits, 16).map_err(|_| format!("Not a hex address: {trimmed}"))
-}
+pub(super) use crate::elf::parse_address;
+use navo_ui::format;
 
 pub(super) const LOSSY: &str = "lossy UTF-8 decoding was required";
 pub(super) const MAU: &str = "only 8-bit minimum addressable units are supported";

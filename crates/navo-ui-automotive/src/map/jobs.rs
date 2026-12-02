@@ -8,9 +8,9 @@ use super::loaded::Loaded;
 use super::nav;
 use super::select::{Query, select};
 use super::{Index, MapView};
-use crate::prelude::*;
-use crate::window_view::viewer::background::{Job, Ranged, Throttle, ranged, spawn_job};
-use crate::window_view::viewer::body::Host;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, Ranged, Throttle, ranged, spawn_job};
+use navo_ui::window_view::Host;
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 256 * 1024;

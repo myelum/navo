@@ -8,10 +8,13 @@ use navo_ui::test_support::{
 use navo_ui::viewer_sdk::CONTEXT;
 use navo_ui::window_view::{Kinds, Sniff, ViewerKind};
 
-use crate::kinds::{elf::ElfKind, toggles};
+use crate::kinds::{elf::ElfKind, map::MapKind, toggles};
 use crate::{bind_keys, register};
 
-const MODULE_NAMESPACES: [&str; 1] = ["elf_view"];
+const MODULE_NAMESPACES: [&str; 2] = ["elf_view", "map_view"];
+
+const TASKING_HEAD: &[u8] =
+    b"TASKING VX-toolset for TriCore linker map file\n* Link Result\n* Locate Result\n";
 
 fn sniff_ids(kinds: &Kinds, name: &str, head: &[u8]) -> Vec<&'static str> {
     let sniff = Sniff {
@@ -20,6 +23,11 @@ fn sniff_ids(kinds: &Kinds, name: &str, head: &[u8]) -> Vec<&'static str> {
         len: head.len() as u64,
     };
     kinds.choose(&sniff).into_iter().map(|k| k.id()).collect()
+}
+
+fn map_kinds(name: &str, head: &[u8]) -> Vec<&'static str> {
+    let enabled = register(Kinds::builtin(), true);
+    sniff_ids(&enabled, name, head)
 }
 
 fn is_module_action(action: &str) -> bool {
@@ -39,10 +47,12 @@ fn register_disabled_leaves_kinds_untouched() {
     );
     assert!(!sniff_ids(&base, "app.elf", &elf).contains(&"elf"));
     assert!(!sniff_ids(&disabled, "app.elf", &elf).contains(&"elf"));
+    assert!(!sniff_ids(&base, "app.map", TASKING_HEAD).contains(&"linker-map"));
+    assert!(!sniff_ids(&disabled, "app.map", TASKING_HEAD).contains(&"linker-map"));
 }
 
 #[test]
-fn register_enabled_registers_elf_and_preserves_builtin_kinds() {
+fn register_enabled_registers_elf_and_map_and_preserves_builtin_kinds() {
     let elf = navo_automotive::elf_sample::demo().expect("demo elf");
     let enabled = register(Kinds::builtin(), true);
     assert_eq!(
@@ -50,21 +60,51 @@ fn register_enabled_registers_elf_and_preserves_builtin_kinds() {
         ["text", "hex"]
     );
     assert_eq!(sniff_ids(&enabled, "app.elf", &elf).first(), Some(&"elf"));
+    assert_eq!(
+        sniff_ids(&enabled, "app.map", TASKING_HEAD).first(),
+        Some(&"linker-map")
+    );
 }
 
 #[test]
-fn elf_kind_owns_the_layout_toggles() {
-    let names: Vec<&str> = ElfKind.commands().iter().map(|spec| spec.name).collect();
+fn a_map_file_with_tasking_tables_opens_the_linker_map_view_first() {
+    let ids = map_kinds("app.map", TASKING_HEAD);
+    assert_eq!(ids.first(), Some(&"linker-map"));
+    assert!(ids.contains(&"text"), "{ids:?}");
     assert_eq!(
-        names,
-        [
-            "view.opens_inspector",
-            "view.memory_strip",
-            "view.usage_bars",
-            "view.who_uses",
-            "view.row_bars",
-        ]
+        map_kinds("APP.MAP", TASKING_HEAD).first(),
+        Some(&"linker-map")
     );
+}
+
+#[test]
+fn a_map_file_without_tasking_tables_stays_text() {
+    let gnu = b"Memory Configuration\n\nName Origin Length Attributes\nFLASH 0x0 0x1000 xr\n";
+    assert!(!map_kinds("app.map", gnu).contains(&"linker-map"));
+    assert!(!map_kinds("app.map", b"* Link Result\n").contains(&"linker-map"));
+    assert!(!map_kinds("app.map", b"").contains(&"linker-map"));
+}
+
+#[test]
+fn tasking_text_in_a_file_not_named_map_stays_text() {
+    assert!(!map_kinds("notes.txt", TASKING_HEAD).contains(&"linker-map"));
+    assert!(!map_kinds("app.map.bak", TASKING_HEAD).contains(&"linker-map"));
+}
+
+#[test]
+fn layout_viewers_own_the_toggles_their_view_menu_shows() {
+    let layout = [
+        "view.opens_inspector",
+        "view.memory_strip",
+        "view.usage_bars",
+        "view.who_uses",
+        "view.row_bars",
+    ];
+    let listed = |kind: &dyn ViewerKind| -> Vec<&'static str> {
+        kind.commands().iter().map(|spec| spec.name).collect()
+    };
+    assert_eq!(listed(&MapKind), layout);
+    assert_eq!(listed(&ElfKind), layout);
 }
 
 #[test]

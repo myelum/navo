@@ -9,7 +9,7 @@ use super::{
 use crate::app_menu::MenuCommand;
 use crate::host_os::HOST_OS;
 
-const NAMESPACES: [&str; 31] = [
+const NAMESPACES: [&str; 30] = [
     "activity_strip",
     "app_menu",
     "can_trace",
@@ -24,7 +24,6 @@ const NAMESPACES: [&str; 31] = [
     "navo_tabs",
     "navo_window",
     "file_list",
-    "map_view",
     "memory_image",
     "multi_rename",
     "path_input",
@@ -44,7 +43,7 @@ const NAMESPACES: [&str; 31] = [
 ];
 
 /// Action namespaces owned by optional module crates (e.g. `navo-ui-automotive`).
-const MODULE_NAMESPACES: [&str; 1] = ["elf_view"];
+const MODULE_NAMESPACES: [&str; 2] = ["elf_view", "map_view"];
 
 fn is_module_action(action: &str) -> bool {
     action

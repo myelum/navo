@@ -9,7 +9,6 @@ use super::Setup;
 use super::structured::open_named;
 use crate::window_view::NavoWindow;
 use crate::window_view::tests::{press, settle};
-use crate::window_view::viewer::map::tests::SAMPLE;
 
 const TOGGLES: [&str; 6] = [
     "view.opens_inspector",
@@ -59,33 +58,9 @@ fn ask_for_memory_strip(
 }
 
 #[gpui_kit::test]
-fn a_linker_map_offers_its_view_toggles_in_the_palette(cx: &mut TestAppContext) {
-    let (_, view, _) = open_named(cx, "app.map", Setup::new(SAMPLE.as_bytes().to_vec()));
-    assert_eq!(
-        toggles(cx, &view),
-        [
-            "view.opens_inspector",
-            "view.memory_strip",
-            "view.usage_bars",
-            "view.who_uses",
-            "view.row_bars",
-        ]
-    );
-}
-
-#[gpui_kit::test]
 fn a_plain_text_file_offers_no_view_toggles(cx: &mut TestAppContext) {
     let (_, view, _) = open_named(cx, "notes.txt", Setup::new(b"hello\n".to_vec()));
     assert_eq!(toggles(cx, &view), Vec::<&str>::new());
-}
-
-#[gpui_kit::test]
-fn ctrl_k_in_a_map_viewer_lists_its_memory_strip_toggle(cx: &mut TestAppContext) {
-    let (window, view, _) = open_named(cx, "app.map", Setup::new(SAMPLE.as_bytes().to_vec()));
-    assert_eq!(
-        ask_for_memory_strip(cx, window, &view),
-        ["Show or hide the memory strip"]
-    );
 }
 
 #[gpui_kit::test]

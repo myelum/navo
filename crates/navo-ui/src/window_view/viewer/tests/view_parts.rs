@@ -369,31 +369,8 @@ fn table_rows(preset: usize, inspector: bool) -> Vec<(String, bool)> {
         .collect()
 }
 
-fn layout_rows(preset: usize, on: bool) -> Vec<(String, bool)> {
-    let mut rows = table_rows(preset, on);
-    let parts = [
-        "Memory strip",
-        "Used and free bars",
-        "Who uses the flash",
-        "Row bars",
-    ];
-    rows.splice(5..5, parts.map(|part| (part.to_owned(), on)));
-    rows
-}
-
 fn trace_rig(cx: &mut TestAppContext) -> Rig {
     let rig = rig(cx, ("a.asc", "b.asc"), super::can_trace::LOG.as_bytes());
-    rig.settle(cx);
-    rig.settle(cx);
-    rig
-}
-
-fn map_rig(cx: &mut TestAppContext) -> Rig {
-    let rig = rig(
-        cx,
-        ("a.map", "b.map"),
-        crate::window_view::viewer::map::tests::SAMPLE.as_bytes(),
-    );
     rig.settle(cx);
     rig.settle(cx);
     rig
@@ -425,29 +402,10 @@ fn alt_v_opens_the_view_menu_in_the_can_trace_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn alt_v_opens_the_view_menu_in_the_map_view(cx: &mut TestAppContext) {
-    let rig = map_rig(cx);
-    rig.press(cx, "alt-v");
-    assert_eq!(rig.rows(cx), layout_rows(0, false));
-    run_item(cx, rig.window, "Rich");
-    assert_eq!(rig.rows(cx), layout_rows(1, true));
-}
-
-#[gpui_kit::test]
 fn the_view_menu_context_line_reads_view(cx: &mut TestAppContext) {
     let rig = rig(cx, ("a.txt", "b.txt"), TEXT);
     rig.press(cx, "alt-v");
     assert_eq!(label(cx, rig.window, ("menu-context", 0)), "View");
-}
-
-#[gpui_kit::test]
-fn the_inspector_opens_by_itself_in_rich_when_a_map_row_is_picked(cx: &mut TestAppContext) {
-    let rig = map_rig(cx);
-    click(&rig, cx, ("map-row", 1));
-    assert!(!visible(cx, rig.window, "map-inspector"));
-    choose_rich(&rig, cx);
-    click(&rig, cx, ("map-row", 0));
-    assert!(visible(cx, rig.window, "map-inspector"));
 }
 
 #[gpui_kit::test]
@@ -461,9 +419,7 @@ fn the_inspector_opens_by_itself_in_rich_when_a_trace_frame_is_picked(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn the_trace_and_map_bars_list_the_view_key(cx: &mut TestAppContext) {
+fn the_trace_bar_lists_the_view_key(cx: &mut TestAppContext) {
     let trace = trace_rig(cx);
     assert!(bottom_keys(cx, trace.window).contains(&"Alt+V View".to_owned()));
-    let map = map_rig(cx);
-    assert!(bottom_keys(cx, map.window).contains(&"Alt+V View".to_owned()));
 }

@@ -5,25 +5,14 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use navo_automotive::elf_sample::{Part, Spec, bss, build, data, text};
 
-use super::structured::fake_with;
-use super::{Log, Setup, hooks, label, press_only, redraw, text_of, visible, window_with};
-use crate::settings::{Change, Field, Value, Values};
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle};
-use crate::window_view::viewer::map::tests::SAMPLE;
-use crate::window_view::viewer::{FileHooks, Head, Kinds};
-
-fn has_group(cx: &mut TestAppContext, window: AnyWindowHandle, name: &str) -> bool {
-    for at in 0..22 {
-        if !has(cx, window, ("treemap-tile", at)) {
-            return false;
-        }
-        if label(cx, window, ("treemap-tile", at)).starts_with(&format!("{name}, ")) {
-            return true;
-        }
-    }
-    false
-}
+use super::helpers::all_kinds;
+use crate::map::tests::SAMPLE;
+use navo_ui::settings::{Change, Field, Value, Values};
+use navo_ui::test_support::{
+    Log, Setup, fake_with, hooks, label, press, press_only, redraw, set_values, settle, text_of,
+    visible, window_with,
+};
+use navo_ui::window_view::{FileHooks, Head, NavoWindow};
 
 #[gpui_kit::test]
 fn configured_module_prefixes_regroup_a_live_map(cx: &mut TestAppContext) {
@@ -31,11 +20,11 @@ fn configured_module_prefixes_regroup_a_live_map(cx: &mut TestAppContext) {
     let (window, view) = open(cx, &sample, None);
     let values = preset(1).with(&Change::text(Field::AutomotiveModules, "Lamp_Read"));
     show(cx, (window, &view), values);
-    assert!(has_group(cx, window, "Lamp_Read"));
+    assert!(super::elf_rich::has_group(cx, window, "Lamp_Read"));
     assert!(text_of(cx, window, "space-provenance").ends_with("modules: 1 from your list"));
     show(cx, (window, &view), preset(1));
-    assert!(has_group(cx, window, "Lamp"));
-    assert!(!has_group(cx, window, "Lamp_Read"));
+    assert!(super::elf_rich::has_group(cx, window, "Lamp"));
+    assert!(!super::elf_rich::has_group(cx, window, "Lamp_Read"));
 }
 
 fn rodata_at(name: &'static str, address: u64, len: usize) -> Part {
@@ -115,7 +104,7 @@ fn open(
     open_in(cx, text, (elf, None))
 }
 
-pub(in crate::window_view::viewer) fn open_in(
+pub(super) fn open_in(
     cx: &mut TestAppContext,
     text: &str,
     (elf, values): (Option<Vec<u8>>, Option<Values>),
@@ -123,7 +112,7 @@ pub(in crate::window_view::viewer) fn open_in(
     let bytes = text.as_bytes().to_vec();
     let len = bytes.len() as u64;
     let files = with_elf(hooks(Setup::new(bytes), &Log::default()), elf);
-    let (window, view) = window_with(cx, fake_with("app.map", len), files, Kinds::builtin());
+    let (window, view) = window_with(cx, fake_with("app.map", len), files, all_kinds());
     if let Some(values) = values {
         show(cx, (window, &view), values);
     }
@@ -140,7 +129,7 @@ fn flag(field: Field, on: bool) -> Change {
     }
 }
 
-pub(in crate::window_view::viewer) fn preset(at: usize) -> Values {
+pub(super) fn preset(at: usize) -> Values {
     Values::default().with(&Change {
         field: Field::AutomotivePreset,
         value: Value::Pick(at),
@@ -160,15 +149,12 @@ fn custom_without(off: Field) -> Values {
     })
 }
 
-pub(in crate::window_view::viewer) fn show(
+pub(super) fn show(
     cx: &mut TestAppContext,
     (window, view): (AnyWindowHandle, &Entity<NavoWindow>),
     values: Values,
 ) {
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.set_values(values, window, cx));
-    })
-    .expect("window");
+    set_values(cx, window, view, values);
     settle_all(cx, window, view);
 }
 
@@ -276,7 +262,7 @@ fn reserved_bytes_are_taken_out_of_the_free_figure(cx: &mut TestAppContext) {
     );
     let (window, view) = open(cx, &reserved, None);
     show(cx, (window, &view), preset(1));
-    let free = crate::format::size(65536 - 896 - 1024);
+    let free = navo_ui::format::size(65536 - 896 - 1024);
     let usage = label(cx, window, ("space-usage", 0));
     assert!(usage.ends_with(&format!("{free} free")), "{usage}");
 }

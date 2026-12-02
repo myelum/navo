@@ -3,9 +3,9 @@ use gpui_kit::{ClickEvent, Role, Stateful};
 
 use super::MapView;
 use super::select::Table;
-use crate::format;
-use crate::prelude::*;
-use crate::tokens::Theme;
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::tokens::Theme;
 
 fn segment(
     t: &Theme,

@@ -286,3 +286,35 @@ fn alt_g_in_the_treemap_keeps_the_keys_on_the_treemap(cx: &mut TestAppContext) {
     keys(cx, &rig, &["enter"]);
     assert_eq!(picked(cx, window), name);
 }
+
+#[gpui_kit::test]
+fn the_map_view_takes_the_same_keys(cx: &mut TestAppContext) {
+    let (window, view) = super::map_rich::open_in(
+        cx,
+        crate::map::tests::SAMPLE,
+        (None, Some(super::map_rich::preset(1))),
+    );
+    let rig = (window, view);
+    keys(cx, &rig, &["tab"]);
+    assert!(hints(cx, window).contains("Region"));
+    keys(cx, &rig, &["right"]);
+    assert!(text_of(cx, window, "map-inspector-name").starts_with('.'));
+    keys(cx, &rig, &["alt-z"]);
+    assert!(is_on(cx, window, ("space-scale", 1)));
+}
+
+#[gpui_kit::test]
+fn esc_clears_a_picked_block_in_the_map_view(cx: &mut TestAppContext) {
+    let (window, view) = super::map_rich::open_in(
+        cx,
+        crate::map::tests::SAMPLE,
+        (None, Some(super::map_rich::preset(1))),
+    );
+    let rig = (window, view);
+    keys(cx, &rig, &["tab", "right"]);
+    let name = text_of(cx, window, "map-inspector-name");
+    assert!(text_of(cx, window, "map-status").starts_with(&name));
+    keys(cx, &rig, &["escape"]);
+    assert!(!text_of(cx, window, "map-status").starts_with(&name));
+    assert!(visible(cx, window, "map-status"));
+}

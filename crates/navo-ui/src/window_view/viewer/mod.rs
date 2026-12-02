@@ -17,7 +17,6 @@ mod kinds;
 mod language;
 mod lister;
 mod lsp;
-mod map;
 mod markdown;
 mod mdf;
 mod memory;

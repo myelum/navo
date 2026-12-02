@@ -366,17 +366,6 @@ lister.previous_image | backspace | Viewer
 lister.show_hex | 3 | Viewer
 lister.show_rich | 5 | Viewer
 lister.show_text | 1 | Viewer
-map.next_table | alt-t | Map
-map.pick_item | enter | Map
-map.sort_by_address | ctrl-f5 | Map
-map.sort_by_name | ctrl-f3 | Map
-map.sort_by_second | ctrl-f4 | Map
-map.sort_by_size | ctrl-f6 | Map
-map.type_five | 5 | MapTable
-map.type_n | n | MapTable
-map.type_one | 1 | MapTable
-map.type_p | p | MapTable
-map.type_three | 3 | MapTable
 mark.clear | ctrl-0 | Editor
 mark.clear | ctrl-0 | Paged
 mark.colour_eight | ctrl-8 | Editor

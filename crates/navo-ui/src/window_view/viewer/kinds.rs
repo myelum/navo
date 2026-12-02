@@ -3,7 +3,6 @@ mod description;
 mod font;
 mod hex;
 mod image;
-mod map;
 mod markdown;
 mod mdf;
 mod memory;
@@ -184,7 +183,6 @@ impl Kinds {
             Arc::new(archive::Archive),
             Arc::new(font::Font),
             Arc::new(memory::MemoryKind),
-            Arc::new(map::MapKind),
             Arc::new(mdf::MdfKind),
             Arc::new(description::DbcKind),
             Arc::new(description::A2lKind),

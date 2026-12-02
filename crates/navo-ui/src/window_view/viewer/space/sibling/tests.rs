@@ -8,8 +8,47 @@ use navo_core::Location;
 use super::{
     ELF_LIMIT, MAP_LIMIT, MDF_LIMIT, SiblingProblem, Siblings, Stem, load_siblings, stem_of,
 };
-use crate::window_view::viewer::map::tests::SAMPLE;
 use crate::window_view::viewer::{FileHooks, Head};
+
+const SAMPLE: &str = "\
+TASKING VX-toolset for TriCore linker map file
+* Tool and Invocation
+invented invocation
+* Link Result
+| [in] | | | [out] | | |
+| File | Section | Size | Offset | Section | Size |
+| obj/engine.o | .text.start (1) | 0x100 | 0 | .text.boot (1) | 0x180 |
+|| .text.run (2) | 0x80 | 0x100 | .text.boot (1) | 0x180 |
+|| .data.tune (3) | 0x40 | 0 | .data.cal (3) | 0x40 |
+| obj/lunar.o | .text.turn (4) | 0x200 | 0 | .text.app (2) | 0x200 |
+| obj/comet.o | .bss.buf (5) | 0x400 | 0 | .bss.ram (4) | 0x400 |
+* Locate Result
+* Sections
++ Space mpe:vtc:linear (MAU = 8bit)
++------+
+| Group | Chip | Section | Space addr | Chip addr | Size (MAU) | Alignment |
+|=======|======|=========|============|===========|============|===========|
+| code | mpe:flash0 | .text.boot (1) | 0x80000000 | 0x0 | 0x180 | 0x4 |
+| code | mpe:flash0 | .text.app (2) | 0x80000200 | 0x200 | 0x200 | 0x4 |
+| data | mpe:flash0 | .data.cal (3) | 0x80001000 | 0x1000 | 0x40 | 0x4 |
+| data | mpe:dsram0 | .bss.ram (4) | 0x70000000 | 0x0 | 0x400 | 0x4 |
+* Memory Usage
+| Memory | Code | Data | Reserved | Free | Total |
+| mpe:flash0 | 896 | 64 | 0 | 64576 | 65536 |
+| mpe:dsram0 | 0 | 1024 | 0 | 31744 | 32768 |
+| mpe:pflash1 | 0 | 0 | 0 | 4096 | 4096 |
+* Symbols (sorted on name)
+| Name | Address | Size | Space |
+| engine_init | 0x80000000 | 0x100 | mpe:vtc:linear |
+| engine_run | 0x80000100 | 0x80 | mpe:vtc:linear |
+| turn_left | 0x80000200 | 0x200 | mpe:vtc:linear |
+| turn_right | 0x80000300 | 0x200 | mpe:vtc:linear |
+| tune_table | 0x80001000 | 0x40 | mpe:vtc:linear |
+| rx_buffer | 0x70000000 | 0x400 | mpe:vtc:linear |
+* Removed Sections
+| Section | File | Library | Symbol | Reason |
+| .text.old (7) | obj/old.o | old.a | old_turn | unreferenced |
+";
 
 const MDF: &str = "\
 # invented memory definition

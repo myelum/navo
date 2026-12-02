@@ -1,22 +1,18 @@
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 
-use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, Entity, FocusHandle, Focusable, TestAppContext};
 use navo_automotive::elf_sample::demo;
 use navo_automotive::{Elf, ElfReader, Watch, parse_mdf};
 
-use super::tests::keys;
 use crate::prelude::*;
 use crate::test_window::open;
-use crate::window_view::viewer::map::tests::SAMPLE;
 use crate::window_view::viewer::parts::LayoutParts;
 use crate::window_view::viewer::space::model::{RichModel, build_model};
 use crate::window_view::viewer::space::rich::{Pick, RichHost, RichSpace};
 use crate::window_view::viewer::space::sibling::Siblings;
 use crate::window_view::viewer::space::strip::{Label, StripData};
 use crate::window_view::viewer::space::{DEMO_MDF, Part};
-use crate::window_view::viewer::tests::{map_rich, text_of, visible};
 
 const ONE_CHIP: &str = "\
 space linear 1 8
@@ -142,16 +138,4 @@ fn a_rebuild_keeps_the_focus_of_a_strip_that_stays(cx: &mut TestAppContext) {
         .update_window(rig.0, |_, window, _| handle.is_focused(window))
         .expect("window");
     assert!(focused);
-}
-
-#[gpui_kit::test]
-fn esc_clears_a_picked_block_in_the_map_view(cx: &mut TestAppContext) {
-    let (window, view) = map_rich::open_in(cx, SAMPLE, (None, Some(map_rich::preset(1))));
-    let rig = (window, view);
-    keys(cx, &rig, &["tab", "right"]);
-    let name = text_of(cx, window, "map-inspector-name");
-    assert!(text_of(cx, window, "map-status").starts_with(&name));
-    keys(cx, &rig, &["escape"]);
-    assert!(!text_of(cx, window, "map-status").starts_with(&name));
-    assert!(visible(cx, window, "map-status"));
 }

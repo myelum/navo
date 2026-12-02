@@ -2,11 +2,9 @@ use super::rich::block_name;
 use super::select::Table;
 use super::text::{Check, span};
 use super::{Index, MapView};
-use crate::prelude::*;
-use crate::tokens::Theme;
-use crate::window_view::viewer::space::{
-    Pick, Picked, pick_facts, share_cell, share_head, share_of,
-};
+use navo_ui::prelude::*;
+use navo_ui::tokens::Theme;
+use navo_ui::viewer_sdk::space::{Pick, Picked, pick_facts, share_cell, share_head, share_of};
 
 impl MapView {
     fn shows_share(&self) -> bool {

@@ -2,7 +2,7 @@ use navo_automotive::map::{MemoryRegion, OutputSection, Symbol};
 
 use super::facts::{Inspection, Part};
 use super::text::{EMPTY, address, percent, span};
-use crate::format;
+use navo_ui::format;
 
 pub(super) enum Row {
     Pair(&'static str, String),

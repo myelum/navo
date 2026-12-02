@@ -8,10 +8,11 @@ use super::scope::Scope;
 use super::select::{Column, Query, Table, select};
 use super::text::{INCONSISTENT, LOSSY, MAU, address, percent, span, status};
 use super::{MapBody, MapView};
-use crate::window_view::NavoWindow;
 use gpui_kit::{Entity, TestAppContext};
+use navo_ui::test_support::viewer_body_as;
+use navo_ui::window_view::NavoWindow;
 
-pub(in crate::window_view::viewer) const SAMPLE: &str = "\
+pub(crate) const SAMPLE: &str = "\
 TASKING VX-toolset for TriCore linker map file
 * Tool and Invocation
 invented invocation
@@ -413,28 +414,16 @@ fn the_origin_column_shows_only_when_the_map_gives_an_origin() {
     );
 }
 
-pub(in crate::window_view::viewer) struct Probe {
+pub(crate) struct Probe {
     pub nav_cursor: usize,
     pub has_inspection: bool,
 }
 
 fn map_view(cx: &mut TestAppContext, window: &Entity<NavoWindow>) -> Entity<MapView> {
-    window.read_with(cx, |window, _| {
-        let body = window
-            .viewer
-            .as_ref()
-            .and_then(|viewer| viewer.body.as_ref());
-        body.and_then(|body| body.as_any().downcast_ref::<MapBody>())
-            .expect("a map body")
-            .0
-            .clone()
-    })
+    viewer_body_as::<MapBody, _>(cx, window, |body| body.0.clone()).expect("a map body")
 }
 
-pub(in crate::window_view::viewer) fn probe(
-    cx: &mut TestAppContext,
-    window: &Entity<NavoWindow>,
-) -> Probe {
+pub(crate) fn probe(cx: &mut TestAppContext, window: &Entity<NavoWindow>) -> Probe {
     let map = map_view(cx, window);
     map.read_with(cx, |map, _| Probe {
         nav_cursor: map.nav_cursor,
@@ -442,7 +431,7 @@ pub(in crate::window_view::viewer) fn probe(
     })
 }
 
-pub(in crate::window_view::viewer) fn sort_by_size_then_finish_parsing(
+pub(crate) fn sort_by_size_then_finish_parsing(
     cx: &mut TestAppContext,
     window: &Entity<NavoWindow>,
 ) {
@@ -455,7 +444,7 @@ pub(in crate::window_view::viewer) fn sort_by_size_then_finish_parsing(
     });
 }
 
-pub(in crate::window_view::viewer) fn column_width(
+pub(crate) fn column_width(
     cx: &mut TestAppContext,
     window: &Entity<NavoWindow>,
     table: usize,

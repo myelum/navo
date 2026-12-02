@@ -17,7 +17,7 @@ mod table_bar;
 mod text;
 
 #[cfg(test)]
-pub(in crate::window_view::viewer) mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod tests_unread;
 
@@ -26,23 +26,23 @@ use std::sync::Arc;
 
 use gpui_kit::{AnyView, FocusHandle, Task};
 
-pub(super) use keys::bind_keys;
+pub(crate) use keys::bind_keys;
 
 use self::facts::Inspection;
 use self::loaded::Loaded;
 use self::nav::NavItem;
 use self::select::{Query, Table};
-use super::background::Job;
-use super::body::{BodyKeys, Host, ViewerBody};
-use super::parts::{AUTOMOTIVE_LAYOUT, LayoutParts, PartSet};
-use super::search::bar::GO_TO_KEYS;
-use super::space::{RichSpace, Siblings, next_part};
-use crate::prelude::*;
-use crate::primitives::{ListScroll, TextFieldState};
-use crate::settings::Values;
-use crate::side_sheet::SheetState;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{ListScroll, TextFieldState};
+use navo_ui::settings::Values;
+use navo_ui::side_sheet::SheetState;
+use navo_ui::viewer_sdk::background::Job;
+use navo_ui::viewer_sdk::parts::{AUTOMOTIVE_LAYOUT, LayoutParts, PartSet};
+use navo_ui::viewer_sdk::search_bar::GO_TO_KEYS;
+use navo_ui::viewer_sdk::space::{RichModel, RichSpace, Siblings, next_part};
+use navo_ui::window_view::{BodyKeys, Host, ViewerBody};
 
-pub(in crate::window_view::viewer) struct MapFile {
+pub(crate) struct MapFile {
     pub len: u64,
 }
 
@@ -71,10 +71,10 @@ struct GoTo {
     _find: Option<Task<()>>,
 }
 
-pub(in crate::window_view::viewer) struct MapView {
+pub(crate) struct MapView {
     title: SharedString,
     location: navo_core::Location,
-    module_model: Option<Arc<crate::window_view::viewer::space::RichModel>>,
+    module_model: Option<Arc<RichModel>>,
     len: u64,
     focus: FocusHandle,
     scroll: ListScroll,
@@ -175,10 +175,10 @@ impl MapView {
     }
 }
 
-pub(in crate::window_view::viewer) struct MapBody(pub Entity<MapView>);
+pub(crate) struct MapBody(pub Entity<MapView>);
 
 impl MapBody {
-    pub(in crate::window_view::viewer) fn new(file: &MapFile, host: &Host, cx: &mut App) -> Self {
+    pub(crate) fn new(file: &MapFile, host: &Host, cx: &mut App) -> Self {
         Self(cx.new(|cx| MapView::new(file, host, cx)))
     }
 }

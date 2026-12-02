@@ -161,11 +161,13 @@ fn a_focused_module_outline_never_paints_over_its_children(cx: &mut gpui_kit::Te
     use super::{Treemap, TreemapGroup};
     use crate::prelude::*;
 
-    let (window, _) = crate::window_view::viewer::tests::map_rich::open_in(
-        cx,
-        crate::window_view::viewer::map::tests::SAMPLE,
-        (None, None),
-    );
+    struct Empty;
+    impl Render for Empty {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+    let (window, _) = crate::test_window::open(cx, |_, _| Empty);
     for mode in [Mode::Light, Mode::Dark] {
         cx.update_window(window, |_, window, cx| {
             let focus = cx.focus_handle();

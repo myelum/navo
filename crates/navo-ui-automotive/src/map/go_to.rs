@@ -6,8 +6,8 @@ use super::scope::Scope;
 use super::select::Table;
 use super::text::{address, parse_address};
 use super::{GoTo, MapView};
-use crate::prelude::*;
-use crate::primitives::text_field_state;
+use navo_ui::prelude::*;
+use navo_ui::primitives::text_field_state;
 
 fn find_symbol(loaded: &Loaded, at: u64, preferred: Option<&Option<String>>) -> Option<usize> {
     let index = loaded.model.symbol_index();

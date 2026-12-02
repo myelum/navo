@@ -15,6 +15,7 @@ ignored = ["object"]
 [dependencies]
 gpui-kit = "=0.9.1"
 navo-automotive = { path = "../navo-automotive" }
+navo-core = { path = "../navo-core" }
 navo-l10n = { path = "../navo-l10n" }
 navo-ui = { path = "../navo-ui" }
 sidewise-host = { path = "../sidewise-host" }
@@ -22,7 +23,6 @@ sidewise-host = { path = "../sidewise-host" }
 [dev-dependencies]
 gpui-kit = { version = "=0.9.1", features = ["test-support"] }
 navo-automotive = { path = "../navo-automotive", features = ["sample"] }
-navo-core = { path = "../navo-core" }
 navo-fs = { path = "../navo-fs" }
 navo-ui = { path = "../navo-ui", features = ["test-support"] }
 object = { version = "=0.41.0", default-features = false, features = ["elf", "write_std"] }

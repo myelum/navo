@@ -18,6 +18,7 @@ use gpui_kit::{AnyView, FocusHandle, Subscription};
 use navo_automotive::{Elf, Lines, Query, Scope, Symbol};
 
 pub(crate) use keys::bind_keys;
+pub(crate) use text::parse_address;
 
 use navo_ui::prelude::*;
 use navo_ui::primitives::{ListScroll, TextFieldState};

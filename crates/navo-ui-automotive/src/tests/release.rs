@@ -50,7 +50,10 @@ fn close(cx: &mut TestAppContext, rig: &Rig) {
 #[gpui_kit::test]
 fn automotive_kinds_closed_in_the_viewer_hold_no_view_file_or_gpu_image(cx: &mut TestAppContext) {
     let elf = navo_automotive::elf_sample::demo().expect("the demo builds");
-    let files = vec![("app.elf", elf)];
+    let files = vec![
+        ("app.elf", elf),
+        ("app.map", crate::map::tests::SAMPLE.as_bytes().to_vec()),
+    ];
     let rig = rig(cx, &files);
     let mut shown_kinds = Vec::new();
     for (name, _) in &files {
@@ -64,5 +67,5 @@ fn automotive_kinds_closed_in_the_viewer_hold_no_view_file_or_gpu_image(cx: &mut
         assert_eq!(rig.2.open_handles(), 0, "{name}: a file is still open");
         assert_eq!(gpu_images_held(cx), 0, "{name}: a GPU image is held");
     }
-    assert_eq!(shown_kinds, ["elf"]);
+    assert_eq!(shown_kinds, ["elf", "linker-map"]);
 }

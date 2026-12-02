@@ -9,7 +9,6 @@ use crate::window_view::tests::held::{
     Disk, assert_released, cursor_to, gpu_images, held_in, samples,
 };
 use crate::window_view::tests::{press, settle};
-use crate::window_view::viewer::map::tests::SAMPLE as MAP;
 use crate::window_view::viewer::mdf::tests::DEMO as MDF;
 use crate::window_view::viewer::{Kinds, VIEWER_DOCUMENTS};
 
@@ -29,7 +28,6 @@ fn every_kind() -> Vec<(&'static str, Vec<u8>)> {
     let mut files = samples();
     files.extend([
         ("app.hex", INTEL_HEX.to_vec()),
-        ("app.map", MAP.as_bytes().to_vec()),
         ("bus.asc", ASC.to_vec()),
         ("chips.mdf", MDF.as_bytes().to_vec()),
         ("sample.a2l", A2L.to_vec()),
@@ -112,7 +110,6 @@ fn every_kind_closed_in_the_viewer_holds_no_view_file_or_gpu_image(cx: &mut Test
         "tree",
         "image",
         "memory",
-        "linker-map",
         "can-trace",
         "memory-definition",
         "a2l",
