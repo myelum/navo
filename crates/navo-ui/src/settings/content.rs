@@ -3,6 +3,7 @@
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{FocusHandle, RenderOnce, Role, Toggled};
 
+use super::inspector::Layout;
 use super::stops::{self, BackStep};
 use super::{
     CONTEXT, CloseSettings, EditValue, FindSetting, Handler, NextStop, PreviousStop, SettingsBody,
@@ -83,6 +84,7 @@ impl RenderOnce for SettingsContent {
         let prev_send = self.body.on_event.clone();
         let next_menus = menus.clone();
         let prev_menus = menus;
+        let prev_picker = picker_menu.clone();
 
         let header = div()
             .flex()
@@ -109,14 +111,17 @@ impl RenderOnce for SettingsContent {
             .aria_label(navo_l10n::tr("settings-title"))
             .test_support()
             .on_action(move |_: &NextStop, window, cx| {
-                let _ = popup_menu::dismiss(&picker_menu, cx);
-                if !next_stops.step_forward(window, cx) {
+                if popup_menu::dismiss(&picker_menu, cx).is_some() {
+                    next_stops.step_from_picker(true, window, cx);
+                } else if !next_stops.step_forward(window, cx) {
                     dismiss_menus(&next_menus, cx);
                     send(next_send.as_ref(), next_event.clone(), window, cx);
                 }
             })
             .on_action(move |_: &PreviousStop, window, cx| {
-                if matches!(prev_stops.step_backward(window, cx), BackStep::PreviousPage) {
+                if popup_menu::dismiss(&prev_picker, cx).is_some() {
+                    prev_stops.step_from_picker(false, window, cx);
+                } else if matches!(prev_stops.step_backward(window, cx), BackStep::PreviousPage) {
                     dismiss_menus(&prev_menus, cx);
                     send(prev_send.as_ref(), prev_event.clone(), window, cx);
                 }
@@ -129,11 +134,11 @@ impl RenderOnce for SettingsContent {
             .text_color(t.colors.text)
             .child(header)
             .child(body)
-            .child(footer_strip(&t, self.hints))
+            .child(footer_strip(&t, self.hints, layout == Layout::Narrow))
     }
 }
 
-fn footer_strip(t: &tokens::Theme, hints: Vec<ContentHint>) -> Div {
+fn footer_strip(t: &tokens::Theme, hints: Vec<ContentHint>, is_narrow: bool) -> impl IntoElement {
     let chips = hints.into_iter().enumerate().map(|(index, entry)| {
         let keys: Vec<Kbd> = entry
             .keys
@@ -154,10 +159,19 @@ fn footer_strip(t: &tokens::Theme, hints: Vec<ContentHint>) -> Div {
             .child(entry.label)
     });
     div()
+        .id("settings-hints")
+        .test_support()
         .flex()
+        .flex_wrap()
         .flex_none()
+        .min_w_0()
         .items_center()
-        .gap(t.spacing.xl)
+        .gap_x(if is_narrow {
+            t.spacing.lg
+        } else {
+            t.spacing.xl
+        })
+        .gap_y(t.spacing.xs)
         .px(t.spacing.xl)
         .py(t.spacing.sm)
         .border_t_1()
@@ -166,7 +180,6 @@ fn footer_strip(t: &tokens::Theme, hints: Vec<ContentHint>) -> Div {
         .text_color(t.colors.muted)
         .text_size(t.typography.small)
         .whitespace_nowrap()
-        .overflow_hidden()
         .children(chips)
 }
 

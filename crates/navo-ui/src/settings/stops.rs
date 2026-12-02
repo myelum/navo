@@ -149,6 +149,7 @@ impl Handles {
 #[derive(Clone)]
 pub(super) struct Stops {
     pub find: Option<FocusHandle>,
+    pub picker: Option<FocusHandle>,
     pub row: Option<FocusHandle>,
     pub inspector: Vec<FocusHandle>,
     pub ordered: Vec<FocusHandle>,
@@ -188,10 +189,31 @@ impl Stops {
         ordered.extend(handles.inspector.active.iter().cloned());
         Self {
             find,
+            picker,
             row,
             inspector: handles.inspector.active.clone(),
             ordered,
         }
+    }
+
+    /// Steps one stop forward or backward from the narrow page picker without changing pages.
+    pub(super) fn step_from_picker(&self, forward: bool, window: &mut Window, cx: &mut App) {
+        let Some(picker) = &self.picker else {
+            return;
+        };
+        let Some(index) = self.ordered.iter().position(|stop| stop == picker) else {
+            window.focus(picker, cx);
+            return;
+        };
+        let target = if forward {
+            self.ordered.get(index + 1).unwrap_or(picker)
+        } else {
+            index
+                .checked_sub(1)
+                .and_then(|prev| self.ordered.get(prev))
+                .unwrap_or(picker)
+        };
+        window.focus(target, cx);
     }
 
     /// Moves forward one stop; returns `false` when at the last stop so the caller advances

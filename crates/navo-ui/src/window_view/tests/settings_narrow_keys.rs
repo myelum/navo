@@ -453,3 +453,131 @@ fn ctrl_comma_closes_from_find_typed_editor_and_shortcuts_but_recorded_key_captu
     assert!(!shows(cx, &rig, "settings-record"));
     assert!(is_open(cx, &rig));
 }
+
+#[gpui_kit::test]
+fn narrow_page_picker_tab_and_shift_tab_close_picker_without_switching_page(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_resized(cx, 390., 640.);
+    assert_eq!(
+        crate::settings::section_of(current_row(cx, &rig)),
+        Section::Appearance
+    );
+
+    // Mouse-opened picker + Tab: closes picker, stays on Appearance, advances focus to list row.
+    rig.click_in(cx, Target::Settings, "settings-page-picker");
+    assert!(shows(cx, &rig, "settings-page-picker-menu"));
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(
+        !shows(cx, &rig, "settings-page-picker-menu"),
+        "Tab must close the narrow page picker"
+    );
+    assert_eq!(
+        crate::settings::section_of(current_row(cx, &rig)),
+        Section::Appearance,
+        "Tab with open page picker must not switch pages"
+    );
+    assert!(
+        sheet_has_focus(cx, &rig),
+        "Tab from open page picker must move focus to the list row"
+    );
+
+    // Mouse-opened picker + Shift+Tab: closes picker, stays on Appearance, moves to previous stop.
+    rig.click_in(cx, Target::Settings, "settings-page-picker");
+    assert!(shows(cx, &rig, "settings-page-picker-menu"));
+    rig.press_in(cx, Target::Settings, "shift-tab");
+    assert!(
+        !shows(cx, &rig, "settings-page-picker-menu"),
+        "Shift+Tab must close the narrow page picker"
+    );
+    assert_eq!(
+        crate::settings::section_of(current_row(cx, &rig)),
+        Section::Appearance,
+        "Shift+Tab with open page picker must not switch pages"
+    );
+    assert!(
+        is_focused(cx, &rig, "settings-find"),
+        "Shift+Tab from open page picker must move focus to Find"
+    );
+
+    // Keyboard-opened picker (Find -> Tab -> Enter) + Tab: closes picker, stays on Appearance.
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, "settings-page-picker"));
+    rig.press_in(cx, Target::Settings, "enter");
+    assert!(shows(cx, &rig, "settings-page-picker-menu"));
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(!shows(cx, &rig, "settings-page-picker-menu"));
+    assert_eq!(
+        crate::settings::section_of(current_row(cx, &rig)),
+        Section::Appearance
+    );
+    assert!(sheet_has_focus(cx, &rig));
+}
+
+#[gpui_kit::test]
+fn inline_value_editor_aligns_save_and_cancel_with_input_row(cx: &mut TestAppContext) {
+    let rig = open_resized(cx, 1040., 760.);
+    go_to(cx, &rig, Field::FontSize);
+    rig.press_in(cx, Target::Settings, "enter");
+    assert!(shows(cx, &rig, "settings-input"));
+
+    let input = bounds(cx, &rig, "settings-input");
+    let save = bounds(cx, &rig, "settings-edit-save");
+    let cancel = bounds(cx, &rig, "settings-edit-cancel");
+    let save_cancel_dy = (save.center().y - cancel.center().y).abs();
+    let save_input_dy = (save.center().y - input.center().y).abs();
+    assert!(
+        save_cancel_dy <= px(1.),
+        "Cancel must align vertically with Save: save={save:?} cancel={cancel:?}"
+    );
+    assert!(
+        save_input_dy <= px(1.),
+        "Save must align vertically with input: save={save:?} input={input:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn narrow_footer_hints_fit_within_390px_without_clipping(cx: &mut TestAppContext) {
+    let rig = open_resized(cx, 390., 640.);
+    go_to(cx, &rig, Field::Density);
+    // Change Density so the maximum set of hints (including F8 Reset) is rendered.
+    rig.press_in(cx, Target::Settings, "left");
+
+    let window = rig.settings_window(cx).expect("settings window");
+    let (container_right, chips) = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let container = window
+                .try_find("settings-hints")
+                .map(|found| found.bounds().right())
+                .unwrap_or(px(390.));
+            let chips: Vec<(usize, String, Bounds<Pixels>)> = (0..10usize)
+                .filter_map(|index| {
+                    let found = window.try_find(("settings-hint", index))?;
+                    Some((
+                        index,
+                        found.label().unwrap_or_default().to_owned(),
+                        found.bounds(),
+                    ))
+                })
+                .collect();
+            (container, chips)
+        })
+        .expect("settings window");
+
+    assert!(!chips.is_empty(), "narrow footer must show shortcut hints");
+    assert!(
+        container_right <= px(390.),
+        "footer container must fit inside 390px: right={container_right:?}"
+    );
+    for (index, text, chip) in chips {
+        assert!(
+            chip.left() >= px(0.) && chip.right() <= container_right && chip.right() <= px(390.),
+            "footer hint #{index} ({text:?}) clips outside 390px: chip={chip:?} container_right={container_right:?}"
+        );
+        assert!(
+            chip.size.width > px(0.) && chip.size.height > px(0.),
+            "footer hint #{index} ({text:?}) must keep positive size: {chip:?}"
+        );
+    }
+}

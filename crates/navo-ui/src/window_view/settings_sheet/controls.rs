@@ -130,7 +130,13 @@ pub(super) fn edit_bar(
     }
 }
 
-/// The typed editor: the hint, the text field and a Save button for the mouse.
+fn cancel_button(route: &SettingsRoute) -> Button {
+    Button::new("settings-edit-cancel", tr("settings-edit-cancel"))
+        .variant(ButtonVariant::Ghost)
+        .on_click(route.action(|view, window, cx| view.cancel_edit(window, cx)))
+}
+
+/// The typed editor: the hint above a single row holding the text field, Save, and Cancel.
 fn typed_editor_row(
     route: &SettingsRoute,
     field: Field,
@@ -144,6 +150,7 @@ fn typed_editor_row(
         .flex()
         .flex_col()
         .flex_1()
+        .min_w_0()
         .gap(t.spacing.sm)
         .child(t!("settings-edit-hint", key = spec.key))
         .child(
@@ -151,36 +158,41 @@ fn typed_editor_row(
                 .flex()
                 .items_center()
                 .gap(t.spacing.sm)
-                .child(
-                    div()
-                        .flex_1()
-                        .child(TextField::new("settings-input", input, spec.label())),
-                )
-                .child(save),
+                .child(div().flex_1().min_w_0().child(TextField::new(
+                    "settings-input",
+                    input,
+                    spec.label(),
+                )))
+                .child(save)
+                .child(cancel_button(route)),
         )
         .into_any_element()
 }
 
 fn editor(route: &SettingsRoute, edit: &EditSnapshot, t: &Theme) -> AnyElement {
-    let cancel = Button::new("settings-edit-cancel", tr("settings-edit-cancel"))
-        .variant(ButtonVariant::Ghost)
-        .on_click(route.action(|view, window, cx| view.cancel_edit(window, cx)));
     let entry = match &edit.entry {
         EditEntrySnapshot::Typed(input) => typed_editor_row(route, edit.field, input, t),
         EditEntrySnapshot::Recorded(focus) => div()
-            .id("settings-record")
-            .role(Role::Status)
-            .aria_label(tr("settings-record-hint"))
-            .test_support()
-            .track_focus(focus)
-            .on_key_down(
-                route.listener_stopping(|view, event: &KeyDownEvent, window, cx| {
-                    view.record_key(&event.keystroke, window, cx);
-                }),
+            .flex()
+            .items_center()
+            .gap(t.spacing.sm)
+            .child(
+                div()
+                    .id("settings-record")
+                    .role(Role::Status)
+                    .aria_label(tr("settings-record-hint"))
+                    .test_support()
+                    .track_focus(focus)
+                    .on_key_down(route.listener_stopping(
+                        |view, event: &KeyDownEvent, window, cx| {
+                            view.record_key(&event.keystroke, window, cx);
+                        },
+                    ))
+                    .flex_1()
+                    .text_color(t.colors.accent_text)
+                    .child(tr("settings-record-hint")),
             )
-            .flex_1()
-            .text_color(t.colors.accent_text)
-            .child(tr("settings-record-hint"))
+            .child(cancel_button(route))
             .into_any_element(),
     };
     bar(t)
@@ -190,14 +202,7 @@ fn editor(route: &SettingsRoute, edit: &EditSnapshot, t: &Theme) -> AnyElement {
         }))
         .flex_col()
         .py(t.spacing.lg)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(t.spacing.sm)
-                .child(entry)
-                .child(cancel),
-        )
+        .child(entry)
         .children(edit.error.clone().map(|problem| problem_line(t, problem)))
         .into_any_element()
 }
