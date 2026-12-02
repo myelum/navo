@@ -89,7 +89,6 @@ pub use window::WindowParts;
 
 use crate::prelude::*;
 use crate::primitives::popup_menu::{self, PopupMenu};
-use crate::side_sheet::{SheetFrame, SheetState, SideSheet};
 use crate::tokens;
 use crate::window_view::UpdateView;
 
@@ -171,15 +170,6 @@ pub enum SheetEvent {
 }
 
 type Handler = Rc<dyn Fn(&SheetEvent, &mut Window, &mut App)>;
-
-/// Builds the Settings dialog: a floating sheet with the title, `body` and the key hints
-/// that fit the shown page (Shortcuts or a settings section).
-pub fn sheet(state: &Entity<SheetState>, frame: SheetFrame, body: SettingsBody) -> SideSheet {
-    let sheet = SideSheet::new("settings-sheet", state, frame)
-        .floating()
-        .label(navo_l10n::tr("settings-title"));
-    content(body).into_sheet(sheet)
-}
 
 #[derive(IntoElement)]
 pub struct SettingsBody {

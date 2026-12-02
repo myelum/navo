@@ -1,5 +1,5 @@
-//! Side sheet: a drawer beside the active pane, or (floating) a centred dialog over a
-//! scrim; both fade in and out and share one header, body and key-hint footer.
+//! Side sheet: a resizable drawer beside the active pane that fades in and out and shares
+//! one header, body and key-hint footer.
 
 mod frame;
 mod motion;
@@ -75,7 +75,6 @@ pub struct SideSheet {
     status: Option<SharedString>,
     close: Option<(SharedString, CloseHandler)>,
     is_ringed: bool,
-    is_floating: bool,
 }
 
 impl SideSheet {
@@ -91,7 +90,6 @@ impl SideSheet {
             status: None,
             close: None,
             is_ringed: false,
-            is_floating: false,
         }
     }
 
@@ -144,14 +142,6 @@ impl SideSheet {
     #[must_use]
     pub fn accent_ring(mut self, is_ringed: bool) -> Self {
         self.is_ringed = is_ringed;
-        self
-    }
-
-    /// Shows the sheet as a centred dialog over a scrim instead of a side drawer: no
-    /// resize grip, and a click on the scrim runs the close handler.
-    #[must_use]
-    pub fn floating(mut self) -> Self {
-        self.is_floating = true;
         self
     }
 }
@@ -244,19 +234,10 @@ impl RenderOnce for SideSheet {
         } else {
             t.shadows.sheet.clone()
         };
-        let (base, role) = if self.is_floating {
-            (view::dialog(t), Role::Dialog)
-        } else {
-            (place(t, side, look, width), Role::Complementary)
-        };
-        // A leaving dialog lets clicks through, so its fade never blocks input.
-        let is_leaving = self.is_floating && !self.state.read(cx).is_open();
-        let base = if is_leaving { base } else { base.occlude() };
-        let on_scrim = self.close.as_ref().map(|(_, on_close)| on_close.clone());
-        let on_scrim = on_scrim.filter(|_| !is_leaving);
-        let sheet = base
+        place(t, side, look, width)
+            .occlude()
             .id(self.id)
-            .role(role)
+            .role(Role::Complementary)
             .aria_label(self.label)
             .aria_selected(self.is_ringed)
             .test_support()
@@ -267,12 +248,8 @@ impl RenderOnce for SideSheet {
             .on_drag_move(resize_on_drag(self.state.clone(), self.frame))
             .child(view::header(t, self.title, self.close))
             .child(view::body(self.body))
-            .children(view::footer(t, self.hints, self.status));
-        if self.is_floating {
-            return view::scrim(t, look.opacity, on_scrim)
-                .child(sheet)
-                .into_any_element();
-        }
-        sheet.child(view::grip(t, side, owner)).into_any_element()
+            .children(view::footer(t, self.hints, self.status))
+            .child(view::grip(t, side, owner))
+            .into_any_element()
     }
 }

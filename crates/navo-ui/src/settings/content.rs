@@ -11,7 +11,6 @@ use super::{
 use crate::prelude::*;
 use crate::primitives::Kbd;
 use crate::primitives::popup_menu::{self, PopupMenu};
-use crate::side_sheet::SideSheet;
 use crate::tokens;
 
 struct ContentHint {
@@ -19,35 +18,17 @@ struct ContentHint {
     label: SharedString,
 }
 
-/// The Settings header row, body and key-hint footer, independent of the sheet frame.
+/// The Settings header row, body and key-hint footer.
 #[derive(IntoElement)]
 pub struct SettingsContent {
-    title: SheetTitle,
     body: SettingsBody,
     hints: Vec<ContentHint>,
 }
 
 /// Builds the Settings header row, `body` and the key hints that fit the shown page.
 pub fn content(body: SettingsBody) -> SettingsContent {
-    let title = SheetTitle {
-        changed_count: body.values.changed_count(),
-        is_changed_only: body.filter.is_changed_only(),
-        on_event: body.on_event.clone(),
-        changed_focus: None,
-    };
     let hints = hints_for(&body);
-    SettingsContent { title, body, hints }
-}
-
-impl SettingsContent {
-    /// Places the title row, body and key hints into a `SideSheet` frame.
-    pub(super) fn into_sheet(self, sheet: SideSheet) -> SideSheet {
-        let mut sheet = sheet.header(self.title).body(self.body);
-        for hint in self.hints {
-            sheet = sheet.hint(hint.keys, hint.label);
-        }
-        sheet
-    }
+    SettingsContent { body, hints }
 }
 
 fn hints_for(body: &SettingsBody) -> Vec<ContentHint> {
@@ -84,7 +65,7 @@ impl RenderOnce for SettingsContent {
         let handles = stops::Handles::collect(&self.body, window, cx);
         let all_stops = stops::Stops::collect(&self.body, layout, &handles, cx);
         let picker_menu = handles.picker.clone();
-        self.title.changed_focus = Some(handles.changed.clone());
+        let header_title = header_row(&t, &self.body, handles.changed.clone(), window);
         self.body.handles = Some(handles);
         let section = section_of(self.body.row);
         let filter = self.body.effective_filter();
@@ -113,7 +94,7 @@ impl RenderOnce for SettingsContent {
             .px(t.spacing.xl)
             .border_b_1()
             .border_color(t.surfaces.card_edge)
-            .child(self.title);
+            .child(header_title);
         let body = div()
             .flex()
             .flex_col()
@@ -187,14 +168,6 @@ fn footer_strip(t: &tokens::Theme, hints: Vec<ContentHint>) -> Div {
         .whitespace_nowrap()
         .overflow_hidden()
         .children(chips)
-}
-
-#[derive(IntoElement)]
-struct SheetTitle {
-    changed_count: usize,
-    is_changed_only: bool,
-    on_event: Option<Handler>,
-    changed_focus: Option<FocusHandle>,
 }
 
 fn changed_chip(
@@ -280,46 +253,41 @@ fn changed_chip(
     stops::ring(t, "settings-stop-changed", is_focused, chip).into_any_element()
 }
 
-impl RenderOnce for SheetTitle {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens::current(cx).clone();
-        let focus = self
-            .changed_focus
-            .unwrap_or_else(|| stops::changed_chip(window, cx));
-        let changed = (self.changed_count > 0).then(|| {
-            changed_chip(
-                &t,
-                self.changed_count,
-                self.is_changed_only,
-                self.on_event.as_ref(),
-                focus,
-                window,
-            )
-        });
-        let close_send = self.on_event.clone();
-        let find_send = self.on_event.clone();
-        let undo_send = self.on_event.clone();
-        div()
-            .key_context(CONTEXT)
-            .on_action(move |_: &CloseSettings, window, cx| {
-                send(close_send.as_ref(), Some(SheetEvent::Close), window, cx);
-            })
-            .on_action(move |_: &FindSetting, window, cx| {
-                send(find_send.as_ref(), Some(SheetEvent::Find), window, cx);
-            })
-            .on_action(move |_: &UndoChange, window, cx| {
-                send(undo_send.as_ref(), Some(SheetEvent::Undo), window, cx);
-            })
-            .flex()
-            .items_center()
-            .gap(t.spacing.lg)
-            .child(
-                div()
-                    .font_family(t.typography.brand_font.clone())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(navo_l10n::tr("settings-title")),
-            )
-            .child(row_state::live_chip(&t))
-            .children(changed)
-    }
+fn header_row(t: &tokens::Theme, body: &SettingsBody, focus: FocusHandle, window: &Window) -> Div {
+    let count = body.values.changed_count();
+    let changed = (count > 0).then(|| {
+        changed_chip(
+            t,
+            count,
+            body.filter.is_changed_only(),
+            body.on_event.as_ref(),
+            focus,
+            window,
+        )
+    });
+    let close_send = body.on_event.clone();
+    let find_send = body.on_event.clone();
+    let undo_send = body.on_event.clone();
+    div()
+        .key_context(CONTEXT)
+        .on_action(move |_: &CloseSettings, window, cx| {
+            send(close_send.as_ref(), Some(SheetEvent::Close), window, cx);
+        })
+        .on_action(move |_: &FindSetting, window, cx| {
+            send(find_send.as_ref(), Some(SheetEvent::Find), window, cx);
+        })
+        .on_action(move |_: &UndoChange, window, cx| {
+            send(undo_send.as_ref(), Some(SheetEvent::Undo), window, cx);
+        })
+        .flex()
+        .items_center()
+        .gap(t.spacing.lg)
+        .child(
+            div()
+                .font_family(t.typography.brand_font.clone())
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(navo_l10n::tr("settings-title")),
+        )
+        .child(row_state::live_chip(t))
+        .children(changed)
 }
