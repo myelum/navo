@@ -319,6 +319,8 @@ impl FindTab {
                 if keep < LINES_PER_FILE && !self.rows.is_empty() {
                     self.rebuild_rows_now();
                 }
+                self.rows.shrink_to_fit();
+                self.roots.shrink_to_fit();
             }
             Err(StoreError::OffsetFull) => {
                 self.notice = Some(Notice::OffsetsFull);

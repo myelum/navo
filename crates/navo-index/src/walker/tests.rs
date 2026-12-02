@@ -400,6 +400,39 @@ fn four_workers_list_sibling_folders_concurrently() {
     assert_eq!(result.table.len(), 9);
 }
 
+#[test]
+fn link_to_folder_attribute_prevents_recursion_even_when_reported_as_folder() {
+    let fs = FakeFs::new();
+    fs.add_file("tree/real/file.txt", 1);
+    fs.add_entry(
+        "tree",
+        entry(
+            ProviderPath::from_text("junction_loop"),
+            EntryKind::Folder,
+            Attributes {
+                link_to_folder: true,
+                ..Attributes::default()
+            },
+        ),
+    );
+    let provider = Probe {
+        fs,
+        list: |fs: &FakeFs, folder: &Location, sink: &mut dyn ListSink, cancel: &CancelToken| {
+            let location = if folder.path().to_text().ends_with("/junction_loop") {
+                fs.location("tree")
+            } else {
+                folder.clone()
+            };
+            fs.list(&location, sink, cancel)
+        },
+    };
+    let result = run(&provider, &provider.fs.location("tree"));
+    assert_eq!(result.outcome, Outcome::Complete);
+    assert_eq!(result.progress.depth_limited, 0);
+    assert_eq!(result.table.len(), 4);
+    assert_eq!(provider.fs.calls("tree/junction_loop", FakeOp::List), 0);
+}
+
 struct Probe<F> {
     fs: FakeFs,
     list: F,

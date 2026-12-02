@@ -25,6 +25,18 @@ pub enum Undoable {
     },
 }
 
+/// Summary of a completed job that ran after an undoable candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaterJob {
+    pub id: JobId,
+    pub kind: String,
+    pub plan: Vec<u8>,
+}
+
+/// Upper bound on later jobs scanned when checking whether a newer non-undoable job supersedes
+/// an older undo candidate.
+const MAX_LATER_JOBS: usize = 64;
+
 type Newest = (JobId, Option<Vec<u8>>, i64, bool);
 
 impl JobJournal {
@@ -92,6 +104,38 @@ impl JobJournal {
                 Ok((JobId(row.get(0)?), row.get(1)?, row.get(2)?, row.get(3)?))
             })
             .optional()?)
+    }
+
+    /// Returns finished jobs with at least one completed step recorded strictly after
+    /// `(after_created_at, after_id)`, excluding undone jobs, newest first.
+    pub fn jobs_after(
+        &self,
+        after_created_at: i64,
+        after_id: JobId,
+    ) -> Result<Vec<LaterJob>, JournalError> {
+        let limit = i64::try_from(MAX_LATER_JOBS).unwrap_or(64);
+        let mut statement = self.db.connection().prepare(
+            "SELECT j.id, j.kind, j.plan
+             FROM job j
+             WHERE j.state IN ('done', 'failed', 'cancelled')
+               AND (j.created_at > ?1 OR (j.created_at = ?1 AND j.id > ?2))
+               AND EXISTS (SELECT 1 FROM job_step s WHERE s.job_id = j.id AND s.state = 'done')
+             ORDER BY j.created_at DESC, j.id DESC
+             LIMIT ?3",
+        )?;
+        let rows = statement
+            .query_map(
+                rusqlite::params![after_created_at, after_id.0, limit],
+                |row| {
+                    Ok(LaterJob {
+                        id: JobId(row.get(0)?),
+                        kind: row.get(1)?,
+                        plan: row.get(2)?,
+                    })
+                },
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     fn live_entries(&self, job: JobId, now_ms: i64) -> Result<Vec<RetentionId>, JournalError> {

@@ -55,7 +55,7 @@ pub struct TerminalSession {
     seen_bell_count: u64,
     bell_marked: bool,
     last_drag_anchor: Option<(usize, usize, Side)>,
-    _wake_task: Task<()>,
+    wake_task: Option<Task<()>>,
 }
 
 struct SessionInit {
@@ -226,7 +226,7 @@ impl TerminalSession {
             seen_bell_count,
             bell_marked: false,
             last_drag_anchor: None,
-            _wake_task: wake_task,
+            wake_task: Some(wake_task),
         }
     }
 
@@ -580,9 +580,13 @@ impl TerminalSession {
         self.grid.set_theme_rgb(theme_rgb(colors));
     }
 
-    /// Ends the session cleanly without blocking the UI thread.
+    /// Ends the session cleanly without blocking the UI thread, releasing reply channels,
+    /// wake tasks, scrollback buffers, and the cached render snapshot.
     pub fn shutdown(&mut self) {
         self.session.take();
+        self.wake_task.take();
+        self.grid.detach();
+        self.snapshot = Arc::new(Snapshot::default());
     }
 }
 

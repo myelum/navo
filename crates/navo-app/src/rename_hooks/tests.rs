@@ -263,3 +263,151 @@ fn stale_undo_offer_cannot_claim_an_older_or_already_undone_job() {
     assert!((hooks.undo_log)(&current).is_err());
     assert_eq!(offer(&hooks).unwrap().job, stale.job);
 }
+
+fn run_local_plan(
+    factory: &navo_ui::browser::LogFactory,
+    fs: &navo_fs::LocalFs,
+    plan: &OperationPlan,
+) {
+    let mut log = factory(plan).unwrap();
+    let outcome = navo_fs::run_job_parallel(
+        plan,
+        &[],
+        &mut navo_fs::JobContext {
+            ops: fs,
+            log: log.as_mut(),
+            cancel: &navo_fs::CancelToken::new(),
+            progress: &mut |_| {},
+        },
+        1,
+    );
+    assert_eq!(outcome, JobOutcome::Done);
+    log.finish(&outcome, fs).unwrap();
+}
+
+fn single_step_plan(kind: OpKind, step: Step) -> OperationPlan {
+    OperationPlan {
+        kind,
+        steps: vec![step],
+        totals: Totals {
+            files: 1,
+            folders: 0,
+            bytes: 5,
+        },
+        conflicts: Vec::new(),
+        risks: Vec::new(),
+    }
+}
+
+#[test]
+fn plain_move_with_default_retention_is_undoable_and_recycle_blocks_stale_rename_undo() {
+    use navo_core::{ConflictPolicy, PlanRequest, plan as build_plan};
+    use navo_fs::{CancelToken, LocalFs, existing_at, scan};
+    use navo_store::StoreDirs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let dirs = StoreDirs::in_profile(&dir.path().join("profile"));
+    dirs.ensure().unwrap();
+    let journal = jobs::open(&dirs.journal_file()).unwrap();
+    let fs = Arc::new(LocalFs::new());
+    let (alpha, beta) = (dir.path().join("alpha"), dir.path().join("beta"));
+    std::fs::create_dir_all(&alpha).unwrap();
+    std::fs::create_dir_all(&beta).unwrap();
+    let (orig, renamed, moved) = (
+        alpha.join("note.txt"),
+        alpha.join("note_two.txt"),
+        beta.join("note_two.txt"),
+    );
+    std::fs::write(&orig, "hello").unwrap();
+
+    let loc = |p: &std::path::Path| crate::startup::path_location(p).unwrap();
+    let factory = crate::jobs::retaining_factory(Arc::clone(&journal), dirs.clone(), fs.clone());
+    let rename_hooks = super::profile_hooks(Some(Arc::clone(&journal)), None, Some(&dirs), true);
+
+    // 1. Rename note.txt -> note_two.txt in alpha.
+    let rename = single_step_plan(
+        OpKind::Rename,
+        Step::Rename {
+            source: loc(&orig),
+            target: loc(&renamed),
+        },
+    );
+    run_local_plan(&factory, fs.as_ref(), &rename);
+    assert_eq!(offer(&rename_hooks).unwrap().plan.kind, OpKind::Rename);
+
+    // 2. Move note_two.txt from alpha to beta (with default retention enabled, no overwrite).
+    let cancel = CancelToken::new();
+    let items = scan(fs.as_ref(), &[loc(&renamed)], &cancel).unwrap();
+    let existing = existing_at(fs.as_ref(), &items, &loc(&beta), &cancel).unwrap();
+    let move_plan = build_plan(&PlanRequest {
+        kind: OpKind::Move,
+        items,
+        target: Some(loc(&beta)),
+        existing,
+        policy: ConflictPolicy::Ask,
+        same_volume: true,
+        protected: Vec::new(),
+    });
+    run_local_plan(&factory, fs.as_ref(), &move_plan);
+    assert_eq!(
+        offer(&rename_hooks).unwrap().plan.kind,
+        OpKind::Move,
+        "plain move must be offered for Ctrl+Z even when default retention is enabled"
+    );
+
+    // 3. Record a completed Recycle (F8) of beta/note_two.txt in the journal.
+    let recycle = single_step_plan(
+        OpKind::Recycle,
+        Step::Recycle {
+            location: loc(&moved),
+        },
+    );
+    let mut recycle_log = factory(&recycle).unwrap();
+    recycle_log.step(0, StepOutcome::Done).unwrap();
+    recycle_log.finish(&JobOutcome::Done, fs.as_ref()).unwrap();
+    std::fs::remove_file(&moved).unwrap();
+
+    // 4. Ctrl+Z must NOT skip past Recycle to offer the stale Move or Rename in alpha.
+    assert!(
+        offer(&rename_hooks).is_none(),
+        "Ctrl+Z after Recycle must not fall back to stale Move or Rename"
+    );
+}
+
+#[test]
+fn non_undoable_cross_volume_move_after_rename_blocks_stale_rename_offer() {
+    let fs = FakeFs::new();
+    let journal = memory_journal();
+    let hooks = hooks(Some(Arc::clone(&journal)), None);
+    let rename_plan = plan(&fs, &[("a", "b")]);
+    journal_batch(&journal, &rename_plan, &fs);
+    assert!(offer(&hooks).is_some());
+
+    // Simulate a cross-volume move (CopyFile + RemoveFile) moving d/b -> other/b.
+    let cross_move = OperationPlan {
+        kind: OpKind::Move,
+        steps: vec![
+            Step::CopyFile {
+                source: fs.location("d/b"),
+                target: fs.location("other/b"),
+                size: 5,
+            },
+            Step::RemoveFile {
+                location: fs.location("d/b"),
+            },
+        ],
+        totals: Totals {
+            files: 1,
+            folders: 0,
+            bytes: 5,
+        },
+        conflicts: Vec::new(),
+        risks: Vec::new(),
+    };
+    journal_batch(&journal, &cross_move, &fs);
+
+    assert!(
+        offer(&hooks).is_none(),
+        "Ctrl+Z must not offer stale rename of d/b after a non-undoable move removed d/b"
+    );
+}

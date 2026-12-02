@@ -163,6 +163,7 @@ impl NavoWindow {
             }
         }
         self.dismiss_find_op();
+        self.find.book().update(cx, |book, _| book.stop_all());
         self.find.clear_window();
     }
 

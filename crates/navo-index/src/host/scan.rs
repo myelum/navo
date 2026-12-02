@@ -85,7 +85,10 @@ impl Worker {
         if result.outcome == Outcome::EntryLimit {
             self.error("index entry limit reached".into());
         }
-        if self.cancel.is_cancelled() || result.outcome != Outcome::Complete || incomplete {
+        if self.cancel.is_cancelled()
+            || result.outcome != Outcome::Complete
+            || result.progress.root_failed
+        {
             return;
         }
         let walked = result.table;
@@ -323,18 +326,13 @@ impl Worker {
         lookup: &mut BatchLookup,
         roots: Vec<Location>,
     ) -> Vec<Location> {
-        let mut distinct = Vec::new();
-        for root in roots {
-            if distinct.iter().any(|parent| contains(parent, &root)) {
-                continue;
-            }
-            distinct.retain(|child| !contains(&root, child));
-            distinct.push(root);
+        if table.is_empty() {
+            return Vec::new();
         }
-        let mut roots = Vec::new();
-        for root in distinct {
-            let Ok(Some(id)) = lookup.folder(table, &root) else {
-                return vec![self.options.root.clone()];
+        let mut resolved = Vec::new();
+        for root in dedup_roots(roots) {
+            let Some((ancestor, id)) = self.nearest_indexed_folder(table, lookup, root) else {
+                continue;
             };
             if table
                 .flags(id)
@@ -342,10 +340,44 @@ impl Worker {
             {
                 continue;
             }
-            roots.push(root);
+            resolved.push(ancestor);
         }
-        roots
+        dedup_roots(resolved)
     }
+
+    /// Climbs from `start` to the nearest ancestor folder already present in `table` (bounded by
+    /// `self.options.root`), so a change inside a new or ephemeral subtree rescans only that
+    /// ancestor instead of the entire indexed root.
+    fn nearest_indexed_folder(
+        &self,
+        table: &NameTable,
+        lookup: &mut BatchLookup,
+        start: Location,
+    ) -> Option<(Location, u32)> {
+        let mut current = start;
+        loop {
+            if let Ok(Some(id)) = lookup.folder(table, &current) {
+                return Some((current, id));
+            }
+            if current.same_place(&self.options.root) {
+                return None;
+            }
+            current = current.parent()?;
+        }
+    }
+}
+
+/// Keeps only the highest (most general) ancestor from `roots`.
+fn dedup_roots(roots: Vec<Location>) -> Vec<Location> {
+    let mut distinct = Vec::new();
+    for root in roots {
+        if distinct.iter().any(|parent| contains(parent, &root)) {
+            continue;
+        }
+        distinct.retain(|child| !contains(&root, child));
+        distinct.push(root);
+    }
+    distinct
 }
 
 /// Removes `id` from the table and from the batch's name maps.

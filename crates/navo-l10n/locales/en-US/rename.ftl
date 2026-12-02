@@ -147,6 +147,11 @@ undo-ask = Undo the rename of { $count ->
 } in { $folder }?
 undo-ask-label = Undo
 undo-ask-summary = Names go back as they were. Items that changed since are left as they are.
+undo-move-ask = Undo the move of { $count ->
+    [one] { $items } item
+   *[other] { $items } items
+} in { $folder }?
+undo-move-summary = Items go back to where they came from. Items that changed since are left as they are.
 undo-save-ask = Undo the save of { $count ->
     [one] { $count } file
    *[other] { $count } files

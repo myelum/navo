@@ -950,3 +950,89 @@ fn an_expired_lookup_rescans_the_folder_and_keeps_the_removal() {
         "the expired removal was not reconciled by a folder rescan"
     );
 }
+
+#[test]
+fn subfolder_access_denied_commits_walked_tree_and_does_not_loop_on_watch_events() {
+    let rig = Rig::new();
+    rig.fs.add_file("tree/ok/a.txt", 1);
+    rig.fs.add_file("tree/denied/secret.txt", 1);
+    for call in 1..=5 {
+        rig.fs.fault(
+            "tree/denied",
+            FakeOp::List,
+            call,
+            Fault::Fail(FsErrorKind::AccessDenied),
+        );
+    }
+    let host = rig.start();
+    let initial = built(&host);
+    assert!(
+        initial.entries >= 4,
+        "walked entries should be committed despite denied subfolder: {initial:?}"
+    );
+    let found = names(&host.table().read().unwrap());
+    assert!(found.contains("a.txt"), "{found:?}");
+    assert_eq!(rig.fs.calls("tree", FakeOp::List), 1);
+
+    let after = refresh(&host, || rig.fs.add_file("tree/ok/b.txt", 1));
+    assert!(
+        names(&host.table().read().unwrap()).contains("b.txt"),
+        "{after:?}"
+    );
+    assert_eq!(
+        rig.fs.calls("tree", FakeOp::List),
+        1,
+        "watch event in readable folder must not trigger full-root rescan loop"
+    );
+}
+
+#[test]
+fn watch_event_in_missing_nested_subfolder_rescans_nearest_ancestor_not_root() {
+    let rig = Rig::new();
+    rig.fs.add_file("tree/temp/existing.txt", 1);
+    rig.fs.add_file("tree/other/kept.txt", 1);
+    let host = rig.start();
+    built(&host);
+    assert_eq!(rig.fs.calls("tree", FakeOp::List), 1);
+
+    // Emit a single watch event for a deep nested file whose intermediate folders are not in the table.
+    let status = refresh(&host, || {
+        let fs_without_watch = rig.fs.clone();
+        fs_without_watch.add_file("tree/temp/ephemeral/deep/new.tmp", 1);
+        host.sender
+            .send(Message::Watch(WatchEvent::Changed(vec![
+                WatchChange::Created(ProviderPath::from_text("temp/ephemeral/deep/new.tmp")),
+            ])))
+            .unwrap();
+    });
+    assert!(status.errors.is_empty(), "{:?}", status.errors);
+    assert_eq!(
+        rig.fs.calls("tree", FakeOp::List),
+        1,
+        "missing nested subfolder must climb to tree/temp, not rescan the entire root"
+    );
+    assert_eq!(rig.fs.calls("tree/other", FakeOp::List), 1);
+    assert!(rig.fs.calls("tree/temp", FakeOp::List) >= 2);
+    assert!(names(&host.table().read().unwrap()).contains("new.tmp"));
+}
+
+#[test]
+fn queued_overflows_coalesce_into_one_root_scan() {
+    let rig = Rig::new();
+    rig.fs.add_file("tree/a.txt", 1);
+    let (gate, waiting, release) = rig.gate(true);
+    let host = rig.start_provider(gate);
+    waiting.recv_timeout(WAIT).unwrap();
+    for _ in 0..5 {
+        host.sender
+            .send(Message::Watch(WatchEvent::Overflow))
+            .unwrap();
+    }
+    release.send(()).unwrap();
+    built(&host);
+    assert_eq!(
+        rig.fs.calls("tree", FakeOp::List),
+        2,
+        "five queued overflows must coalesce into one rescan"
+    );
+}

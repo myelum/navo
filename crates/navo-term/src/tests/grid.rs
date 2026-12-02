@@ -299,6 +299,28 @@ fn clear_empties_scrollback_and_leaves_select_all_empty() {
     assert_eq!(snap.cursor.map(|c| (c.row, c.col)), Some((0, 0)));
 }
 
+#[test]
+fn exited_drops_reply_sender_so_writer_channel_closes() {
+    let grid = Grid::new(Size { cols: 40, rows: 4 }, 100, || {});
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+    grid.attach_reply(Arc::new(move |bytes| {
+        let _ = tx.try_send(bytes.to_vec());
+    }));
+    // Before exit, the reply closure keeps the channel connected.
+    assert!(matches!(
+        rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    grid.exited(Some(0));
+    assert!(
+        matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ),
+        "grid exit must drop the reply sender so the PTY writer thread and pipe handle close"
+    );
+}
+
 /// The lock handover test reads `/proc` to see the reader block, so it runs on Linux only.
 #[cfg(target_os = "linux")]
 mod handover {

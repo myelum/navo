@@ -143,10 +143,15 @@ impl Worker {
             self.error(format!("watching root: {}", error.message()));
         }
         self.scan();
+        let mut pending: Option<Message> = None;
         while !self.cancel.is_cancelled() {
-            match self.events.recv_timeout(POLL) {
+            let next = match pending.take() {
+                Some(message) => Ok(message),
+                None => self.events.recv_timeout(POLL),
+            };
+            match next {
                 Ok(Message::Stop) => break,
-                Ok(Message::Watch(event)) => self.update(event),
+                Ok(Message::Watch(event)) => pending = self.handle_watch_batch(event),
                 #[cfg(test)]
                 Ok(Message::Barrier(reply)) => {
                     self.save_due();
@@ -165,6 +170,37 @@ impl Worker {
             }
         }
         self.save();
+    }
+
+    fn handle_watch_batch(&mut self, first: WatchEvent) -> Option<Message> {
+        let mut overflow = false;
+        let mut changes = Vec::new();
+        let mut failed = Vec::new();
+        let mut push = |event: WatchEvent| match event {
+            WatchEvent::Overflow => overflow = true,
+            WatchEvent::Changed(batch) => changes.extend(batch),
+            WatchEvent::Failed(error) => failed.push(error),
+        };
+        push(first);
+        let mut control = None;
+        while let Ok(message) = self.events.try_recv() {
+            match message {
+                Message::Watch(event) => push(event),
+                other => {
+                    control = Some(other);
+                    break;
+                }
+            }
+        }
+        for error in failed {
+            self.update(WatchEvent::Failed(error));
+        }
+        if overflow {
+            self.scan();
+        } else if !changes.is_empty() {
+            self.update(WatchEvent::Changed(changes));
+        }
+        control
     }
 
     fn load(&mut self) {

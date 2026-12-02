@@ -9,7 +9,7 @@ mod retained;
 mod undoable;
 
 pub use evidence::StepEvidence;
-pub use newest_undo::{UndoKinds, Undoable};
+pub use newest_undo::{LaterJob, UndoKinds, Undoable};
 pub use prune::{PruneLimits, VacuumOnce};
 pub use undoable::FinishedJob;
 

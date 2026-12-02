@@ -78,7 +78,14 @@ pub(super) fn factory(
             ceiling: ceiling.clone(),
             ..job
         });
+        let plain_rename_move = plan.kind == OpKind::Move
+            && overwritten_targets(plan).next().is_none()
+            && plan
+                .steps
+                .iter()
+                .all(|step| matches!(step, navo_core::Step::Rename { .. }));
         let mut log = if matches!(plan.kind, OpKind::Copy | OpKind::Move | OpKind::Save)
+            && !plain_rename_move
             && let Some(policy) = settings.overwrite_policy()
         {
             let plan = navo_core::retention::RetainedWritePlan::new(plan.clone(), policy)

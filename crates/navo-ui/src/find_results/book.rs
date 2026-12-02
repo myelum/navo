@@ -199,6 +199,13 @@ impl FindBook {
         }
     }
 
+    /// Cancels every running search tab and releases its folder interning index.
+    pub fn stop_all(&mut self) {
+        for tab in &mut self.tabs {
+            tab.stop();
+        }
+    }
+
     /// Trims stored hit lines in every open tab to at most `keep` lines per file.
     pub fn trim_all(&mut self, keep: usize) {
         for tab in &mut self.tabs {

@@ -404,6 +404,10 @@ impl TerminalDrawer {
 
     /// Shuts down every open session cleanly without blocking the UI thread.
     pub fn shutdown_all(&mut self, cx: &mut App) {
+        self.copy_task = None;
+        self.resize_task = None;
+        self.toast_task = None;
+        self.find.close();
         for entry in self.sessions.drain(..) {
             entry.entity.update(cx, |session, _| session.shutdown());
         }
@@ -496,9 +500,13 @@ impl TerminalDrawer {
             return;
         }
         let removed = self.sessions.remove(index);
+        self.copy_task = None;
+        self.resize_task = None;
         removed.entity.update(cx, |session, _| session.shutdown());
         if self.sessions.is_empty() {
             self.active = 0;
+            self.toast_task = None;
+            self.find.close();
             let on_empty = Rc::clone(&self.on_empty);
             on_empty(window, cx);
             cx.notify();

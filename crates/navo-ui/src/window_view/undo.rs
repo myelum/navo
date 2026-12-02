@@ -83,6 +83,20 @@ pub(super) fn ask_props(props: ConfirmProps, offer: &UndoOffer) -> ConfirmProps 
             ..props
         };
     }
+    if offer.plan.kind == OpKind::Move {
+        return ConfirmProps {
+            title: t!(
+                "undo-move-ask",
+                count = count,
+                items = format::bytes(count),
+                folder = folder_of(offer)
+            )
+            .into(),
+            confirm_label: tr("undo-ask-label").into(),
+            summary: tr("undo-move-summary").into(),
+            ..props
+        };
+    }
     ConfirmProps {
         title: t!(
             "undo-ask",

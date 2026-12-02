@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use navo_core::OperationPlan;
 use navo_core::retention::{
-    COPY_RETAINED_KIND, MOVE_RETAINED_KIND, RETAINED_DELETE_KIND, SAVE_RETAINED_KIND,
+    COPY_RETAINED_KIND, MOVE_RETAINED_KIND, RETAINED_DELETE_KIND, RetainedWritePlan,
+    SAVE_RETAINED_KIND,
 };
-use navo_store::{FinishedJob, JobId, StepState, UndoKinds, Undoable};
+use navo_core::{Location, OperationPlan, Step};
+use navo_store::{FinishedJob, JobId, JobJournal, LaterJob, StepState, UndoKinds, Undoable};
 use navo_ui::browser::{NamedPreset, RenameHooks, RenamePresetList, UndoKind, UndoOffer};
 
 use crate::files::{SharedDb, lock as lock_db, now_ms};
@@ -80,6 +81,10 @@ fn no_database() -> String {
 }
 
 fn offer(journal: &SharedJournal) -> Result<Option<UndoOffer>, String> {
+    offer_locked(&jobs::lock(journal))
+}
+
+pub(crate) fn offer_locked(journal: &JobJournal) -> Result<Option<UndoOffer>, String> {
     let rename = newest_rename(journal)?;
     let save = newest_save(journal)?;
     let newest = match (rename, save) {
@@ -92,18 +97,24 @@ fn offer(journal: &SharedJournal) -> Result<Option<UndoOffer>, String> {
         }
         (rename, save) => rename.or(save),
     };
-    Ok(newest)
+    let Some(candidate) = newest else {
+        return Ok(None);
+    };
+    if !candidate.restore_pending && is_superseded(journal, &candidate)? {
+        return Ok(None);
+    }
+    Ok(Some(candidate))
 }
 
 /// Offers the newest undoable rename, move or retained job.
-fn newest_rename(journal: &SharedJournal) -> Result<Option<UndoOffer>, String> {
+fn newest_rename(journal: &JobJournal) -> Result<Option<UndoOffer>, String> {
     let kinds = UndoKinds {
         rename: KIND,
         moves: MOVE_KIND,
         retained: &RETAINED,
         now_ms: now_ms(),
     };
-    let newest = jobs::lock(journal)
+    let newest = journal
         .newest_undoable(kinds)
         .map_err(|error| error.to_string())?;
     match newest {
@@ -121,20 +132,106 @@ fn newest_rename(journal: &SharedJournal) -> Result<Option<UndoOffer>, String> {
 }
 
 /// Offers the newest finished compare Save job that still has an old file to restore.
-fn newest_save(journal: &SharedJournal) -> Result<Option<UndoOffer>, String> {
+fn newest_save(journal: &JobJournal) -> Result<Option<UndoOffer>, String> {
     let kinds = UndoKinds {
         rename: "save",
         moves: "save",
         retained: &[],
         now_ms: now_ms(),
     };
-    match jobs::lock(journal)
+    match journal
         .newest_undoable(kinds)
         .map_err(|error| error.to_string())?
     {
         Some(Undoable::Rename(job)) => decode(&job).map(Some),
         Some(Undoable::Retained { .. }) | None => Ok(None),
     }
+}
+
+/// Returns true when a newer finished non-undoable job supersedes `offer`:
+/// - Any newer non-undoable deletion (`recycle` or `delete`) acts as an undo barrier so `Ctrl+Z`
+///   never silently skips past a delete to undo an earlier rename or move.
+/// - Any other newer finished job whose mutated paths overlap `offer`'s targets invalidates it.
+fn is_superseded(journal: &JobJournal, offer: &UndoOffer) -> Result<bool, String> {
+    let job_id = i64::try_from(offer.job).map_err(|error| error.to_string())?;
+    let later = journal
+        .jobs_after(offer.created_at, JobId(job_id))
+        .map_err(|error| error.to_string())?;
+    if later.is_empty() {
+        return Ok(false);
+    }
+    let targets = offer_targets(offer);
+    for job in &later {
+        if matches!(job.kind.as_str(), "recycle" | "delete") {
+            return Ok(true);
+        }
+        if !targets.is_empty() && touches_any_target(job, &targets) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn offer_targets(offer: &UndoOffer) -> Vec<&Location> {
+    offer
+        .done
+        .iter()
+        .filter_map(|&seq| {
+            usize::try_from(seq)
+                .ok()
+                .and_then(|i| offer.plan.steps.get(i))
+        })
+        .filter_map(|step| match step {
+            Step::Rename { target, .. } | Step::WriteFile { target, .. } => Some(target),
+            _ => None,
+        })
+        .collect()
+}
+
+fn touches_any_target(job: &LaterJob, targets: &[&Location]) -> bool {
+    let Some(plan) = decode_plan(&job.plan) else {
+        return false;
+    };
+    plan.steps.iter().any(|step| {
+        step_paths(step)
+            .into_iter()
+            .any(|path| overlaps_any(path, targets))
+    })
+}
+
+fn decode_plan(bytes: &[u8]) -> Option<OperationPlan> {
+    serde_json::from_slice::<OperationPlan>(bytes)
+        .ok()
+        .or_else(|| {
+            serde_json::from_slice::<RetainedWritePlan>(bytes)
+                .ok()
+                .map(|retained| retained.plan().clone())
+        })
+}
+
+fn step_paths(step: &Step) -> Vec<&Location> {
+    match step {
+        Step::CopyFile { source, target, .. } | Step::Rename { source, target } => {
+            vec![source, target]
+        }
+        Step::MakeFolder { target } | Step::MakeLink { at: target, .. } => vec![target],
+        Step::WriteFile { target, .. } => vec![target],
+        Step::Recycle { location }
+        | Step::RemoveFile { location }
+        | Step::RemoveLink { location }
+        | Step::RemoveFolder { location } => vec![location],
+    }
+}
+
+fn overlaps_any(path: &Location, targets: &[&Location]) -> bool {
+    targets
+        .iter()
+        .any(|target| contains_place(path, target) || contains_place(target, path))
+}
+
+fn contains_place(parent: &Location, child: &Location) -> bool {
+    std::iter::successors(Some(child.clone()), Location::parent)
+        .any(|level| level.same_place(parent))
 }
 
 fn retire_job(journal: &SharedJournal, offer: &UndoOffer) -> Result<(), String> {

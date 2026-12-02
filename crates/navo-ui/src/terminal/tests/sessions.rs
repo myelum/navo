@@ -529,7 +529,6 @@ fn closing_last_session_hides_drawer_and_restores_pane_focus(cx: &mut TestAppCon
         .unwrap()
     );
 }
-
 #[gpui_kit::test]
 fn exited_long_shell_tab_keeps_status_and_close_inside_tab_bounds(cx: &mut TestAppContext) {
     let detected = vec![shell(
@@ -580,4 +579,54 @@ fn exited_long_shell_tab_keeps_status_and_close_inside_tab_bounds(cx: &mut TestA
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn shutdown_detaches_reply_sender_and_clears_scrollback_buffers(cx: &mut TestAppContext) {
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4);
+    let session = cx.new(|cx| {
+        TerminalSession::with_backend(
+            "Fake",
+            Size { cols: 40, rows: 4 },
+            100,
+            move |sink| {
+                sink.attach_reply(Arc::new(move |bytes| {
+                    let _ = tx.try_send(bytes.to_vec());
+                }));
+                let (backend, handle) = navo_term::FakeBackend::new(sink);
+                for i in 0..12 {
+                    handle.emit(format!("line-{i}\r\n").as_bytes());
+                }
+                Box::new(backend)
+            },
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    assert!(
+        session.read_with(cx, |s, _| s.grid_metrics().history) > 0,
+        "setup should populate scrollback"
+    );
+    assert!(matches!(
+        rx.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+
+    session.update(cx, |s, _| s.shutdown());
+    assert!(
+        matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ),
+        "shutdown must drop the grid reply sender immediately"
+    );
+    assert_eq!(
+        session.read_with(cx, |s, _| s.grid_metrics().history),
+        0,
+        "shutdown must release scrollback history"
+    );
+    assert!(
+        session.read_with(cx, |s, _| s.snapshot().rows.is_empty()),
+        "shutdown must clear the cached render snapshot"
+    );
 }

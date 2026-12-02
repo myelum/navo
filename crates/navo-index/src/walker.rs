@@ -23,6 +23,8 @@ pub struct Progress {
     pub entries: usize,
     pub skipped: usize,
     pub depth_limited: usize,
+    /// True when listing the walk root itself failed (as distinct from a skipped subfolder).
+    pub root_failed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,7 @@ pub fn walk(
         active: 0,
         skipped: 0,
         depth_limited: 0,
+        root_failed: false,
         outcome: None,
         error: None,
         last_report: None,
@@ -99,6 +102,7 @@ struct State<F> {
     active: usize,
     skipped: usize,
     depth_limited: usize,
+    root_failed: bool,
     outcome: Option<Outcome>,
     error: Option<TableError>,
     last_report: Option<Progress>,
@@ -171,7 +175,7 @@ impl<F: FnMut(&NameTable, Progress)> State<F> {
             return Ok(());
         }
         let id = self.table.push(folder.id, &name, flags(entry))?;
-        if entry.kind == EntryKind::Folder {
+        if entry.kind == EntryKind::Folder && !entry.attributes.link_to_folder {
             let depth = folder.depth + 1;
             if depth == MAX_DEPTH {
                 self.depth_limited += 1;
@@ -202,6 +206,7 @@ impl<F: FnMut(&NameTable, Progress)> State<F> {
             entries: self.table.len(),
             skipped: self.skipped,
             depth_limited: self.depth_limited,
+            root_failed: self.root_failed,
         }
     }
 
@@ -230,7 +235,10 @@ impl<F: FnMut(&NameTable, Progress) + Send> Shared<F> {
                 Err(error) if error.kind == FsErrorKind::Cancelled => {
                     state.outcome = Some(Outcome::Cancelled);
                 }
-                Err(_) => state.skipped += 1,
+                Err(_) => {
+                    state.skipped += 1;
+                    state.root_failed |= folder.depth == 0;
+                }
                 Ok(()) => {}
             }
             self.wake.notify_all();

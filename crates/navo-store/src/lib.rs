@@ -32,8 +32,8 @@ pub use drafts::{
     DraftRecord, DraftSaveOutcome, DraftStore, DraftSummary, MAX_DRAFT_BYTES,
 };
 pub use journal::{
-    FinishedJob, JobId, JobJournal, JobState, JournalError, JournalStep, PruneLimits, StepEvidence,
-    StepState, UndoKinds, Undoable, UnfinishedJob, VacuumOnce,
+    FinishedJob, JobId, JobJournal, JobState, JournalError, JournalStep, LaterJob, PruneLimits,
+    StepEvidence, StepState, UndoKinds, Undoable, UnfinishedJob, VacuumOnce,
 };
 pub use keymap_file::{KeymapEdit, KeymapFile, KeymapFileError, patch_keymap};
 pub use recovery::{

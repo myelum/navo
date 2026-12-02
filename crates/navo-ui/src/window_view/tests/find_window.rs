@@ -484,7 +484,6 @@ fn user_close_activates_navo_persists_and_trims(cx: &mut TestAppContext) {
         });
     });
 }
-
 #[test]
 fn find_window_options_set_localized_non_empty_title() {
     let options = find_window_options(None, gpui_kit::WindowBounds::default());
@@ -497,4 +496,49 @@ fn find_window_options_set_localized_non_empty_title() {
     assert_eq!(title.as_ref(), navo_l10n::t!("find-title-empty"));
     assert!(!title.is_empty());
     assert!(titlebar.appears_transparent);
+}
+
+#[gpui_kit::test]
+fn user_close_stops_running_find_tabs_and_drops_worker_channels(cx: &mut TestAppContext) {
+    let rig = rig(cx, false, false);
+    rig.open_find(cx);
+    let find = rig.find_window(cx).expect("find window handle");
+    let tab_id = rig.add_tab(cx, "running-query");
+    let (tx, rx) = std::sync::mpsc::sync_channel(4);
+    rig.view.update(cx, |view, cx| {
+        view.find.book().update(cx, |book, _| {
+            let tab = book.tab_mut(tab_id).expect("tab");
+            tab.run = Some(crate::find_results::run::FindRun::from_receiver(rx));
+        });
+    });
+    assert!(rig.view.read_with(cx, |view, cx| {
+        view.find
+            .book()
+            .read(cx)
+            .tab(tab_id)
+            .expect("tab")
+            .is_running()
+    }));
+
+    assert!(VisualTestContext::from_window(find, cx).simulate_close());
+    cx.run_until_parked();
+
+    assert!(
+        !rig.view.read_with(cx, |view, cx| {
+            view.find
+                .book()
+                .read(cx)
+                .tab(tab_id)
+                .expect("tab")
+                .is_running()
+        }),
+        "closing the floating find window must cancel and drop running search tabs"
+    );
+    assert!(
+        tx.try_send(crate::find_results::run::RunEvent::Done(Ok(
+            FindProgress::default()
+        )))
+        .is_err(),
+        "dropping FindRun must disconnect the worker channel immediately"
+    );
 }

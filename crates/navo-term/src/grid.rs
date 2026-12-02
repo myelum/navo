@@ -508,6 +508,19 @@ impl Grid {
     /// Clears the visible screen, scrollback history, and any selection, resetting the cursor
     /// via `Handler::goto(0, 0)` so wrap flags clear properly.
     pub fn clear(&self) {
+        self.clear_buffers();
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        self.mark_dirty();
+    }
+
+    /// Detaches the PTY reply sender and empties screen/scrollback buffers on session teardown
+    /// without waking the UI, so the writer thread and ConPTY pipe handle close immediately.
+    pub fn detach(&self) {
+        *self.events.reply.lock() = None;
+        self.clear_buffers();
+    }
+
+    fn clear_buffers(&self) {
         let mut state = self.lock();
         state.term.selection = None;
         state.term.clear_screen(ClearMode::All);
@@ -515,9 +528,6 @@ impl Grid {
         state.term.goto(0, 0);
         let State { term, origin, .. } = &mut *state;
         origin.invalidate(term);
-        drop(state);
-        self.revision.fetch_add(1, Ordering::AcqRel);
-        self.mark_dirty();
     }
 
     /// Clears the dirty flag and reads the visible rows at `viewport`. Damage is taken: the
@@ -567,6 +577,7 @@ impl Sink for Grid {
     }
 
     fn exited(&self, code: Option<u32>) {
+        *self.events.reply.lock() = None;
         self.lock().exit = Some(code);
         self.mark_dirty();
     }
