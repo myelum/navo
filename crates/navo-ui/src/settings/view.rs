@@ -1,19 +1,16 @@
-//! Row, control and status-line rendering for the settings sheet.
+//! Settings page list assembly, section/group headings, status lines, and shared `Look` state.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{Entity, HighlightStyle, Role, ScrollHandle, StyledText};
+use gpui_kit::{Entity, Role, ScrollHandle};
 
-use super::controls::{self, Picks};
-use super::dropdown;
-use super::fields::{Control, FIELDS, Field, FieldSpec, Look as ChoiceLook, Section};
+use super::fields::{FIELDS, Field, Section};
 use super::find::{Filter, Line, lines};
-use super::git_page::{self, GitPage};
+use super::git_page::GitPage;
 use super::index_page;
-use super::inspector;
-use super::nested;
+use super::inspector::{self, Layout};
 use super::row_state;
 use super::search_page::{self, SearchPage};
-use super::values::{Value, Values};
+use super::values::Values;
 use super::{Handler, SheetEvent};
 use crate::commands::{CommandSpec, Keymap};
 use crate::prelude::*;
@@ -23,12 +20,8 @@ use crate::shortcuts;
 use crate::tokens::Theme;
 use crate::window_view::UpdateView;
 
-/// Height of a setting row in px (README `SET_ROW`).
-const ROW: f32 = 36.;
-/// The label asks for this much (px).
-const LABEL_BASIS: f32 = 150.;
-/// The label shrinks to this width (px) with an ellipsis before the row runs out of room.
-const LABEL_MIN: f32 = 112.;
+pub(super) use super::rows::{row, row_frame, row_label, spoken};
+
 const NO_MATCH: &str = "No setting matches";
 pub(super) const DIMMED: f32 = 0.45;
 
@@ -54,6 +47,7 @@ pub(super) struct Look<'a> {
     pub automotive_restart_needed: bool,
     pub confirming_terminal_off: bool,
     pub menus: &'a [(Field, Entity<PopupMenu>)],
+    pub layout: Layout,
 }
 
 /// False for a row whose controlling setting is off, or the update check on a copy that
@@ -86,7 +80,7 @@ pub(super) fn send_on_click<E: StatefulInteractiveElement>(
     element.on_click(move |_, window, cx| send(&event, window, cx))
 }
 
-fn select_on_click<E: StatefulInteractiveElement>(
+pub(super) fn select_on_click<E: StatefulInteractiveElement>(
     element: E,
     send: Option<&Handler>,
     row: usize,
@@ -121,227 +115,6 @@ pub(super) fn notice_line(t: &Theme, message: SharedString) -> impl IntoElement 
         .text_size(t.typography.small)
         .text_color(t.colors.muted)
         .child(message)
-}
-
-pub(super) fn spoken(spec: &FieldSpec, value: &Value) -> SharedString {
-    match (spec.control, value) {
-        (Control::Choices(options, _), Value::Pick(at)) => options
-            .get(*at)
-            .map_or_else(SharedString::default, |option| option.text()),
-        (_, Value::Flag(on)) => navo_l10n::tr(if *on {
-            "settings-value-on"
-        } else {
-            "settings-value-off"
-        })
-        .into(),
-        (_, Value::Text(text)) => text.clone(),
-        (_, Value::Number(number)) => number.to_string().into(),
-        _ => SharedString::default(),
-    }
-}
-
-/// The row's control. Picture choices show segments (or the colour theme's name) here; their
-/// pictures and the Git tool list live in the inspector.
-fn control(look: &Look, spec: &FieldSpec, cx: &App) -> Option<AnyElement> {
-    let t = look.theme;
-    let value = look.values.get(spec.field);
-    let send = look.send.as_ref();
-    match (spec.control, value) {
-        (
-            Control::Choices(options, ChoiceLook::ColorPictures | ChoiceLook::TerminalSchemes),
-            Value::Pick(at),
-        ) => {
-            let name = options.get(*at).map(super::fields::Choice::text);
-            Some(quiet_value(t, name.unwrap_or_default()))
-        }
-        (Control::Choices(options, _), Value::Pick(at)) => {
-            let picks = Picks {
-                t,
-                field: spec.field,
-                options,
-                at: *at,
-                send,
-            };
-            if let Some(menu) = look.menu(spec.field) {
-                Some(dropdown::dropdown(
-                    &picks,
-                    menu,
-                    look.is_enabled(spec.field),
-                    cx,
-                ))
-            } else {
-                Some(controls::segments(&picks).into_any_element())
-            }
-        }
-        (Control::Toggle, Value::Flag(on)) => {
-            let send = send.filter(|_| look.is_enabled(spec.field));
-            Some(controls::toggle(t, *on, send, spec.field))
-        }
-        (Control::Text | Control::Number, value) => {
-            let send = send.filter(|_| look.is_enabled(spec.field));
-            Some(controls::value_box(
-                t,
-                spec.field,
-                &spoken(spec, value),
-                send,
-            ))
-        }
-        (Control::Tool, _) => {
-            let current = look.values.git_tool();
-            let name = look
-                .git
-                .options(current)
-                .into_iter()
-                .find(|tool| tool.id == current);
-            Some(quiet_value(
-                t,
-                name.map(|tool| tool.label).unwrap_or_default().into(),
-            ))
-        }
-        _ => None,
-    }
-}
-
-/// A value shown as muted text; it changes with the arrows or in the inspector.
-fn quiet_value(t: &Theme, text: SharedString) -> AnyElement {
-    div()
-        .flex_none()
-        .whitespace_nowrap()
-        .text_size(t.typography.small)
-        .text_color(t.colors.muted)
-        .child(text)
-        .into_any_element()
-}
-
-fn command_problem(look: &Look, field: Field) -> Option<AnyElement> {
-    let problem = look
-        .git
-        .problem
-        .as_ref()
-        .filter(|_| field == Field::GitToolCommand)?;
-    Some(git_page::problem_note(look.theme, problem))
-}
-
-/// Draws a setting label, highlighting matching Find words when the filter is active.
-fn row_label(t: &Theme, filter: &Filter, text: SharedString) -> AnyElement {
-    if filter.is_empty() {
-        return text.into_any_element();
-    }
-    let found = HighlightStyle {
-        color: Some(t.colors.accent_text),
-        font_weight: Some(FontWeight::MEDIUM),
-        ..HighlightStyle::default()
-    };
-    let runs: Vec<_> = filter
-        .hits(&text)
-        .into_iter()
-        .map(|range| (range, found))
-        .collect();
-    StyledText::new(text)
-        .with_highlights(runs)
-        .into_any_element()
-}
-
-/// One line: the changed dot, the label and the control. On a narrow list the label shrinks
-/// with an ellipsis; the control keeps its width and never wraps.
-fn line(look: &Look, content_look: &Look, (index, spec): (usize, &FieldSpec), cx: &App) -> Div {
-    let t = look.theme;
-    let label = div()
-        .id(("settings-label", index))
-        .test_support()
-        .flex_grow(1.)
-        .flex_shrink(1.)
-        .flex_basis(px(LABEL_BASIS))
-        .min_w(px(LABEL_MIN))
-        .truncate()
-        .child(row_label(content_look.theme, look.filter, spec.label()));
-    div()
-        .flex()
-        .items_center()
-        .gap_x(t.spacing.xl)
-        .child(row_state::gutter(
-            t,
-            index,
-            look.values.is_changed(spec.field),
-        ))
-        .child(label)
-        .children(
-            (!look.filter.is_empty() && spec.field.is_advanced())
-                .then(|| super::fold::advanced_tag(content_look.theme, index)),
-        )
-        .children(control(content_look, spec, cx).map(|control| div().flex_none().child(control)))
-}
-
-/// A setting row: one 36 px line, plus a red note under it while its value is refused.
-pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyElement {
-    let t = look.theme;
-    let is_current = index == look.row;
-    let theme = t.selected_content(is_current);
-    let content_look = Look {
-        theme: &theme,
-        send: look.send.clone(),
-        ..*look
-    };
-    let value = look.values.get(spec.field);
-    let notes: Vec<AnyElement> = row_state::notes(
-        t,
-        spec.field,
-        (look.summon_key_taken, look.clipboard_key_taken),
-    )
-    .chain(command_problem(look, spec.field))
-    .chain(row_state::module_notes(
-        content_look.theme,
-        index,
-        spec,
-        row_state::ModuleNoteState {
-            automotive_restart_needed: look.automotive_restart_needed,
-            confirming_terminal_off: look.confirming_terminal_off,
-        },
-        look.send.as_ref(),
-    ))
-    .collect();
-    let row = row_frame(t, is_current)
-        .id(("settings-row", index))
-        .role(Role::ListItem)
-        .aria_label(spec.label())
-        .aria_value(spoken(spec, value))
-        .aria_selected(is_current)
-        .test_support()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .when(!look.is_enabled(spec.field), |row| row.opacity(DIMMED))
-        .child(line(look, &content_look, (index, spec), cx))
-        .children(under_line(t, notes));
-    let is_nested = spec.field.is_nested() && look.filter.is_empty();
-    let row = nested::indented(t, row, is_nested);
-    select_on_click(row, look.send.as_ref(), index).into_any_element()
-}
-
-/// The 36 px frame a setting row and a fold row share: the accent ring and fill while
-/// current, a hover tint otherwise.
-pub(super) fn row_frame(t: &Theme, is_current: bool) -> Div {
-    div()
-        .flex_none()
-        .min_h(px(ROW))
-        .pr(t.spacing.md)
-        .rounded(t.radii.md)
-        .border_1()
-        .border_color(t.colors.accent.opacity(if is_current { 1. } else { 0. }))
-        .when(is_current, |row| {
-            row.bg(t.colors.selection).text_color(t.colors.on_selection)
-        })
-        .when(!is_current, |row| row.hover(|row| row.bg(t.colors.hover)))
-}
-
-/// The red notes under a row's line, indented past the gutter; none when `notes` is empty.
-fn under_line(t: &Theme, notes: Vec<AnyElement>) -> Option<Div> {
-    (!notes.is_empty()).then(|| {
-        div()
-            .pl(px(row_state::GUTTER) + t.spacing.xl)
-            .pb(t.spacing.sm)
-            .children(notes)
-    })
 }
 
 fn group_heading(t: &Theme, label: &'static str) -> AnyElement {
@@ -428,6 +201,24 @@ fn shortcut_line(look: &Look, rows: &[shortcuts::Row], spec: CommandSpec) -> Any
     send_on_click(line, look.send.as_ref(), SheetEvent::Shortcut(spec.name)).into_any_element()
 }
 
+fn push_row(
+    rows: &mut Vec<AnyElement>,
+    look: &Look,
+    index: usize,
+    inline: &mut Option<AnyElement>,
+    cx: &App,
+) {
+    let Some(spec) = FIELDS.get(index) else {
+        return;
+    };
+    rows.push(row(look, index, spec, cx));
+    if index == look.row
+        && let Some(card) = inline.take()
+    {
+        rows.push(card);
+    }
+}
+
 pub(super) fn content(
     look: &Look,
     section: Section,
@@ -445,28 +236,37 @@ pub(super) fn content(
     } else {
         Vec::new()
     };
-    let mut rows: Vec<AnyElement> = shown_lines
-        .into_iter()
-        .flat_map(|line| match line {
-            Line::Section(section) => vec![section_heading(t, section)],
-            Line::Group(label) => vec![group_heading(t, label)],
-            Line::Row(index) => FIELDS
-                .get(index)
-                .map(|spec| row(look, index, spec, cx))
-                .into_iter()
-                .collect(),
-            Line::Fold(fold) => vec![super::fold::fold_line(look, fold)],
-            Line::Progress => index_page::progress_block(t, look.index, send),
-            Line::Service => search_page::service_block(t, *look.page, send),
-            Line::History => search_page::history_block(t, *look.page, send),
-            Line::Shortcut(spec) => vec![shortcut_line(look, &shortcut_rows, spec)],
-        })
-        .collect();
+    let mut inline_inspector = (look.layout == Layout::Narrow)
+        .then(|| inspector::details(look).map(|inner| inspector::inline_frame(t, inner)))
+        .flatten();
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for line in shown_lines {
+        match line {
+            Line::Section(section) => rows.push(section_heading(t, section)),
+            Line::Group(label) => rows.push(group_heading(t, label)),
+            Line::Row(index) => push_row(&mut rows, look, index, &mut inline_inspector, cx),
+            Line::Fold(fold) => {
+                rows.push(super::fold::fold_line(look, fold));
+                if fold == look.row
+                    && let Some(card) = inline_inspector.take()
+                {
+                    rows.push(card);
+                }
+            }
+            Line::Progress => rows.extend(index_page::progress_block(t, look.index, send)),
+            Line::Service => rows.extend(search_page::service_block(t, *look.page, send)),
+            Line::History => rows.extend(search_page::history_block(t, *look.page, send)),
+            Line::Shortcut(spec) => rows.push(shortcut_line(look, &shortcut_rows, spec)),
+        }
+    }
     if is_page_shown(look, section, Section::Help) {
         rows.extend(super::help_page::render(look, cx));
     }
     if is_page_shown(look, section, Section::Diagnostics) {
         rows.extend(super::diagnostics_page::render(look));
+    }
+    if let Some(card) = inline_inspector.take() {
+        rows.push(card);
     }
     if rows.is_empty() {
         rows.push(no_match(t));
@@ -486,8 +286,11 @@ pub(super) fn content(
         .when_some(scroll, |list, scroll| list.track_scroll(scroll))
         .children(rows);
     inspector::Split {
+        layout: look.layout,
         rows: list.into_any_element(),
-        inspector: inspector::details(look),
+        inspector: (look.layout != Layout::Narrow)
+            .then(|| inspector::details(look))
+            .flatten(),
     }
 }
 

@@ -27,8 +27,10 @@ mod nav;
 mod nested;
 mod page_keys;
 mod pages;
+mod picker;
 mod rollback_section;
 mod row_state;
+mod rows;
 mod search_fields;
 mod search_page;
 mod steps;
@@ -411,6 +413,8 @@ impl RenderOnce for SettingsBody {
             self.filter = self.filter.changed_only(false);
         }
         let section = section_of(self.row);
+        let layout = inspector::Layout::for_width(window.viewport_size().width);
+        let picker_menu = picker::state(window, cx);
         let menus =
             dropdown::visible_menus(&self.filter, section, self.shortcuts.is_some(), window, cx);
         let keys = register(div().key_context(CONTEXT), &self, &menus);
@@ -436,6 +440,7 @@ impl RenderOnce for SettingsBody {
             automotive_restart_needed: self.automotive_restart_needed,
             confirming_terminal_off: self.confirming_terminal_off,
             menus: &menus,
+            layout,
         };
         let shown = self.shortcuts.is_none().then_some(section);
         let notice = shown
@@ -444,7 +449,13 @@ impl RenderOnce for SettingsBody {
         let footer = shown.map(|_| row_state::footer(&t, &self.values));
         let content =
             keyboard_page::content(&look, section, self.shortcuts, self.scroll.as_ref(), cx);
-        let nav = nav::NavState::new(shown, window);
+        let is_narrow = layout == inspector::Layout::Narrow;
+        let navigation = if is_narrow {
+            picker::picker(&look, shown, &picker_menu, cx)
+        } else {
+            let nav = nav::NavState::new(shown, window);
+            nav::nav(&look, &nav).into_any_element()
+        };
         let keyed = keys
             .id("settings-body")
             .role(Role::Group)
@@ -452,12 +463,13 @@ impl RenderOnce for SettingsBody {
             .test_support()
             .when_some(self.focus.as_ref(), |root, focus| root.track_focus(focus))
             .flex()
+            .when(is_narrow, |root| root.flex_col())
             .flex_1()
             .min_h_0()
             .min_w_0()
             .tab_group()
             .tab_index(2)
-            .child(nav::nav(&look, &nav))
+            .child(navigation)
             .child(
                 column()
                     .children(self.error.map(|message| view::error_line(&t, message)))

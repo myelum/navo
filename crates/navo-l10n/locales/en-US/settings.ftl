@@ -424,6 +424,7 @@ settings-changed-chip = { $count ->
    *[other] { $count } changed
 }
 settings-title = Settings
+settings-pages = Pages
 settings-window-minimise = Minimise
 settings-hint-move = Move
 settings-hint-change = Change

@@ -3,13 +3,12 @@
 //! under the rows.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{RenderOnce, Role, canvas};
+use gpui_kit::{RenderOnce, Role};
 
 use super::controls::{self, Picks};
 use super::fields::{Control, Field, FieldSpec, Look as ChoiceLook};
 use super::fold;
 use super::git_page;
-use super::nav::NAV_WIDTH;
 use super::row_state;
 use super::terminal_preview::{self, TerminalPreview};
 use super::values::{Value, Values};
@@ -21,17 +20,41 @@ use crate::tokens::{self, Theme};
 
 /// Inspector width in px beside the rows (README `SET_INSP_W`).
 pub(super) const WIDTH: f32 = 300.;
-/// Dialog margins (2 × 24 px) and the nav: what a window loses before the rows.
-const GUESS_TAKEN: f32 = 48. + NAV_WIDTH;
-/// Rows plus inspector narrower than this (px) stack the inspector under the rows: a
-/// 960 px window (README "Inspector") once the margins and the nav are taken off.
-const STACK_BELOW: f32 = 960. - GUESS_TAKEN;
+/// Viewport narrower than this (px) switches to the narrow layout: page picker, wrapping rows,
+/// and inline inspector under the focused row.
+const NARROW_BELOW: f32 = 640.;
+/// Viewport narrower than this (px) stacks the inspector under the list; at or above it sits
+/// side-by-side.
+const STACK_BELOW: f32 = 960.;
 /// Share of the body height the stacked inspector may take.
 const STACKED_SHARE: f32 = 0.34;
 /// Width of the Now / Default label column (px).
 const LABEL_W: f32 = 56.;
 /// Gap between a value and its mark, or a button and its key cap (px).
 const NEAR: f32 = 6.;
+
+/// Responsive Settings layout mode measured from the Settings window's real viewport width.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Layout {
+    /// `< 640 px`: page picker replaces the nav sidebar, rows wrap labels, inspector is inline.
+    Narrow,
+    /// `640..960 px`: nav sidebar stays, inspector stacks below the list.
+    Stacked,
+    /// `>= 960 px`: nav sidebar stays, inspector sits beside the list.
+    Wide,
+}
+
+impl Layout {
+    pub(super) fn for_width(width: Pixels) -> Self {
+        if width < px(NARROW_BELOW) {
+            Self::Narrow
+        } else if width < px(STACK_BELOW) {
+            Self::Stacked
+        } else {
+            Self::Wide
+        }
+    }
+}
 
 /// The inspector body for the focused row: the selected storage store, the setting's
 /// details, the settings inside a fold row (Find empty), or `None` for a row the filter hides.
@@ -64,34 +87,23 @@ fn focused(look: &Look) -> Option<(usize, &'static FieldSpec)> {
         .map(|spec| (look.row, spec))
 }
 
-/// The rows and the inspector, side by side or stacked by the measured width of both.
+/// The rows and the inspector, side by side (`Wide`), stacked (`Stacked`), or rows-only when
+/// the inspector renders inline inside the list (`Narrow`).
 #[derive(IntoElement)]
 pub(super) struct Split {
+    pub layout: Layout,
     pub rows: AnyElement,
     pub inspector: Option<AnyElement>,
 }
 
 impl RenderOnce for Split {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens::current(cx).clone();
-        let width = window.use_keyed_state("settings-split", cx, |window, _| {
-            window.viewport_size().width - px(GUESS_TAKEN)
-        });
-        let is_stacked = *width.read(cx) < px(STACK_BELOW);
-        let measure = canvas(
-            move |bounds, window, cx| {
-                let now = bounds.size.width;
-                let flips = (now < px(STACK_BELOW)) != is_stacked;
-                width.update(cx, |width, _| *width = now);
-                if flips {
-                    window.refresh();
-                }
-            },
-            |_, (), _, _| {},
-        )
-        .absolute()
-        .size_full();
-        let inspector = self.inspector.map(|inner| frame(&t, is_stacked, inner));
+        let is_stacked = self.layout == Layout::Stacked;
+        let inspector = (self.layout != Layout::Narrow)
+            .then_some(self.inspector)
+            .flatten()
+            .map(|inner| frame(&t, is_stacked, inner));
         div()
             .relative()
             .flex()
@@ -99,10 +111,31 @@ impl RenderOnce for Split {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .child(measure)
             .child(self.rows)
             .children(inspector)
     }
+}
+
+/// Inline inspector card rendered directly underneath the focused row in narrow mode.
+pub(super) fn inline_frame(t: &Theme, inner: AnyElement) -> AnyElement {
+    div()
+        .id("settings-inspector")
+        .role(Role::Region)
+        .aria_label(navo_l10n::tr("settings-inspector-region"))
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w_full()
+        .min_w_0()
+        .mt(t.spacing.xs)
+        .mb(t.spacing.sm)
+        .rounded(t.radii.md)
+        .border_1()
+        .border_color(t.colors.line)
+        .bg(t.surfaces.sheet)
+        .child(inner)
+        .into_any_element()
 }
 
 /// The inspector's scrolling frame: a 300 px column beside the rows, or a band under them.
