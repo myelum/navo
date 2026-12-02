@@ -21,15 +21,18 @@ const KINDS: [Kind; 6] = [
     Kind::Fill,
 ];
 
-pub(in crate::window_view::viewer) type SpanText<'a> = &'a dyn Fn(u64, u64) -> String;
+/// Formatter turning an address/length pair into a display span string.
+pub type SpanText<'a> = &'a dyn Fn(u64, u64) -> String;
 
+/// Fraction of a memory region occupied by one item.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::window_view::viewer) struct Share {
+pub struct Share {
     pub fraction: f64,
     pub estimated: bool,
 }
 
-pub(in crate::window_view::viewer) fn share_of(
+/// Computes the share of `regions` occupied by `(address, size)` or `estimate`.
+pub fn share_of(
     regions: &[std::sync::Arc<Region>],
     (address, size): (u64, u64),
     estimate: Option<u64>,
@@ -48,7 +51,8 @@ pub(in crate::window_view::viewer) fn share_of(
     })
 }
 
-pub(in crate::window_view::viewer) fn share_head(t: &Theme) -> Div {
+/// Renders the Share column header cell.
+pub fn share_head(t: &Theme) -> Div {
     div()
         .flex()
         .flex_none()
@@ -71,7 +75,8 @@ fn share_text(share: Share) -> String {
     }
 }
 
-pub(in crate::window_view::viewer) fn share_cell(t: &Theme, share: Option<Share>) -> Div {
+/// Renders the inline bar and percentage cell for a row's memory share.
+pub fn share_cell(t: &Theme, share: Option<Share>) -> Div {
     let text = share.map_or_else(String::new, share_text);
     let bar = div()
         .w(px(28.))
@@ -199,18 +204,16 @@ fn group_facts(t: &Theme, group: &Group) -> Vec<AnyElement> {
         .collect()
 }
 
-pub(in crate::window_view::viewer) struct Picked<'a> {
+/// Context for rendering inspector facts about a picked block or group.
+pub struct Picked<'a> {
     pub model: &'a RichModel,
     pub pick: Pick,
     pub name: String,
     pub name_id: &'static str,
 }
 
-pub(in crate::window_view::viewer) fn pick_facts(
-    t: &Theme,
-    picked: Picked<'_>,
-    span: SpanText<'_>,
-) -> Option<Vec<AnyElement>> {
+/// Builds inspector fact rows for a picked memory block or treemap group.
+pub fn pick_facts(t: &Theme, picked: Picked<'_>, span: SpanText<'_>) -> Option<Vec<AnyElement>> {
     let Picked {
         model,
         pick,

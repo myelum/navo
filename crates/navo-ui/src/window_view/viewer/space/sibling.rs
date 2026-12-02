@@ -53,15 +53,17 @@ impl Partner {
     }
 }
 
+/// Non-fatal issue encountered while probing a sibling build artifact.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::window_view::viewer) enum SiblingProblem {
+pub enum SiblingProblem {
     TooLarge { name: String, limit: u64 },
     NotRecognised { name: String },
     Unreadable { name: String },
 }
 
+/// File names of sibling artifacts located beside the opened binary or map.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(in crate::window_view::viewer) struct SiblingNames {
+pub struct SiblingNames {
     pub mdf: Option<String>,
     pub map: Option<String>,
     pub elf: Option<String>,
@@ -69,8 +71,9 @@ pub(in crate::window_view::viewer) struct SiblingNames {
     pub only_map: bool,
 }
 
+/// Loaded sibling MDF/MAP/ELF artifacts paired with the opened file.
 #[derive(Debug, Clone, Default)]
-pub(in crate::window_view::viewer) struct Siblings {
+pub struct Siblings {
     pub mdf: Option<Mdf>,
     pub map: Option<Arc<MapModel>>,
     pub elf: Option<Arc<Elf>>,
@@ -78,8 +81,9 @@ pub(in crate::window_view::viewer) struct Siblings {
     pub problems: Vec<SiblingProblem>,
 }
 
+/// Folder and file-stem identity used to discover sibling build artifacts.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::window_view::viewer) struct Stem {
+pub struct Stem {
     folder: Location,
     stem: String,
     extension: String,
@@ -87,7 +91,8 @@ pub(in crate::window_view::viewer) struct Stem {
 }
 
 impl Stem {
-    pub(in crate::window_view::viewer) fn with_elf(self) -> Self {
+    /// Includes a sibling `.elf` lookup alongside `.mdf` and `.map`.
+    pub fn with_elf(self) -> Self {
         Self {
             wants_elf: true,
             ..self
@@ -95,7 +100,8 @@ impl Stem {
     }
 }
 
-pub(in crate::window_view::viewer) fn stem_of(location: &Location) -> Option<Stem> {
+/// Extracts a sibling lookup [`Stem`] from `location`, if it has a parent folder and file name.
+pub fn stem_of(location: &Location) -> Option<Stem> {
     let folder = location.parent()?;
     let name = location.name()?.to_text();
     let (stem, extension) = match name.rsplit_once('.') {
@@ -110,7 +116,8 @@ pub(in crate::window_view::viewer) fn stem_of(location: &Location) -> Option<Ste
     })
 }
 
-pub(in crate::window_view::viewer) fn start_siblings<V: 'static>(
+/// Spawns a background job loading sibling artifacts for `stem` and delivering them to `apply`.
+pub fn start_siblings<V: 'static>(
     host: &Host,
     stem: Option<Stem>,
     cx: &mut Context<V>,

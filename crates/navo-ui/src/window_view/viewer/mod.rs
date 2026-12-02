@@ -1,6 +1,6 @@
 mod acts;
 mod archive;
-mod background;
+pub(in crate::window_view) mod background;
 mod body;
 mod cancel;
 mod description;
@@ -13,7 +13,7 @@ mod footprint;
 mod guide;
 mod image;
 mod keys;
-mod keys_bar;
+pub(in crate::window_view) mod keys_bar;
 mod kinds;
 mod language;
 mod lister;
@@ -29,10 +29,10 @@ mod outline;
 mod paged;
 pub(in crate::window_view) mod parts;
 mod pdf;
-mod rich_header;
+pub(in crate::window_view) mod rich_header;
 mod save_as;
-mod search;
-mod space;
+pub(in crate::window_view) mod search;
+pub(in crate::window_view) mod space;
 mod status_line;
 mod swap;
 mod syntax;
@@ -62,21 +62,19 @@ pub(in crate::window_view) use footprint::{PREVIEW_BODY, VIEWER_DOCUMENTS, hold 
 pub use image::{ExifEntry, IMAGE_LIMIT, ImageView, Picture, decode_image};
 pub use keys::bind_keys;
 pub(in crate::window_view) use keys::{
-    ActualSize, ChooseEncoding, ChooseLanguage, ClearMarks, CloseViewer, CopyColourHex,
-    CopyColourOklch, CopyColourRgb, CopyFilePath, CopyImage, CopyPathLine, EditFile, FindAll,
-    FindNext, FindOnEnter, FindPrevious, FindSelection, FitImage, FocusPreview, LeavePreview,
-    LeftDrawer, ListClose, ListerHex, ListerRich, ListerText, Mark1, Mark2, Mark3, Mark4, Mark5,
+    ActualSize, BackspaceKey, ChooseEncoding, ChooseLanguage, ClearMarks, CloseViewer,
+    CopyColourHex, CopyColourOklch, CopyColourRgb, CopyFilePath, CopyImage, CopyPathLine, EditFile,
+    FindAll, FindNext, FindPrevious, FindSelection, FitImage, FocusPreview, KeepViewDefault,
+    LeavePreview, ListClose, ListerHex, ListerRich, ListerText, Mark1, Mark2, Mark3, Mark4, Mark5,
     Mark6, Mark7, Mark8, MatchCase, NewerSearch, NextBookmark, NextFile, OlderSearch, OpenFind,
-    OpenGoTo, OpenReplace, PreviousBookmark, PreviousFile, ReplaceAll, RightDrawer, SaveFile,
-    ShowHex, ShowLineEnds, ShowMenu, ShowRich, ShowText, SpaceKey, ToggleBookmark, ToggleCharts,
+    OpenReplace, PreviousBookmark, PreviousFile, ReplaceAll, ResetView, SaveFile, ShowHex,
+    ShowLineEnds, ShowMenu, ShowRich, ShowText, SpaceKey, ToggleBookmark, ToggleCharts,
     ToggleEyedropper, ToggleFollow, ToggleInfo, ToggleLineNumbers, ToggleMemoryStrip,
-    ToggleOpensInspector, TogglePreview, ToggleRegex, ToggleRowBars, ToggleSvgSource,
-    ToggleUsageBars, ToggleWhoUses, ViewMenu, ZoomIn, ZoomOut,
+    ToggleOpensInspector, TogglePreview, ToggleRegex, ToggleRowBars, ToggleSoftWrap,
+    ToggleSvgSource, ToggleUsageBars, ToggleWhoUses, ViewMenu, ZoomIn, ZoomOut,
 };
-pub(in crate::window_view) use keys::{
-    Back, BackspaceKey, KeepViewDefault, ResetView, ToggleSoftWrap,
-};
-pub use kinds::{Declined, EDIT_LIMIT, Kind, Kinds, Load, Loaded, Slot, Sniff, ViewerKind};
+pub use keys::{Back, FindOnEnter, LeftDrawer, OpenGoTo, RightDrawer};
+pub use kinds::{Declined, EDIT_LIMIT, Kind, Kinds, Load, Loaded, Slot, Sniff, ViewerKind, named};
 pub use lsp::{
     DiagnosticsSink, LspDiagnostic, LspHover, LspLocation, LspOpen, LspPosition, LspRange,
     LspSession, LspSeverity, OpenLsp, no_lsp,
@@ -86,7 +84,7 @@ pub use paged::{PagedKind, PagedView};
 pub use pdf::{OpenPdf, PdfLook, PdfPages, PdfStart, PdfView};
 pub use save_as::{LineEnding, SaveAs};
 pub use search::memory::MemoryLink;
-pub(in crate::window_view) use shared_actions::*;
+pub use shared_actions::*;
 use sidewise_ui::window_view::viewer::shared_actions;
 pub use space::{FileBytes, FileBytesBar, FilePart, Legend, RegionHead, UsageBar, UsageLine};
 pub use space::{
@@ -103,7 +101,8 @@ use open::Opening;
 pub(super) use open::{Opened, Picked, Request, Turn, sniff_and_load};
 use syntax::LanguageChoice;
 
-pub(in crate::window_view) const CONTEXT: &str = "Viewer";
+/// GPUI key context active while any file viewer is open.
+pub const CONTEXT: &str = "Viewer";
 
 #[cfg(test)]
 pub(in crate::window_view) fn paged_top(body: &dyn ViewerBody, cx: &App) -> Option<u64> {

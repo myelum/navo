@@ -1,4 +1,4 @@
-pub(in crate::window_view::viewer) mod bar;
+pub(in crate::window_view) mod bar;
 pub(in crate::window_view::viewer) mod count;
 pub(in crate::window_view::viewer) mod crlf;
 pub(in crate::window_view::viewer) mod find_all;

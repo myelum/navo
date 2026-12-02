@@ -19,15 +19,16 @@ pub(in crate::window_view::viewer) const LIST_KEYS: [Key; 3] = [
     ("Enter", "Go there"),
     ("Esc", "Close list"),
 ];
-pub(in crate::window_view::viewer) const GO_TO_KEYS: [Key; 2] =
-    [("Enter", "Go there"), ("Esc", "Close")];
+/// Key hints shown while a viewer go-to bar is focused.
+pub const GO_TO_KEYS: [Key; 2] = [("Enter", "Go there"), ("Esc", "Close")];
 pub(in crate::window_view::viewer) const MARK_KEYS: [Key; 3] = [
     ("Ctrl+1…8", "Mark"),
     ("Ctrl+F2", "Bookmark"),
     ("F2", "Next bookmark"),
 ];
 
-pub(in crate::window_view::viewer) struct BarLook<'a> {
+/// Props for [`bar_row`], rendering an inline viewer search or go-to bar.
+pub struct BarLook<'a> {
     pub id: &'static str,
     pub input_id: &'static str,
     pub error_id: &'static str,
@@ -58,7 +59,8 @@ fn small(t: &Theme, color: Hsla) -> Div {
 /// The least width, in pixels, the search field shrinks to in a narrow header.
 const MIN_INPUT: f32 = 48.;
 
-pub(in crate::window_view::viewer) fn bar_row(
+/// Renders an inline search or go-to input row for a viewer header.
+pub fn bar_row(
     t: &Theme,
     look: BarLook<'_>,
     on_case: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,

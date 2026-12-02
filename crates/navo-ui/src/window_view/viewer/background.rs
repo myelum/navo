@@ -18,22 +18,26 @@ impl Drop for Cancel {
     }
 }
 
-pub(super) struct Job {
+/// Handle to a background viewer job; cancels its worker flag on drop.
+pub struct Job {
     _cancel: Cancel,
     _task: Task<()>,
 }
 
-pub(super) struct Throttle {
+/// Rate limiter for progress updates posted from background viewer jobs.
+pub struct Throttle {
     last: Option<Instant>,
     every: Duration,
 }
 
 impl Throttle {
-    pub(super) fn new(every: Duration) -> Self {
+    /// Creates a throttle allowing at most one callback per `every` interval.
+    pub fn new(every: Duration) -> Self {
         Self { last: None, every }
     }
 
-    pub(super) fn when_due(&mut self, action: impl FnOnce()) {
+    /// Runs `action` if at least `every` has elapsed since the previous call.
+    pub fn when_due(&mut self, action: impl FnOnce()) {
         if self.last.is_none_or(|last| last.elapsed() >= self.every) {
             self.last = Some(Instant::now());
             action();
@@ -41,7 +45,8 @@ impl Throttle {
     }
 }
 
-pub(super) fn spawn_job<V: 'static, M: Send + 'static>(
+/// Spawns cancellable background work that streams messages onto view `V`.
+pub fn spawn_job<V: 'static, M: Send + 'static>(
     cx: &mut Context<V>,
     work: impl FnOnce(&AtomicBool, &dyn Fn(M)) + Send + 'static,
     apply: impl Fn(&mut V, M, &mut Context<V>) + 'static,
@@ -71,7 +76,8 @@ pub(super) fn spawn_job<V: 'static, M: Send + 'static>(
     }
 }
 
-pub(super) fn ranged(
+/// Captures a ranged byte-reader closure bound to `location`.
+pub fn ranged(
     hooks: &FileHooks,
     location: &Location,
 ) -> impl FnMut(u64, usize) -> Result<Vec<u8>, String> + Send + 'static {
@@ -79,7 +85,8 @@ pub(super) fn ranged(
     move |offset, len| range(&location, offset, len)
 }
 
-pub(super) struct Ranged<F> {
+/// `Read + Seek` adapter over a ranged byte-reader closure.
+pub struct Ranged<F> {
     pub read: F,
     pub at: u64,
     pub len: u64,

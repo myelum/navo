@@ -6,12 +6,12 @@ use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
 
 /// The hint for `command` in `context` as the keymap shows it, or `None` when it has no key.
-pub(super) fn hint(cx: &App, command: &str, context: &str, label: &'static str) -> Option<Key> {
+pub fn hint(cx: &App, command: &str, context: &str, label: &'static str) -> Option<Key> {
     shown(cx, command, context).map(|key| (interned(key), label))
 }
 
 /// The hints of `(command, context, label)` rows that have a key.
-pub(super) fn hints(cx: &App, rows: &[(&str, &str, &'static str)]) -> Vec<Key> {
+pub fn hints(cx: &App, rows: &[(&str, &str, &'static str)]) -> Vec<Key> {
     rows.iter()
         .filter_map(|(command, context, label)| hint(cx, command, context, label))
         .collect()

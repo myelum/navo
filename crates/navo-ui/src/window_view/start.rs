@@ -32,6 +32,7 @@ pub fn run(mut options: StartOptions, display_scale: DisplayScale, hooks: RunHoo
         }
         let _ = crate::init(options.mode, cx);
         bind_app_keys(cx);
+        options.kinds.bind_keys(cx);
         cx.set_global(DisplayScales(display_scale));
         let window_options = WindowOptions {
             app_id: Some(navo_core::brand::SLUG.into()),

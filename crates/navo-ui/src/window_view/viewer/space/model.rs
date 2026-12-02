@@ -14,14 +14,16 @@ use super::treemap::{TreemapGroup, TreemapPart};
 
 const SHOWN_PARTS: usize = 14;
 
+/// Grouping preferences when assembling a [`RichModel`].
 #[derive(Default)]
-pub(in crate::window_view::viewer) struct GroupingOptions {
+pub struct GroupingOptions {
     pub grouping: Option<Grouping>,
     pub modules: Arc<[String]>,
 }
 
+/// Assembled memory-space model backing strip, bar, and treemap panels.
 #[derive(Clone)]
-pub(in crate::window_view::viewer) struct RichModel {
+pub struct RichModel {
     pub regions: Vec<Arc<Region>>,
     pub outside: u64,
     pub owners: Arc<Owners>,
@@ -152,7 +154,8 @@ pub(super) fn assemble(
     }
 }
 
-pub(in crate::window_view::viewer) fn build_model(
+/// Builds a [`RichModel`] for an ELF binary and its optional sibling artifacts.
+pub fn build_model(
     elf: &Elf,
     lines: Option<&Lines>,
     siblings: &Siblings,
@@ -179,7 +182,8 @@ pub(in crate::window_view::viewer) fn build_model(
     model
 }
 
-pub(in crate::window_view::viewer) fn build_map_model(
+/// Builds a [`RichModel`] for a linker map and its optional sibling artifacts.
+pub fn build_map_model(
     map: &MapModel,
     siblings: &Siblings,
     (name, options): (&str, GroupingOptions),

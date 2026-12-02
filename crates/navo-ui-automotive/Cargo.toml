@@ -1,0 +1,19 @@
+# Optional in-process automotive and embedded viewers module for Navo.
+[package]
+name = "navo-ui-automotive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+navo-ui = { path = "../navo-ui" }
+
+[dev-dependencies]
+gpui-kit = { version = "=0.9.1", features = ["test-support"] }
+navo-fs = { path = "../navo-fs" }
+navo-ui = { path = "../navo-ui", features = ["test-support"] }
+
+[lints]
+workspace = true

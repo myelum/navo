@@ -267,6 +267,7 @@ pub(super) fn open_unsettled(
         gpui_kit::init(cx);
         tokens::apply(Mode::Light, cx);
         super::bind_app_keys(cx);
+        options.kinds.bind_keys(cx);
         let window_options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: Point::default(),

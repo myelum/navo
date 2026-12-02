@@ -37,6 +37,8 @@ pub mod syntax_rules;
 pub mod terminal;
 pub mod window_view;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use window_view::test_support;
 #[cfg(test)]
 mod syntax_lexer_tests;
 #[cfg(test)]
@@ -53,10 +55,12 @@ pub use gpui_kit::{
     ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, px, relative, size,
 };
+pub use sidewise_kit::format;
 pub use sidewise_kit::title_bar::{BrandMark, HeaderSearch, NavoTitleBar, window_options};
 pub use sidewise_kit::{Assets, UiError, application, init};
-pub(crate) use sidewise_kit::{assets, dialog_focus, format, host_os};
+pub(crate) use sidewise_kit::{assets, dialog_focus, host_os};
 pub use sidewise_kit::{
     confirm_dialog, context_menu, kit_probe, languages, prelude, title_bar, tokens,
 };
 pub use sidewise_ui::{compare_diff, compare_keys, compare_list, compare_visible, list_actions};
+pub use window_view::viewer_sdk;

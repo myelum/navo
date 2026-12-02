@@ -37,19 +37,22 @@ gpui_kit::actions!(
     ]
 );
 
+/// Which sub-pane of the rich memory layout currently holds keyboard focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(in crate::window_view::viewer) enum Part {
+pub enum Part {
     #[default]
     Table,
     Strip(usize),
     Treemap,
 }
 
-pub(in crate::window_view::viewer) fn bind_keys(cx: &mut App) {
+/// Binds the `space_view` action namespace into GPUI's keymap.
+pub fn bind_keys(cx: &mut App) {
     crate::commands::bind_namespace(cx, "space_view");
 }
 
-pub(in crate::window_view::viewer) fn host_context(name: &'static str) -> KeyContext {
+/// Builds a GPUI key context combining the host viewer context with `Space`.
+pub fn host_context(name: &'static str) -> KeyContext {
     let mut context = KeyContext::default();
     context.add(name);
     context.add(CONTEXT);
@@ -57,11 +60,12 @@ pub(in crate::window_view::viewer) fn host_context(name: &'static str) -> KeyCon
 }
 
 /// The "Parts" hint with the key bound to `space.next_part`, or `None` without one.
-pub(in crate::window_view::viewer) fn next_part(cx: &App) -> Option<Key> {
+pub fn next_part(cx: &App) -> Option<Key> {
     hint(cx, "space.next_part", CONTEXT, "Parts")
 }
 
-pub(in crate::window_view::viewer) fn part_keys(rich: &RichSpace, cx: &App) -> Option<Vec<Key>> {
+/// Returns context-specific key hints when focus is inside a strip or treemap.
+pub fn part_keys(rich: &RichSpace, cx: &App) -> Option<Vec<Key>> {
     match rich.part {
         Part::Table => None,
         Part::Strip(at) => {
@@ -346,10 +350,8 @@ fn toggle_scale<V: RichHost>(view: &mut V, window: &Window, cx: &mut Context<V>)
     cx.notify();
 }
 
-pub(in crate::window_view::viewer) fn space_keys<V: RichHost>(
-    root: Stateful<Div>,
-    cx: &mut Context<V>,
-) -> Stateful<Div> {
+/// Attaches the shared `space_view` keyboard action handlers to `root`.
+pub fn space_keys<V: RichHost>(root: Stateful<Div>, cx: &mut Context<V>) -> Stateful<Div> {
     root.on_action(cx.listener(|view, _: &NextPart, window, cx| move_part(view, false, window, cx)))
         .on_action(
             cx.listener(|view, _: &PreviousPart, window, cx| move_part(view, true, window, cx)),

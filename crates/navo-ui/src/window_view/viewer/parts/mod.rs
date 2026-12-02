@@ -152,22 +152,25 @@ const AUTOMOTIVE_FAMILY: &[Part] = &[
     },
 ];
 
-pub(in crate::window_view) const AUTOMOTIVE: PartSet = PartSet {
+/// View part set for automotive memory-image viewers.
+pub const AUTOMOTIVE: PartSet = PartSet {
     preset: Some(Field::AutomotivePreset),
     parts: AUTOMOTIVE_PARTS,
     family: AUTOMOTIVE_FAMILY,
     right_drawer: None,
 };
 
-pub(in crate::window_view) const AUTOMOTIVE_LAYOUT: PartSet = PartSet {
+/// View part set for automotive layout viewers (linker map and ELF).
+pub const AUTOMOTIVE_LAYOUT: PartSet = PartSet {
     preset: Some(Field::AutomotivePreset),
     parts: LAYOUT_PARTS,
     family: AUTOMOTIVE_FAMILY,
     right_drawer: None,
 };
 
+/// Resolved boolean flags for the automotive memory layout parts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(in crate::window_view) struct LayoutParts {
+pub struct LayoutParts {
     pub strip: bool,
     pub bars: bool,
     pub who: bool,
@@ -186,7 +189,8 @@ impl LayoutParts {
     }
 }
 
-pub(in crate::window_view) const AUTOMOTIVE_TABLE: PartSet = PartSet {
+/// View part set for automotive table viewers (CAN trace and MDF).
+pub const AUTOMOTIVE_TABLE: PartSet = PartSet {
     preset: Some(Field::AutomotivePreset),
     parts: &[Part {
         field: Field::AutomotiveInspector,
@@ -196,7 +200,8 @@ pub(in crate::window_view) const AUTOMOTIVE_TABLE: PartSet = PartSet {
     right_drawer: None,
 };
 
-pub(in crate::window_view) const AUTOMOTIVE_OUTLINE: PartSet = PartSet {
+/// View part set for automotive outline viewers (DBC and A2L).
+pub const AUTOMOTIVE_OUTLINE: PartSet = PartSet {
     preset: Some(Field::AutomotivePreset),
     parts: &[Part {
         field: Field::AutomotiveInspector,

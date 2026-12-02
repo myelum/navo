@@ -52,7 +52,7 @@ pub(crate) use keys::{
 pub use note::NoteFn;
 pub use parts::ListParts;
 pub use right_button::RightButton;
-pub(crate) use row::filter_bar;
+pub use row::filter_bar;
 pub use sort::{SortBy, SortKey};
 pub use widths::UserWidths;
 
@@ -337,7 +337,8 @@ impl ListContext {
     }
 }
 
-pub(crate) fn typed_char(keystroke: &Keystroke) -> Option<char> {
+/// Extracts a printable, non-whitespace character from a plain or AltGr keystroke.
+pub fn typed_char(keystroke: &Keystroke) -> Option<char> {
     let modifiers = &keystroke.modifiers;
     let alt_gr = modifiers.control && modifiers.alt;
     let command = modifiers.control || modifiers.alt;

@@ -39,7 +39,7 @@ impl Lane {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn is_pending(&self) -> bool {
         self.pending != 0
     }

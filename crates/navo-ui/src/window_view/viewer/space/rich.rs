@@ -17,15 +17,15 @@ const TILE_STEP: f32 = 8.;
 
 type SizedTiles = ((u32, u32), Rc<[Tile]>);
 
+/// Selected item inside a rich memory view (strip block or treemap group).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::window_view::viewer) enum Pick {
+pub enum Pick {
     Block { region: usize, block: usize },
     Group(u32),
 }
 
-pub(in crate::window_view::viewer) trait RichHost:
-    'static + Sized
-{
+/// Host viewer interface implemented by views that embed [`RichSpace`].
+pub trait RichHost: 'static + Sized {
     fn rich(&mut self) -> &mut RichSpace;
     fn space_layout(&self) -> Option<LayoutParts>;
     fn table_focus(&self) -> FocusHandle;
@@ -39,7 +39,8 @@ pub(in crate::window_view::viewer) trait RichHost:
     }
 }
 
-pub(in crate::window_view::viewer) struct RichSpace {
+/// Interactive state for the shared memory-space panels inside a host viewer.
+pub struct RichSpace {
     pub model: Option<Arc<RichModel>>,
     pub strips: Vec<Entity<MemoryStrip>>,
     pub mode: ScaleMode,

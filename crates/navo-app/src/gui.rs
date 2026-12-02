@@ -239,7 +239,10 @@ pub(crate) fn open(mut launch: Launch) {
             editor: editor::hooks(|name| std::env::var(name).ok()),
             search,
             files: services.files,
-            kinds: navo_ui::window_view::Kinds::builtin(),
+            kinds: navo_ui_automotive::register(
+                navo_ui::window_view::Kinds::builtin(),
+                settings.values.automotive_module_on(),
+            ),
             drives: drives::hooks(),
             app_menu: app_menu::hooks(
                 std::env::current_exe().ok().as_deref(),

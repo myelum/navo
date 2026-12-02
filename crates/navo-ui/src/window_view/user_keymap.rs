@@ -143,6 +143,7 @@ impl NavoWindow {
             return;
         }
         rebind_app_keys(keymap, cx);
+        self.kinds.bind_keys(cx);
         #[cfg(test)]
         {
             self.keymap.applies += 1;

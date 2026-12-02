@@ -2,11 +2,8 @@ use navo_automotive::space::{GroupBy, Grouping, Origin, group};
 
 use super::model::RichModel;
 
-pub(in crate::window_view::viewer) fn regrouped(
-    model: &RichModel,
-    origin: Origin<'_>,
-    wanted: Grouping,
-) -> RichModel {
+/// Returns a copy of `model` regrouped by `grouping`.
+pub fn regrouped(model: &RichModel, origin: Origin<'_>, wanted: Grouping) -> RichModel {
     let grouping = if model.usable[wanted as usize] {
         wanted
     } else {

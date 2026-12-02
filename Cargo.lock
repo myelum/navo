@@ -6811,6 +6811,7 @@ dependencies = [
  "navo-store",
  "navo-structured",
  "navo-ui",
+ "navo-ui-automotive",
  "navo-update",
  "raw-window-handle",
  "rusqlite",
@@ -7282,6 +7283,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "navo-ui-automotive"
+version = "0.9.6"
+dependencies = [
+ "gpui-kit",
+ "navo-fs",
+ "navo-ui",
+]
+
+[[package]]
 name = "navo-ui-gallery"
 version = "0.9.6"
 dependencies = [
@@ -7294,6 +7304,7 @@ dependencies = [
  "navo-pdf",
  "navo-term",
  "navo-ui",
+ "navo-ui-automotive",
 ]
 
 [[package]]

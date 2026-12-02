@@ -14,7 +14,8 @@ pub(crate) fn key_bindings(keymap: &Keymap, cx: &App, namespace: Option<&str>) -
     )
 }
 
-pub(crate) fn bind_namespace(cx: &mut App, namespace: &str) {
+/// Binds every built-in keybinding in `namespace` not overridden by a user keymap entry.
+pub fn bind_namespace(cx: &mut App, namespace: &str) {
     let keymap = active(cx);
     let bindings = bindings_where(cx, keymap, with_shifted_digit_aliases, |bind| {
         is_in(bind, Some(namespace)) && !keymap.is_user(bind.spec.name, &bind.context)

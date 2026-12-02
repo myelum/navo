@@ -387,7 +387,8 @@ pub(super) fn cells(look: &RowLook, zones: (Stateful<Div>, Div)) -> Div {
         })
 }
 
-pub(crate) fn filter_bar(t: &Theme, text: SharedString, shown: usize) -> impl IntoElement {
+/// Renders the inline type-to-filter status bar with the active query and match count.
+pub fn filter_bar(t: &Theme, text: SharedString, shown: usize) -> impl IntoElement {
     let c = &t.colors;
     let count = crate::format::count(u64::try_from(shown).unwrap_or(u64::MAX), "item", "items");
     let spoken: SharedString = format!("Filter {text}, {count}").into();

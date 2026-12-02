@@ -103,6 +103,7 @@ fn main() -> ExitCode {
         navo_ui::kit_keys::bind_context_menu(cx);
         navo_ui::pane_chrome::bind_keys(cx);
         navo_ui::window_view::bind_viewer_keys(cx);
+        navo_ui_automotive::bind_keys(cx);
         let opened = navo_ui::open_window(window_options(cx), cx, |window, cx| {
             cx.new(|cx| Gallery::new(Mode::Light, window, cx))
         });

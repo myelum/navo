@@ -53,6 +53,7 @@ navo-shell = { path = "../navo-shell" }
 navo-store = { path = "../navo-store" }
 navo-structured = { path = "../navo-structured" }
 navo-ui = { path = "../navo-ui" }
+navo-ui-automotive = { path = "../navo-ui-automotive" }
 sidewise-host = { path = "../sidewise-host" }
 navo-update = { path = "../navo-update" }
 serde = { version = "1.0.229", features = ["derive"] }

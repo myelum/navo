@@ -13,14 +13,27 @@ pub fn open<V: Render>(
     open_sized(cx, px(800.), build)
 }
 
-#[allow(
-    clippy::expect_used,
-    reason = "test-support helper; a missing test window must fail loudly"
-)]
+/// Opens a headless test window at `width` × 600 px wrapping a `Render` view.
 pub fn open_sized<V: Render>(
     cx: &mut TestAppContext,
     width: Pixels,
     build: impl FnOnce(&mut Window, &mut App) -> V,
+) -> (AnyWindowHandle, Entity<V>) {
+    open_entity_sized(cx, width, |window, cx| {
+        let view = build(window, cx);
+        cx.new(|_| view)
+    })
+}
+
+/// Opens a headless test window at `width` × 600 px from a custom root entity builder.
+#[allow(
+    clippy::expect_used,
+    reason = "test-support helper; a missing test window must fail loudly"
+)]
+pub fn open_entity_sized<V: Render>(
+    cx: &mut TestAppContext,
+    width: Pixels,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
 ) -> (AnyWindowHandle, Entity<V>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -32,10 +45,6 @@ pub fn open_sized<V: Render>(
             })),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            let view = build(window, cx);
-            cx.new(|_| view)
-        })
-        .expect("open test window")
+        gpui_kit::open_window(options, cx, build).expect("open test window")
     })
 }

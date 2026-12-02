@@ -5,7 +5,8 @@ use crate::format;
 use crate::prelude::*;
 use crate::tokens::Theme;
 
-pub(super) struct HeaderParts {
+/// Fields rendered by [`header`] at the top of a rich viewer body.
+pub struct HeaderParts {
     pub title: SharedString,
     pub mode: SharedString,
     pub len: u64,
@@ -28,7 +29,8 @@ fn mode(t: &Theme, label: SharedString) -> impl IntoElement {
         .child(label)
 }
 
-pub(super) fn header(t: &Theme, parts: HeaderParts) -> Div {
+/// Renders the standard top bar for a rich viewer body.
+pub fn header(t: &Theme, parts: HeaderParts) -> Div {
     div()
         .flex()
         .flex_none()

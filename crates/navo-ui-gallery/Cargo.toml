@@ -15,6 +15,7 @@ navo-fs = { path = "../navo-fs" }
 navo-pdf = { path = "../navo-pdf" }
 navo-term = { path = "../navo-term" }
 navo-ui = { path = "../navo-ui" }
+navo-ui-automotive = { path = "../navo-ui-automotive" }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.9.1", features = ["test-support"] }

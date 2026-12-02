@@ -93,6 +93,7 @@ mod update_hooks;
 mod user_commands;
 mod user_keymap;
 mod viewer;
+pub mod viewer_sdk;
 mod visits;
 mod waiting;
 mod watches;
@@ -402,6 +403,9 @@ impl NavoWindow {
         cx.notify();
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 #[cfg(test)]
 pub(crate) mod tests;

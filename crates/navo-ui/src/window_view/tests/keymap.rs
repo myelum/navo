@@ -163,3 +163,62 @@ fn the_delete_for_good_warning_follows_its_key(cx: &mut TestAppContext) {
     assert_eq!(labels[6], "F7 Delete for good");
     assert_ne!(labels[7], "F8 Delete for good");
 }
+
+struct CountingKind(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl crate::window_view::ViewerKind for CountingKind {
+    fn id(&self) -> &'static str {
+        "counting-test"
+    }
+
+    fn name(&self) -> &'static str {
+        "Counting"
+    }
+
+    fn slot(&self) -> crate::window_view::Slot {
+        crate::window_view::Slot::Rich
+    }
+
+    fn score(&self, _: &crate::window_view::Sniff<'_>) -> u8 {
+        0
+    }
+
+    fn load(&self, _: crate::window_view::Load<'_>) -> Result<crate::window_view::Loaded, String> {
+        Ok(Box::new(()))
+    }
+
+    fn attach(
+        &self,
+        _: crate::window_view::Attach,
+        _: &mut crate::Window,
+        _: &mut crate::App,
+    ) -> Result<Box<dyn crate::window_view::ViewerBody>, String> {
+        Err("unused in keymap test".to_owned())
+    }
+
+    fn bind_keys(&self, _: &mut crate::App) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[gpui_kit::test]
+fn viewer_kinds_bind_keys_at_start_and_on_keymap_reload(cx: &mut TestAppContext) {
+    let binds = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fs = fake();
+    let state = two_panes(&fs);
+    let (keymap, sender) = KeymapHooks::channel(None);
+    let options = StartOptions {
+        keymap,
+        kinds: crate::window_view::Kinds::builtin().with(CountingKind(binds.clone())),
+        ..options_for(fs, state)
+    };
+    let (window, view) = open_options(cx, options);
+    let rig = Rig {
+        window,
+        view,
+        sender,
+    };
+    assert_eq!(binds.load(std::sync::atomic::Ordering::SeqCst), 1);
+    rig.send(cx, size_on_ctrl_f3());
+    assert_eq!(binds.load(std::sync::atomic::Ordering::SeqCst), 2);
+}

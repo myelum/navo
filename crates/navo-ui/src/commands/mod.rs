@@ -39,9 +39,10 @@ use gpui_kit::{App, Global};
 
 use crate::app_menu::MenuCommand;
 
+pub use bind::bind_namespace;
+pub(crate) use bind::bind_user_keys;
 #[cfg(test)]
 use bind::key_bindings;
-pub(crate) use bind::{bind_namespace, bind_user_keys};
 pub(crate) use compare::is_hidden;
 pub use contexts::{GLOBAL, is_within};
 pub use focus_paths::Reach;

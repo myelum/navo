@@ -30,7 +30,8 @@ pub(super) const GROUPINGS: [(Grouping, &str); 4] = [
     (Grouping::Section, "space-group-section"),
 ];
 
-pub(in crate::window_view::viewer) struct RichLook {
+/// Layout parameters for [`rich_layout`].
+pub struct RichLook {
     pub parts: LayoutParts,
     pub width: Pixels,
     pub file_bytes: Option<AnyElement>,
@@ -38,7 +39,8 @@ pub(in crate::window_view::viewer) struct RichLook {
 }
 
 impl LayoutParts {
-    pub(in crate::window_view::viewer) fn is_rich(self) -> bool {
+    /// Returns true when any rich memory panel (strip, usage bars, or treemap) is shown.
+    pub fn is_rich(self) -> bool {
         self.strip || self.bars || self.who
     }
 }
@@ -369,7 +371,8 @@ fn body<V: RichHost>(
     }
 }
 
-pub(in crate::window_view::viewer) fn rich_layout<V: RichHost>(
+/// Composes the rich memory panels (strip, usage bars, treemap) above `look.table`.
+pub fn rich_layout<V: RichHost>(
     t: &Theme,
     rich: &RichSpace,
     mut look: RichLook,

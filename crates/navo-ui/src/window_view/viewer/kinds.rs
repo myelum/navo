@@ -123,7 +123,8 @@ impl<'a> Load<'a> {
         Self { language, ..self }
     }
 
-    pub(super) fn ensure_open(&self) -> Result<(), String> {
+    /// Fails when the viewer has already closed or cancelled this load.
+    pub fn ensure_open(&self) -> Result<(), String> {
         if self.cancel.load(Ordering::Relaxed) {
             Err(CANCELLED.to_owned())
         } else {
@@ -161,6 +162,9 @@ pub trait ViewerKind: Send + Sync {
     fn commands(&self) -> &'static [CommandSpec] {
         &[]
     }
+
+    /// Binds this kind's action keybindings at start-up and whenever `keymap.toml` reloads.
+    fn bind_keys(&self, _cx: &mut App) {}
 }
 
 pub type Kind = Arc<dyn ViewerKind>;
@@ -213,6 +217,13 @@ impl Kinds {
     pub fn declined(&self, sniff: &Sniff<'_>) -> Option<&'static str> {
         self.0.iter().find_map(|kind| kind.declined(sniff))
     }
+
+    /// Binds keybindings for every registered viewer kind.
+    pub fn bind_keys(&self, cx: &mut App) {
+        for kind in &self.0 {
+            kind.bind_keys(cx);
+        }
+    }
 }
 
 pub(super) fn extension(name: &str) -> Option<String> {
@@ -220,7 +231,9 @@ pub(super) fn extension(name: &str) -> Option<String> {
     Some(extension.to_ascii_lowercase())
 }
 
-pub(super) fn named(name: &str, list: &[&str]) -> bool {
+/// Reports whether `name` has an ASCII-lowercased extension in `list`.
+#[must_use]
+pub fn named(name: &str, list: &[&str]) -> bool {
     extension(name).is_some_and(|extension| list.contains(&extension.as_str()))
 }
 
