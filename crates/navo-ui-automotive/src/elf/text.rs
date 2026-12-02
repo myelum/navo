@@ -1,7 +1,7 @@
 use navo_automotive::{Class, Elf, Endian, Lines, Place, Symbol};
 use navo_l10n::t;
 
-use crate::format;
+use navo_ui::format;
 
 pub(super) fn address(at: u64, wide: bool) -> String {
     if wide {
@@ -99,7 +99,7 @@ pub(super) fn status(elf: &Elf, lines: Option<&Lines>, hidden: u64) -> Vec<Check
     checks
 }
 
-pub(in crate::window_view::viewer) fn parse_address(text: &str) -> Result<u64, String> {
+pub(crate) fn parse_address(text: &str) -> Result<u64, String> {
     let trimmed = text.trim();
     let digits = trimmed
         .strip_prefix("0x")

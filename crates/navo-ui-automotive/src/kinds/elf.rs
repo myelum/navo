@@ -1,13 +1,17 @@
-use navo_automotive::sniff_elf;
+//! Viewer kind for ELF executable and object files.
 
-use super::{Load, Loaded, Slot, Sniff, ViewerKind, toggles};
-use crate::prelude::*;
-use crate::window_view::viewer::body::{Attach, ViewerBody};
-use crate::window_view::viewer::elf::{ElfBody, ElfFile};
+use navo_automotive::sniff_elf;
+use navo_ui::commands::CommandSpec;
+use navo_ui::prelude::*;
+use navo_ui::window_view::{Attach, Load, Loaded, Slot, Sniff, ViewerBody, ViewerKind};
+
+use super::toggles;
+use crate::elf::{ElfBody, ElfFile};
 
 const ELF_IMAGE: u8 = 70;
 
-pub(super) struct ElfKind;
+/// Viewer kind that sniffs ELF magic headers and opens the rich ELF symbol/memory viewer.
+pub struct ElfKind;
 
 impl ViewerKind for ElfKind {
     fn id(&self) -> &'static str {
@@ -48,7 +52,11 @@ impl ViewerKind for ElfKind {
         Ok(Box::new(ElfBody::new(&file, &attach.host, cx)))
     }
 
-    fn commands(&self) -> &'static [crate::commands::CommandSpec] {
+    fn commands(&self) -> &'static [CommandSpec] {
         toggles::LAYOUT
+    }
+
+    fn bind_keys(&self, cx: &mut App) {
+        crate::elf::bind_keys(cx);
     }
 }

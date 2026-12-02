@@ -3,12 +3,12 @@ use navo_automotive::{Column, Elf, Symbol};
 
 use super::text::{address, is_wide, place};
 use super::{ElfView, Index};
-use crate::format;
-use crate::prelude::*;
-use crate::primitives::{
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{
     ColumnAlign, ColumnEvent, ColumnHead, ColumnSet, ColumnSpec, Fitted, fit_name, symbol_prefix,
 };
-use crate::tokens;
+use navo_ui::tokens;
 
 const NAME: usize = 0;
 const ADDRESS: usize = 1;

@@ -4,9 +4,9 @@ use gpui_kit::{
 };
 use navo_automotive::elf_sample::{build, firmware, text};
 
-use super::tests::keys;
-use crate::window_view::tests::settle;
-use crate::window_view::viewer::tests::elf_rich::{open_with_mdf, preset, settle_all};
+use super::elf_rich::{open_with_mdf, preset, settle_all};
+use super::space_keys::keys;
+use navo_ui::test_support::settle;
 
 const REGIONS: u64 = 10;
 const STEP: u64 = 0x1_0000;

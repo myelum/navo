@@ -5,7 +5,6 @@ mod body;
 mod cancel;
 mod description;
 mod editor;
-mod elf;
 mod encoding;
 mod files;
 mod font;
@@ -103,6 +102,22 @@ use syntax::LanguageChoice;
 
 /// GPUI key context active while any file viewer is open.
 pub const CONTEXT: &str = "Viewer";
+
+#[cfg(any(test, feature = "test-support"))]
+pub(in crate::window_view) fn is_editor(body: &dyn ViewerBody) -> bool {
+    body.as_any().is::<editor::EditorBody>()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Viewer {
+    pub(in crate::window_view) fn body_ref(&self) -> Option<&dyn ViewerBody> {
+        self.body.as_deref()
+    }
+
+    pub(in crate::window_view) fn kind_id(&self) -> Option<&'static str> {
+        self.kind.as_ref().map(|kind| kind.id())
+    }
+}
 
 #[cfg(test)]
 pub(in crate::window_view) fn paged_top(body: &dyn ViewerBody, cx: &App) -> Option<u64> {

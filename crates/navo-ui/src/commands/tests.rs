@@ -9,7 +9,7 @@ use super::{
 use crate::app_menu::MenuCommand;
 use crate::host_os::HOST_OS;
 
-const NAMESPACES: [&str; 32] = [
+const NAMESPACES: [&str; 31] = [
     "activity_strip",
     "app_menu",
     "can_trace",
@@ -20,7 +20,6 @@ const NAMESPACES: [&str; 32] = [
     "context_menu",
     "dialog_focus",
     "drive_menu",
-    "elf_view",
     "find_results",
     "navo_tabs",
     "navo_window",
@@ -43,6 +42,15 @@ const NAMESPACES: [&str; 32] = [
     "viewer_table",
     "viewer_tree",
 ];
+
+/// Action namespaces owned by optional module crates (e.g. `navo-ui-automotive`).
+const MODULE_NAMESPACES: [&str; 1] = ["elf_view"];
+
+fn is_module_action(action: &str) -> bool {
+    action
+        .split_once("::")
+        .is_some_and(|(space, _)| MODULE_NAMESPACES.contains(&space))
+}
 
 /// Kit widget actions that Navo's keymap binds (editor cursors); their names must still exist.
 const WIDGET_ACTIONS: [&str; 2] = ["input::AddCursorAbove", "input::AddCursorBelow"];
@@ -155,7 +163,7 @@ fn every_command_action_exists(cx: &mut TestAppContext) {
     known.extend(WIDGET_ACTIONS.iter().filter(|name| names.contains(name)));
     let unknown: Vec<&str> = all()
         .filter_map(|spec| spec.action)
-        .filter(|action| !known.contains(action))
+        .filter(|action| !is_module_action(action) && !known.contains(action))
         .collect();
     assert_eq!(unknown, Vec::<&str>::new());
 }
@@ -387,7 +395,7 @@ fn every_keymap_command_with_an_action_builds(cx: &mut TestAppContext) {
             .binds()
             .iter()
             .filter_map(|bind| bind.spec.action)
-            .filter(|action| cx.build_action(action, None).is_err())
+            .filter(|action| !is_module_action(action) && cx.build_action(action, None).is_err())
             .collect()
     });
     assert_eq!(broken, Vec::<&str>::new());

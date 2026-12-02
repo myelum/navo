@@ -356,7 +356,7 @@ impl NavoWindow {
         view.after_open(after, window, cx)
     }
 
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn waker(cx: &mut Context<Self>) -> Waker {
         use futures::StreamExt;
         let (sender, mut receiver) = futures::channel::mpsc::unbounded::<()>();
@@ -371,7 +371,7 @@ impl NavoWindow {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn waker(_: &mut Context<Self>) -> Waker {
         Arc::new(|| {})
     }

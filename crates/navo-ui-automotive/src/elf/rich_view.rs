@@ -6,13 +6,11 @@ use navo_l10n::{t, tr};
 use super::rich::block_name;
 use super::text::{Check, is_wide, span};
 use super::{ElfView, Index};
-use crate::format;
-use crate::prelude::*;
-use crate::primitives::{IconName, icon};
-use crate::tokens::Theme;
-use crate::window_view::viewer::space::{
-    Pick, Picked, pick_facts, share_cell, share_head, share_of,
-};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{IconName, icon};
+use navo_ui::tokens::Theme;
+use navo_ui::viewer_sdk::space::{Pick, Picked, pick_facts, share_cell, share_head, share_of};
 
 const CHECK_SIZE: f32 = 16.;
 

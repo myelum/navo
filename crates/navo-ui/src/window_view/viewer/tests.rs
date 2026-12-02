@@ -12,8 +12,6 @@ mod editor_find;
 mod editor_lsp;
 mod editor_outline;
 mod editor_save;
-pub(in crate::window_view::viewer) mod elf_rich;
-mod elf_view;
 mod encoding;
 mod find;
 mod find_all;

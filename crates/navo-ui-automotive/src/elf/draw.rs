@@ -5,13 +5,13 @@ use navo_l10n::t;
 use super::keys::{CONTEXT, TABLE_CONTEXT};
 use super::text::{Check, address, is_wide, row_label, status};
 use super::{ElfView, Focus, Index, Note, Phase};
-use crate::file_list::filter_bar;
-use crate::prelude::*;
-use crate::primitives::VirtualList;
-use crate::tokens::{self, Theme};
-use crate::window_view::viewer::rich_header::{HeaderParts, header};
-use crate::window_view::viewer::search::bar::{BarLook, bar_row};
-use crate::window_view::viewer::space::{
+use navo_ui::file_list::filter_bar;
+use navo_ui::prelude::*;
+use navo_ui::primitives::VirtualList;
+use navo_ui::tokens::{self, Theme};
+use navo_ui::viewer_sdk::rich_header::{HeaderParts, header};
+use navo_ui::viewer_sdk::search_bar::{BarLook, bar_row};
+use navo_ui::viewer_sdk::space::{
     FileBytesBar, Part, RichLook, host_context, rich_layout, space_keys,
 };
 
@@ -293,7 +293,7 @@ impl Render for ElfView {
 }
 
 fn hidden_note(cx: &App) -> SharedString {
-    match crate::commands::active(cx).shown_in("elf.toggle_noise", "Elf") {
+    match navo_ui::commands::active(cx).shown_in("elf.toggle_noise", "Elf") {
         Some(key) => t!("elf-hidden-note", key = key),
         None => t!("elf-hidden-note-unbound"),
     }

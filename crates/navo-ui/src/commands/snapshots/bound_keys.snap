@@ -224,17 +224,6 @@ editor.select_next_occurrence | ctrl-d | Editor
 editor.toggle_line_comment | ctrl-/ | Editor
 editor.toggle_preview | ctrl-shift-v | Viewer
 editor.toggle_soft_wrap | alt-z | Editor
-elf.pick_item | enter | Elf
-elf.sort_by_address | ctrl-f5 | Elf
-elf.sort_by_name | ctrl-f3 | Elf
-elf.sort_by_section | ctrl-f4 | Elf
-elf.sort_by_size | ctrl-f6 | Elf
-elf.toggle_noise | alt-h | Elf
-elf.type_five | 5 | ElfTable
-elf.type_n | n | ElfTable
-elf.type_one | 1 | ElfTable
-elf.type_p | p | ElfTable
-elf.type_three | 3 | ElfTable
 files.clear_filter | escape | FileList
 files.clipboard_copy | ctrl-c | FileList
 files.clipboard_cut | ctrl-x | FileList

@@ -2,6 +2,13 @@
 //! (such as `navo-ui-automotive`) can drive real `NavoWindow` and widget tests without duplicating
 //! harnesses.
 
+mod viewer;
+
+pub use viewer::{
+    cursor_to, gpu_images_held, palette_entries, rebind, set_values, viewer_body_as,
+    viewer_body_weak, viewer_documents_held, viewer_has_editor, viewer_kind_id, viewer_menu_items,
+};
+
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

@@ -26,10 +26,8 @@ const INTEL_HEX: &[u8] = b":0400000001020304F2\n:00000001FF\n";
 type Rig = (AnyWindowHandle, Entity<NavoWindow>, Disk);
 
 fn every_kind() -> Vec<(&'static str, Vec<u8>)> {
-    let elf = navo_automotive::elf_sample::demo().expect("the demo builds");
     let mut files = samples();
     files.extend([
-        ("app.elf", elf),
         ("app.hex", INTEL_HEX.to_vec()),
         ("app.map", MAP.as_bytes().to_vec()),
         ("bus.asc", ASC.to_vec()),
@@ -113,7 +111,6 @@ fn every_kind_closed_in_the_viewer_holds_no_view_file_or_gpu_image(cx: &mut Test
         "table",
         "tree",
         "image",
-        "elf",
         "memory",
         "linker-map",
         "can-trace",

@@ -7,16 +7,25 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+# `object` is used by navo-automotive's ELF fixture, pulled in with `#[path]`
+# from `src/tests/space_large.rs`; cargo-shear cannot follow it.
+[package.metadata.cargo-shear]
+ignored = ["object"]
+
 [dependencies]
+gpui-kit = "=0.9.1"
 navo-automotive = { path = "../navo-automotive" }
+navo-l10n = { path = "../navo-l10n" }
 navo-ui = { path = "../navo-ui" }
 sidewise-host = { path = "../sidewise-host" }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.9.1", features = ["test-support"] }
 navo-automotive = { path = "../navo-automotive", features = ["sample"] }
+navo-core = { path = "../navo-core" }
 navo-fs = { path = "../navo-fs" }
 navo-ui = { path = "../navo-ui", features = ["test-support"] }
+object = { version = "=0.41.0", default-features = false, features = ["elf", "write_std"] }
 tempfile = "3.27.0"
 
 [lints]

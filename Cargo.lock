@@ -7288,8 +7288,11 @@ version = "0.9.6"
 dependencies = [
  "gpui-kit",
  "navo-automotive",
+ "navo-core",
  "navo-fs",
+ "navo-l10n",
  "navo-ui",
+ "object 0.41.0",
  "sidewise-host",
  "tempfile",
 ]

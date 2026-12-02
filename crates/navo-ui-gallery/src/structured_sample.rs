@@ -223,7 +223,7 @@ fn attach(
         name,
         len: text.len() as u64,
     };
-    let kind = Kinds::builtin()
+    let kind = navo_ui_automotive::register(Kinds::builtin(), true)
         .choose(&sniff)
         .into_iter()
         .find(|kind| edit_kind.is_none_or(|id| kind.id() == id))?;

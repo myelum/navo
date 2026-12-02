@@ -351,18 +351,6 @@ markdown.previous_link | shift-tab | Markdown
 markdown.copy_block | ctrl-c | Markdown
 [memory_image]
 memory.go_to_item | enter | MemoryImage
-[elf_view]
-elf.pick_item | enter | Elf
-elf.sort_by_name | ctrl-f3 | Elf
-elf.sort_by_section | ctrl-f4 | Elf
-elf.sort_by_address | ctrl-f5 | Elf
-elf.sort_by_size | ctrl-f6 | Elf
-elf.toggle_noise | alt-h | Elf
-elf.type_n | n | ElfTable
-elf.type_p | p | ElfTable
-elf.type_one | 1 | ElfTable
-elf.type_three | 3 | ElfTable
-elf.type_five | 5 | ElfTable
 [map_view]
 map.pick_item | enter | Map
 map.next_table | alt-t | Map

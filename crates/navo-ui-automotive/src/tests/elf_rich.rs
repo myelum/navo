@@ -5,13 +5,13 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use navo_automotive::elf_sample::{Named, build, demo, firmware, func};
 
-use super::structured::fake_with;
-use super::{Log, Setup, hooks, label, press_only, redraw, text_of, visible, window_with};
-use crate::settings::{Change, Field, Value, Values};
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle};
-use crate::window_view::viewer::space::DEMO_MDF;
-use crate::window_view::viewer::{FileHooks, Head, Kinds};
+use super::helpers::{DEMO_MDF, all_kinds};
+use navo_ui::settings::{Change, Field, Value, Values};
+use navo_ui::test_support::{
+    Log, Setup, fake_with, hooks, label, press, press_only, redraw, set_values, settle, text_of,
+    visible, window_with,
+};
+use navo_ui::window_view::{FileHooks, Head, NavoWindow};
 
 fn with_mdf(files: FileHooks, mdf: &'static str) -> FileHooks {
     let (head, bytes) = (files.head.clone(), files.bytes.clone());
@@ -38,7 +38,7 @@ fn with_mdf(files: FileHooks, mdf: &'static str) -> FileHooks {
     }
 }
 
-pub(in crate::window_view::viewer) fn settle_all(
+pub(super) fn settle_all(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     view: &Entity<NavoWindow>,
@@ -82,7 +82,7 @@ fn open_bytes(cx: &mut TestAppContext, bytes: Vec<u8>) -> (AnyWindowHandle, Enti
     open_in(cx, bytes, None)
 }
 
-pub(in crate::window_view::viewer) fn open_in(
+pub(super) fn open_in(
     cx: &mut TestAppContext,
     bytes: Vec<u8>,
     values: Option<Values>,
@@ -90,7 +90,7 @@ pub(in crate::window_view::viewer) fn open_in(
     open_with_mdf(cx, bytes, DEMO_MDF, values)
 }
 
-pub(in crate::window_view::viewer) fn open_with_mdf(
+pub(super) fn open_with_mdf(
     cx: &mut TestAppContext,
     bytes: Vec<u8>,
     mdf: &'static str,
@@ -98,7 +98,7 @@ pub(in crate::window_view::viewer) fn open_with_mdf(
 ) -> (AnyWindowHandle, Entity<NavoWindow>) {
     let len = bytes.len() as u64;
     let files = with_mdf(hooks(Setup::new(bytes), &Log::default()), mdf);
-    let (window, view) = window_with(cx, fake_with("app.elf", len), files, Kinds::builtin());
+    let (window, view) = window_with(cx, fake_with("app.elf", len), files, all_kinds());
     if let Some(values) = values {
         show(cx, (window, &view), values);
     }
@@ -115,7 +115,7 @@ fn flag(field: Field, on: bool) -> Change {
     }
 }
 
-pub(in crate::window_view::viewer) fn preset(at: usize) -> Values {
+pub(super) fn preset(at: usize) -> Values {
     Values::default().with(&Change {
         field: Field::AutomotivePreset,
         value: Value::Pick(at),
@@ -135,15 +135,12 @@ fn custom_without(off: Field) -> Values {
     })
 }
 
-pub(in crate::window_view::viewer) fn show(
+pub(super) fn show(
     cx: &mut TestAppContext,
     (window, view): (AnyWindowHandle, &Entity<NavoWindow>),
     values: Values,
 ) {
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.set_values(values, window, cx));
-    })
-    .expect("window");
+    set_values(cx, window, view, values);
     settle_all(cx, window, view);
 }
 

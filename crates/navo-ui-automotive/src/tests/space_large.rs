@@ -4,9 +4,9 @@
     reason = "a release timing test prints its budgets"
 )]
 
-#[path = "../../../../../navo-automotive/tests/elf_build/mod.rs"]
+#[path = "../../../navo-automotive/tests/elf_build/mod.rs"]
 mod elf_build;
-#[path = "../../../../../navo-automotive/tests/elf_build/rich.rs"]
+#[path = "../../../navo-automotive/tests/elf_build/rich.rs"]
 #[allow(
     dead_code,
     reason = "the shared fixtures serve more tests than this one"
@@ -17,11 +17,10 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
+use navo_ui::test_support::{press, set_values, text_of, visible};
+use navo_ui::window_view::NavoWindow;
 
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle};
-use crate::window_view::viewer::tests::elf_rich::{open_with_mdf, preset, settle_all};
-use crate::window_view::viewer::tests::{text_of, visible};
+use super::elf_rich::{open_with_mdf, preset, settle_all};
 
 const FRAME_BUDGET_MS: u64 = 100;
 const MOVES: usize = 10;
@@ -80,11 +79,7 @@ fn run(cx: &mut TestAppContext, name: &str, bytes: Vec<u8>) -> Vec<(String, f64)
 }
 
 fn switch_to_rich(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<NavoWindow>) {
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.set_values(preset(1), window, cx));
-    })
-    .expect("window");
-    settle(cx, view);
+    set_values(cx, window, view, preset(1));
 }
 
 fn report(rows: &[(String, f64)]) {

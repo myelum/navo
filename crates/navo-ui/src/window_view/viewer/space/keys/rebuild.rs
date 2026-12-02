@@ -6,7 +6,7 @@ use gpui_kit::{AnyWindowHandle, Entity, FocusHandle, Focusable, TestAppContext};
 use navo_automotive::elf_sample::demo;
 use navo_automotive::{Elf, ElfReader, Watch, parse_mdf};
 
-use super::tests::{hints, keys, picked, rich_elf};
+use super::tests::keys;
 use crate::prelude::*;
 use crate::test_window::open;
 use crate::window_view::viewer::map::tests::SAMPLE;
@@ -16,7 +16,7 @@ use crate::window_view::viewer::space::rich::{Pick, RichHost, RichSpace};
 use crate::window_view::viewer::space::sibling::Siblings;
 use crate::window_view::viewer::space::strip::{Label, StripData};
 use crate::window_view::viewer::space::{DEMO_MDF, Part};
-use crate::window_view::viewer::tests::{label, map_rich, text_of, visible};
+use crate::window_view::viewer::tests::{map_rich, text_of, visible};
 
 const ONE_CHIP: &str = "\
 space linear 1 8
@@ -145,26 +145,6 @@ fn a_rebuild_keeps_the_focus_of_a_strip_that_stays(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn esc_clears_a_picked_group_and_the_inspector_stays_until_the_next_esc(cx: &mut TestAppContext) {
-    let rig = rich_elf(cx);
-    let window = rig.0;
-    let name = label(cx, window, ("treemap-tile", 0));
-    let name = name.split(", ").next().expect("a name").to_owned();
-    cx.update_window(window, |_, window, cx| {
-        window.click(("treemap-tile", 0usize), cx);
-    })
-    .expect("window");
-    keys(cx, &rig, &[]);
-    assert_eq!(picked(cx, window), name);
-    keys(cx, &rig, &["escape"]);
-    assert!(!text_of(cx, window, "elf-status").starts_with(&name));
-    assert!(visible(cx, window, "elf-inspector"));
-    keys(cx, &rig, &["escape"]);
-    assert!(!visible(cx, window, "elf-inspector"));
-    assert!(visible(cx, window, "elf-status"));
-}
-
-#[gpui_kit::test]
 fn esc_clears_a_picked_block_in_the_map_view(cx: &mut TestAppContext) {
     let (window, view) = map_rich::open_in(cx, SAMPLE, (None, Some(map_rich::preset(1))));
     let rig = (window, view);
@@ -174,31 +154,4 @@ fn esc_clears_a_picked_block_in_the_map_view(cx: &mut TestAppContext) {
     keys(cx, &rig, &["escape"]);
     assert!(!text_of(cx, window, "map-status").starts_with(&name));
     assert!(visible(cx, window, "map-status"));
-}
-
-#[gpui_kit::test]
-fn alt_g_keeps_the_zoom_and_the_caret_of_a_strip(cx: &mut TestAppContext) {
-    let rig = rich_elf(cx);
-    let window = rig.0;
-    keys(cx, &rig, &["tab", "right", "enter"]);
-    assert!(hints(cx, window).contains("Unzoom"));
-    assert_eq!(picked(cx, window), ".text");
-    keys(cx, &rig, &["alt-g"]);
-    assert!(hints(cx, window).contains("Unzoom"));
-    assert_eq!(picked(cx, window), ".text");
-    keys(cx, &rig, &["backspace"]);
-    assert!(!hints(cx, window).contains("Unzoom"));
-}
-
-#[gpui_kit::test]
-fn alt_g_in_the_treemap_keeps_the_keys_on_the_treemap(cx: &mut TestAppContext) {
-    let rig = rich_elf(cx);
-    let window = rig.0;
-    keys(cx, &rig, &["tab", "tab", "tab"]);
-    assert!(hints(cx, window).contains("Select"));
-    keys(cx, &rig, &["alt-g"]);
-    let first = label(cx, window, ("treemap-tile", 0));
-    let name = first.split(", ").next().expect("a name").to_owned();
-    keys(cx, &rig, &["enter"]);
-    assert_eq!(picked(cx, window), name);
 }

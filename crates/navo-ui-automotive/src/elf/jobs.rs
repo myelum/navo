@@ -4,10 +4,10 @@ use std::time::Duration;
 use navo_automotive::{Elf, ElfReader, IndexError, Lines, Query, Selection, Source, Watch, select};
 
 use super::{ElfView, Index, NavItem, Phase};
-use crate::prelude::*;
-use crate::window_view::viewer::background::{Job, Throttle, ranged, spawn_job};
-use crate::window_view::viewer::body::Host;
-use crate::window_view::viewer::space::FileBytes;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, Throttle, ranged, spawn_job};
+use navo_ui::viewer_sdk::space::FileBytes;
+use navo_ui::window_view::Host;
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 

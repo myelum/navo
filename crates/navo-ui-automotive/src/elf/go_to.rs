@@ -4,8 +4,8 @@ use navo_automotive::{Query, Scope};
 
 use super::text::{address, is_wide, parse_address};
 use super::{ElfView, GoTo};
-use crate::prelude::*;
-use crate::primitives::text_field_state;
+use navo_ui::prelude::*;
+use navo_ui::primitives::text_field_state;
 
 impl ElfView {
     pub(super) fn open_go_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {

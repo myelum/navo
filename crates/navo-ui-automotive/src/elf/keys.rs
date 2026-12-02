@@ -2,9 +2,9 @@ use gpui_kit::{KeyDownEvent, Stateful};
 use navo_automotive::{Column, Order};
 
 use super::{Drawer, ElfView, Focus};
-use crate::file_list::typed_char;
-use crate::prelude::*;
-use crate::window_view::viewer::{
+use navo_ui::file_list::typed_char;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::actions::{
     Back, GoEnd, GoStart, LeftDrawer, OpenGoTo, PageDown, PageUp, RightDrawer, RowDown, RowUp,
 };
 
@@ -28,8 +28,8 @@ gpui_kit::actions!(
     ]
 );
 
-pub(in crate::window_view::viewer) fn bind_keys(cx: &mut App) {
-    crate::commands::bind_namespace(cx, "elf_view");
+pub(crate) fn bind_keys(cx: &mut App) {
+    navo_ui::commands::bind_namespace(cx, "elf_view");
 }
 
 fn step(at: usize, by: i64, len: usize) -> usize {

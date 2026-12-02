@@ -17,20 +17,19 @@ use std::sync::Arc;
 use gpui_kit::{AnyView, FocusHandle, Subscription};
 use navo_automotive::{Elf, Lines, Query, Scope, Symbol};
 
-pub(super) use keys::bind_keys;
-pub(in crate::window_view::viewer) use text::parse_address;
+pub(crate) use keys::bind_keys;
 
-use super::background::Job;
-use super::body::{BodyKeys, Host, ViewerBody};
-use super::parts::{AUTOMOTIVE_LAYOUT, LayoutParts, PartSet};
-use super::search::bar::GO_TO_KEYS;
-use super::space::{FileBytes, RichSpace, Siblings, next_part};
-use crate::prelude::*;
-use crate::primitives::{ListScroll, TextFieldState};
-use crate::settings::Values;
-use crate::side_sheet::SheetState;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{ListScroll, TextFieldState};
+use navo_ui::settings::Values;
+use navo_ui::side_sheet::SheetState;
+use navo_ui::viewer_sdk::background::Job;
+use navo_ui::viewer_sdk::parts::{AUTOMOTIVE_LAYOUT, LayoutParts, PartSet};
+use navo_ui::viewer_sdk::search_bar::GO_TO_KEYS;
+use navo_ui::viewer_sdk::space::{FileBytes, RichSpace, Siblings, next_part};
+use navo_ui::window_view::{BodyKeys, Host, ViewerBody};
 
-pub(in crate::window_view::viewer) struct ElfFile {
+pub(crate) struct ElfFile {
     pub len: u64,
 }
 
@@ -82,7 +81,7 @@ struct GoTo {
     _enter: Subscription,
 }
 
-pub(in crate::window_view::viewer) struct ElfView {
+pub(crate) struct ElfView {
     title: SharedString,
     len: u64,
     focus: FocusHandle,
@@ -202,10 +201,10 @@ enum Note {
     HiddenLabel,
 }
 
-pub(in crate::window_view::viewer) struct ElfBody(pub Entity<ElfView>);
+pub(crate) struct ElfBody(pub Entity<ElfView>);
 
 impl ElfBody {
-    pub(in crate::window_view::viewer) fn new(file: &ElfFile, host: &Host, cx: &mut App) -> Self {
+    pub(crate) fn new(file: &ElfFile, host: &Host, cx: &mut App) -> Self {
         Self(cx.new(|cx| ElfView::new(file, host, cx)))
     }
 }

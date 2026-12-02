@@ -4,11 +4,11 @@ use navo_automotive::{Elf, Section};
 
 use super::text::{Spot, address, class, is_wide, place, source, span};
 use super::{ElfView, Focus, NavItem};
-use crate::format;
-use crate::prelude::*;
-use crate::primitives::VirtualList;
-use crate::side_sheet::{SheetFrame, Side, SideSheet};
-use crate::tokens::{self, Theme};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::primitives::VirtualList;
+use navo_ui::side_sheet::{SheetFrame, Side, SideSheet};
+use navo_ui::tokens::{self, Theme};
 
 const NAVIGATOR_WIDTH: f32 = 360.;
 const INSPECTOR_WIDTH: f32 = 380.;

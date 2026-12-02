@@ -381,11 +381,6 @@ fn layout_rows(preset: usize, on: bool) -> Vec<(String, bool)> {
     rows
 }
 
-fn elf_rig(cx: &mut TestAppContext) -> Rig {
-    let bytes = navo_automotive::elf_sample::demo().expect("the demo builds");
-    rig(cx, ("a.elf", "b.elf"), &bytes)
-}
-
 fn trace_rig(cx: &mut TestAppContext) -> Rig {
     let rig = rig(cx, ("a.asc", "b.asc"), super::can_trace::LOG.as_bytes());
     rig.settle(cx);
@@ -421,15 +416,6 @@ fn choose_rich(rig: &Rig, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn alt_v_opens_the_view_menu_in_the_elf_view(cx: &mut TestAppContext) {
-    let rig = elf_rig(cx);
-    rig.press(cx, "alt-v");
-    assert_eq!(rig.rows(cx), layout_rows(0, false));
-    run_item(cx, rig.window, "Rich");
-    assert_eq!(rig.rows(cx), layout_rows(1, true));
-}
-
-#[gpui_kit::test]
 fn alt_v_opens_the_view_menu_in_the_can_trace_view(cx: &mut TestAppContext) {
     let rig = trace_rig(cx);
     rig.press(cx, "alt-v");
@@ -455,18 +441,6 @@ fn the_view_menu_context_line_reads_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_inspector_opens_by_itself_in_rich_when_an_elf_symbol_is_picked(cx: &mut TestAppContext) {
-    let rig = elf_rig(cx);
-    click(&rig, cx, ("elf-row", 1));
-    assert!(!visible(cx, rig.window, "elf-inspector"));
-    choose_rich(&rig, cx);
-    rig.press(cx, "ctrl-home");
-    rig.settle(cx);
-    click(&rig, cx, ("elf-row", 2));
-    assert!(visible(cx, rig.window, "elf-inspector"));
-}
-
-#[gpui_kit::test]
 fn the_inspector_opens_by_itself_in_rich_when_a_map_row_is_picked(cx: &mut TestAppContext) {
     let rig = map_rig(cx);
     click(&rig, cx, ("map-row", 1));
@@ -487,9 +461,7 @@ fn the_inspector_opens_by_itself_in_rich_when_a_trace_frame_is_picked(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn the_elf_and_trace_bars_list_the_view_key(cx: &mut TestAppContext) {
-    let elf = elf_rig(cx);
-    assert!(bottom_keys(cx, elf.window).contains(&"Alt+V View".to_owned()));
+fn the_trace_and_map_bars_list_the_view_key(cx: &mut TestAppContext) {
     let trace = trace_rig(cx);
     assert!(bottom_keys(cx, trace.window).contains(&"Alt+V View".to_owned()));
     let map = map_rig(cx);

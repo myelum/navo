@@ -4,11 +4,12 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, point, px};
 use navo_automotive::elf_sample::{Named, build, demo, firmware, func};
 
-use super::find::bottom_keys;
-use super::structured::open_named;
-use super::{Setup, has_editor, label, redraw, text_of, visible};
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle, type_in};
+use super::helpers::{bottom_keys, open_named};
+use navo_ui::test_support::{
+    Setup, label, press, rebind, redraw, settle, text_of, type_in, viewer_has_editor, viewer_open,
+    visible,
+};
+use navo_ui::window_view::NavoWindow;
 
 fn open_bytes(
     cx: &mut TestAppContext,
@@ -65,7 +66,7 @@ fn the_magic_wins_over_the_extension(cx: &mut TestAppContext) {
     let (window, _) = open_bytes(cx, "firmware.bin", bytes);
     assert!(text_of(cx, window, "elf-status").contains("ELF32 big-endian"));
     let (window, view) = open_bytes(cx, "notes.out", b"build finished\n".to_vec());
-    assert!(has_editor(cx, &view));
+    assert!(viewer_has_editor(cx, &view));
     assert!(!visible(cx, window, "elf-status"));
 }
 
@@ -80,7 +81,7 @@ fn typing_filters_by_name_and_escape_clears(cx: &mut TestAppContext) {
     press(cx, window, &view, "escape");
     settle_motion(cx, window, &view);
     assert!(label(cx, window, ("elf-row", 0)).starts_with("Reset_Handler, "));
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
 }
 
 #[gpui_kit::test]
@@ -135,7 +136,7 @@ fn drawers_start_closed_open_on_their_keys_and_escape_closes_the_top_one(cx: &mu
     press(cx, window, &view, "escape");
     settle_motion(cx, window, &view);
     assert!(!visible(cx, window, "elf-navigator"));
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
 }
 
 #[gpui_kit::test]
@@ -193,7 +194,7 @@ fn the_drawers_never_cover_the_status_line(cx: &mut TestAppContext) {
 fn lister_letters_and_digits_type_into_an_empty_filter(cx: &mut TestAppContext) {
     let (window, view) = open(cx);
     typed(cx, window, &view, "pwm_init");
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
     assert!(text_of(cx, window, "filter").starts_with("Filter pwm_init, 1 item"));
     press(cx, window, &view, "escape");
     settle_motion(cx, window, &view);
@@ -355,7 +356,7 @@ fn ctrl_g_to_a_hidden_label_says_how_to_show_it(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_hidden_label_note_shows_the_user_key(cx: &mut TestAppContext) {
-    crate::window_view::viewer::keys_bar::rebind(cx, "elf.toggle_noise", "\"f8\"");
+    rebind(cx, "elf.toggle_noise", "\"f8\"");
     let (window, view) = open_with_labels(cx);
     press(cx, window, &view, "ctrl-g");
     type_in(cx, window, &view, "8000170");
@@ -378,13 +379,13 @@ fn a_keymap_reload_updates_the_hidden_label_note(cx: &mut TestAppContext) {
         text_of(cx, window, "elf-progress"),
         "Hidden by the zero-size filter; Alt+H shows it."
     );
-    crate::window_view::viewer::keys_bar::rebind(cx, "elf.toggle_noise", "\"f8\"");
+    rebind(cx, "elf.toggle_noise", "\"f8\"");
     redraw(cx, window);
     assert_eq!(
         text_of(cx, window, "elf-progress"),
         "Hidden by the zero-size filter; F8 shows it."
     );
-    crate::window_view::viewer::keys_bar::rebind(cx, "elf.toggle_noise", "");
+    rebind(cx, "elf.toggle_noise", "");
     redraw(cx, window);
     assert_eq!(
         text_of(cx, window, "elf-progress"),

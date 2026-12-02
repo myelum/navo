@@ -1,6 +1,5 @@
 mod archive;
 mod description;
-mod elf;
 mod font;
 mod hex;
 mod image;
@@ -185,7 +184,6 @@ impl Kinds {
             Arc::new(archive::Archive),
             Arc::new(font::Font),
             Arc::new(memory::MemoryKind),
-            Arc::new(elf::ElfKind),
             Arc::new(map::MapKind),
             Arc::new(mdf::MdfKind),
             Arc::new(description::DbcKind),

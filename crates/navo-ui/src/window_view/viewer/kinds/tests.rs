@@ -429,7 +429,6 @@ fn a_layout_viewer_owns_the_toggles_its_view_menu_shows() {
         "view.row_bars",
     ];
     assert_eq!(listed(&super::map::MapKind), layout);
-    assert_eq!(listed(&super::elf::ElfKind), layout);
 }
 
 #[test]
