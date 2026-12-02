@@ -47,6 +47,7 @@ impl NavoWindow {
 
     pub(super) fn open_guide_from_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_settings(window, cx);
+        window.activate_window();
         self.open_user_guide(window, cx);
     }
 
@@ -106,7 +107,10 @@ impl NavoWindow {
                 self.take_keymap(news, cx);
             }
             ShortcutsEvent::OpenFile => match self.keymap.file.clone() {
-                Some(file) => self.view_location(file, window, cx),
+                Some(file) => {
+                    window.activate_window();
+                    self.view_location(file, window, cx);
+                }
                 None => self.settings.notice = Some(NO_FILE.into()),
             },
         }

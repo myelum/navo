@@ -218,11 +218,6 @@ impl SettingsPanel {
         self.is_open
     }
 
-    /// Returns whether Settings is open and visible (not hidden via minimise or tray).
-    pub(super) fn is_shown(&self) -> bool {
-        self.is_open && !self.host.is_any_hidden()
-    }
-
     #[cfg(test)]
     pub(super) fn is_editing(&self) -> bool {
         self.edit.is_some()

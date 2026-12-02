@@ -433,9 +433,7 @@ impl NavoWindow {
             body.discard_draft(cx);
         }
         let from_browse = self.viewer.take().is_some_and(|viewer| viewer.from_browse);
-        if self.settings.is_shown() {
-            self.focus_settings(window, cx);
-        } else if from_browse && self.preview.is_open() {
+        if from_browse && self.preview.is_open() {
             let target = self.preview.browse_target(cx);
             window.focus(&target, cx);
         } else {

@@ -146,19 +146,24 @@ fn a_key_in_the_file_opens_without_a_note(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn closing_the_viewer_returns_to_the_open_sheet(cx: &mut TestAppContext) {
+fn closing_the_viewer_focuses_navo_pane_while_settings_stays_open(cx: &mut TestAppContext) {
     let (window, view) = settings_window(cx);
     press(cx, window, &view, "ctrl-,");
     open_at_key(cx, window, &view);
     press(cx, window, &view, "escape");
     assert!(view.read_with(cx, |view, _| view.viewer.is_none()));
     assert!(view.read_with(cx, |view, _| view.settings.is_open()));
-    let settings = settings_handle(cx, &view);
-    cx.update_window(settings, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("settings-body").focused(), Some(true));
-    })
-    .expect("settings window");
+    let (navo_active, pane_focused) = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                window.is_window_active(),
+                view.read_with(cx, |view, _| view.pane_has_focus(window)),
+            )
+        })
+        .expect("navo window");
+    assert!(navo_active);
+    assert!(pane_focused);
 }
 
 #[gpui_kit::test]

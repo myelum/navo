@@ -1147,10 +1147,7 @@ fn floating_settings_keeps_main_window_f_key_bar_hidden_when_setting_is_off(
     assert!(!has_fkeys(cx));
 }
 
-#[gpui_kit::test]
-fn navo_keys_fkeys_hints_and_workspaces_work_while_settings_window_is_open(
-    cx: &mut TestAppContext,
-) {
+fn open_workspace_rig(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<NavoWindow>) {
     let fs = fake();
     let mut state = two_panes(&fs);
     navo_core::apply(&mut state, &navo_core::Command::WorkspaceSave).expect("save layout");
@@ -1169,56 +1166,49 @@ fn navo_keys_fkeys_hints_and_workspaces_work_while_settings_window_is_open(
         });
     let (window, view) = open_options(cx, options);
     settle(cx, &view);
+    (window, view)
+}
 
+#[gpui_kit::test]
+fn navo_keys_fkeys_hints_and_workspaces_work_while_settings_window_is_open(
+    cx: &mut TestAppContext,
+) {
+    let (window, view) = open_workspace_rig(cx);
     super::press(cx, window, &view, "ctrl-,");
     let handle = view
         .read_with(cx, |view, _| view.settings.host.window_handle())
         .expect("settings window open");
-    assert!(
-        !view.read_with(cx, |view, _| view.settings.host.is_hidden()),
-        "Settings window must be open and visible"
-    );
-    assert!(
-        cx.update_window(handle, |_, _, _| ()).is_ok(),
-        "Settings window must be live"
-    );
+    assert!(!view.read_with(cx, |view, _| view.settings.host.is_hidden()));
+    assert!(cx.update_window(handle, |_, _, _| ()).is_ok());
 
-    // 1. Main F-key bar stays on file-list keys while floating Settings is open.
+    // 1. Main F-key bar stays on file-list keys and button bar stays visible.
     let (labels, _) = super::fkeys::key_labels(cx, window);
     assert_eq!(labels[1], "F2 Rename");
     assert_eq!(labels[2], "F3 View");
     assert_eq!(labels[4], "F5 Copy");
-
-    // 2. Button bar stays shown in Navo while floating Settings is open.
-    let shows_button_bar = cx
-        .update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.try_find("button-bar").is_some()
-        })
-        .expect("navo window");
     assert!(
-        shows_button_bar,
-        "button bar must stay visible while floating Settings is open"
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("button-bar").is_some()
+        })
+        .expect("navo window")
     );
 
-    // 3. Pinned modifier card shows in Navo while floating Settings is open.
+    // 2. Pinned modifier card shows in Navo while floating Settings is open.
     view.update(cx, |view, cx| {
         view.pin_hints(crate::fkey_bar::KeyLayer::Shift, cx);
     });
     cx.run_until_parked();
-    let shows_card = cx
-        .update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            window.try_find("modifier-hints").is_some()
-        })
-        .expect("navo window");
     assert!(
-        shows_card,
-        "pinned modifier card must show while floating Settings is open"
+        cx.update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            w.try_find("modifier-hints").is_some()
+        })
+        .expect("navo window")
     );
     super::press(cx, window, &view, "escape");
 
-    // 4. Down in Navo moves the file-list cursor while Settings is open.
+    // 3. Down in Navo moves the file-list cursor while Settings is open.
     let before = view.read_with(cx, |view, _| {
         view.browser.state().active_tab().view().cursor
     });
@@ -1226,22 +1216,15 @@ fn navo_keys_fkeys_hints_and_workspaces_work_while_settings_window_is_open(
     let after = view.read_with(cx, |view, _| {
         view.browser.state().active_tab().view().cursor
     });
-    assert_eq!(
-        after,
-        before + 1,
-        "Down in Navo must move cursor while Settings is open"
-    );
+    assert_eq!(after, before + 1);
 
-    // 5. Workspace pin and Alt+2 switch work in Navo while Settings is open.
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.pin_workspaces(window, cx));
+    // 4. Workspace pin and Alt+2 switch work in Navo while Settings is open.
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |view, cx| view.pin_workspaces(w, cx));
     })
     .expect("navo window");
     cx.run_until_parked();
-    assert!(
-        view.read_with(cx, |view, _| view.workspace_keys.pinned),
-        "pin_workspaces must work while Settings is open"
-    );
+    assert!(view.read_with(cx, |view, _| view.workspace_keys.pinned));
     super::fkeys::hold(
         cx,
         window,
@@ -1260,10 +1243,7 @@ fn navo_keys_fkeys_hints_and_workspaces_work_while_settings_window_is_open(
             .expect("core window")
             .active_workspace()
     });
-    assert_eq!(
-        active_ws, 1,
-        "workspace keys must switch to workspace 2 while Settings is open"
-    );
+    assert_eq!(active_ws, 1);
 }
 
 struct TestDropPlatform {
@@ -1390,83 +1370,19 @@ impl crate::clip_palette::ClipboardHooks for TestClipHooks {
     }
 }
 
-#[gpui_kit::test]
-fn recent_sheet_clipboard_palette_classic_find_and_external_drop_work_while_settings_is_open(
+fn drop_external_file(
     cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    view: &Entity<NavoWindow>,
+    path: &str,
 ) {
     use gpui_kit::{ExternalPaths, FileDropEvent, InputEvent as _};
-    use navo_fs::Provider as _;
 
-    let fs = fake();
-    fs.add_folder("outside");
-    fs.add_file("outside/dropped.txt", 5);
-    let state = two_panes(&fs);
-    let mut options = options_for(fs.clone(), state);
-    options.clipboard = Some(Arc::new(TestClipHooks));
-    let (window, view) = open_options(cx, options);
-    settle(cx, &view);
-    view.update(cx, |view, _| {
-        view.drag.platform = Some(Rc::new(TestDropPlatform { fs: fs.clone() }));
-    });
-
-    // Open floating Settings and confirm it stays open throughout.
-    super::press(cx, window, &view, "ctrl-,");
-    assert!(view.read_with(cx, |view, _| view.settings.is_open()));
-
-    // 1. Recent sheet opens while Settings is open.
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.open_recently_deleted(window, cx));
-    })
-    .expect("navo window");
-    cx.run_until_parked();
-    assert!(
-        view.read_with(cx, |view, _| view.recent.is_open()),
-        "recent sheet must open while floating Settings is open"
-    );
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.close_recently_deleted(window, cx));
-    })
-    .expect("navo window");
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(250));
-    cx.run_until_parked();
-
-    // 2. Clipboard palette opens while Settings is open.
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.open_clipboard(window, cx));
-    })
-    .expect("navo window");
-    cx.run_until_parked();
-    assert!(
-        view.read_with(cx, |view, _| view.clip.is_open()),
-        "clipboard palette must open while floating Settings is open"
-    );
-    super::press(cx, window, &view, "escape");
-    assert!(!view.read_with(cx, |view, _| view.clip.is_open()));
-
-    // 3. Classic Find opens while Settings is open.
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.open_classic_find(window, cx));
-    })
-    .expect("navo window");
-    cx.run_until_parked();
-    assert!(
-        view.read_with(cx, |view, _| view.is_classic_find_open()),
-        "classic Find must open while floating Settings is open"
-    );
-    super::press(cx, window, &view, "escape");
-    assert!(!view.read_with(cx, |view, _| view.is_classic_find_open()));
-
-    // 4. External file drop lands in the active pane while Settings is open.
-    assert!(
-        !view.read_with(cx, |view, _| view.drops_blocked()),
-        "drops must not be blocked while floating Settings is open"
-    );
     let pane = view.read_with(cx, |view, _| view.browser.state().focused_pane());
     let drop_at = cx
-        .update_window(window, |_, window, cx| {
-            window.render_frame(cx);
-            let bounds = window.find(("list", pane.get())).bounds();
+        .update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            let bounds = w.find(("list", pane.get())).bounds();
             point(bounds.center().x, bounds.bottom() - px(24.))
         })
         .expect("navo window");
@@ -1480,11 +1396,7 @@ fn recent_sheet_clipboard_palette_classic_find_and_external_drop_work_while_sett
         window,
         FileDropEvent::Entered {
             position: drop_at,
-            paths: ExternalPaths(
-                [std::path::PathBuf::from("outside/dropped.txt")]
-                    .into_iter()
-                    .collect(),
-            ),
+            paths: ExternalPaths([std::path::PathBuf::from(path)].into_iter().collect()),
         }
         .to_platform_input(),
     );
@@ -1498,13 +1410,300 @@ fn recent_sheet_clipboard_palette_classic_find_and_external_drop_work_while_sett
         window,
         FileDropEvent::Submit { position: drop_at }.to_platform_input(),
     );
+    settle(cx, view);
+}
+
+#[gpui_kit::test]
+fn recent_sheet_clipboard_palette_classic_find_and_external_drop_work_while_settings_is_open(
+    cx: &mut TestAppContext,
+) {
+    use navo_fs::Provider as _;
+
+    let fs = fake();
+    fs.add_folder("outside");
+    fs.add_file("outside/dropped.txt", 5);
+    let mut options = options_for(fs.clone(), two_panes(&fs));
+    options.clipboard = Some(Arc::new(TestClipHooks));
+    let (window, view) = open_options(cx, options);
     settle(cx, &view);
+    view.update(cx, |view, _| {
+        view.drag.platform = Some(Rc::new(TestDropPlatform { fs: fs.clone() }));
+    });
+
+    super::press(cx, window, &view, "ctrl-,");
+    assert!(view.read_with(cx, |view, _| view.settings.is_open()));
+
+    // 1. Recent sheet opens while Settings is open.
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |view, cx| view.open_recently_deleted(w, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.recent.is_open()));
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |view, cx| view.close_recently_deleted(w, cx));
+    })
+    .expect("navo window");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    cx.run_until_parked();
+
+    // 2. Clipboard palette opens while Settings is open.
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |view, cx| view.open_clipboard(w, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.clip.is_open()));
+    super::press(cx, window, &view, "escape");
+    assert!(!view.read_with(cx, |view, _| view.clip.is_open()));
+
+    // 3. Classic Find opens while Settings is open.
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |view, cx| view.open_classic_find(w, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.is_classic_find_open()));
+    super::press(cx, window, &view, "escape");
+    assert!(!view.read_with(cx, |view, _| view.is_classic_find_open()));
+
+    // 4. External file drop lands in the active pane while Settings is open.
+    assert!(!view.read_with(cx, |view, _| view.drops_blocked()));
+    drop_external_file(cx, window, &view, "outside/dropped.txt");
+    assert!(fs.metadata(&fs.location("home/dropped.txt")).is_ok());
+    assert!(view.read_with(cx, |view, _| view.settings.is_open()));
+}
+
+#[gpui_kit::test]
+fn f3_in_settings_activates_navo_and_closing_viewer_focuses_navo_pane(cx: &mut TestAppContext) {
+    let fs = fake();
+    let toml = b"# mine\n[appearance]\nmode = \"dark\"\n";
+    let mut options = options_for(fs.clone(), two_panes(&fs));
+    options.files = super::super::FileHooks {
+        head: Arc::new(move |_| {
+            Ok(super::super::viewer::Head {
+                bytes: toml.to_vec(),
+                len: toml.len() as u64,
+            })
+        }),
+        read: Arc::new(move |_| {
+            Ok(super::super::FileText::plain(
+                String::from_utf8_lossy(toml).into_owned(),
+            ))
+        }),
+        ..super::super::FileHooks::none()
+    };
+    options.settings.file = Some(fs.location("home/navo.toml"));
+    options.settings.line_of = Arc::new(|_| {
+        Some(super::super::KeyLine {
+            line: 3,
+            is_missing: false,
+        })
+    });
+    let (window, view) = open_options(cx, options);
+    settle(cx, &view);
+
+    super::press(cx, window, &view, "ctrl-,");
+    let settings = view
+        .read_with(cx, |view, _| view.settings.host.window_handle())
+        .expect("settings window");
     assert!(
-        fs.metadata(&fs.location("home/dropped.txt")).is_ok(),
-        "external file drop must land in the active pane while floating Settings is open"
+        cx.update_window(settings, |_, w, _| w.is_window_active())
+            .expect("settings window"),
+        "Settings must start active"
+    );
+
+    press_settings(cx, settings, "f3");
+    for _ in 0..50 {
+        cx.run_until_parked();
+        settle(cx, &view);
+        if view.read_with(cx, |view, _| view.viewer.is_some()) {
+            break;
+        }
+    }
+    assert!(view.read_with(cx, |view, _| view.viewer.is_some()));
+    assert!(
+        cx.update_window(window, |_, w, _| w.is_window_active())
+            .expect("navo window"),
+        "F3 in Settings must activate Navo"
+    );
+    let viewer_focused = cx
+        .update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            w.focused(cx).is_some()
+        })
+        .expect("navo window");
+    assert!(viewer_focused, "viewer must be focused in Navo");
+
+    // Closing the viewer must focus Navo's pane (not steal focus back to Settings).
+    super::press(cx, window, &view, "escape");
+    assert!(view.read_with(cx, |view, _| view.viewer.is_none()));
+    assert!(view.read_with(cx, |view, _| view.settings.is_open()));
+    let (navo_active, pane_focused) = cx
+        .update_window(window, |_, w, cx| {
+            w.render_frame(cx);
+            (
+                w.is_window_active(),
+                view.read_with(cx, |view, _| view.pane_has_focus(w)),
+            )
+        })
+        .expect("navo window");
+    assert!(
+        navo_active,
+        "closing viewer must keep Navo active, not jump to Settings"
     );
     assert!(
-        view.read_with(cx, |view, _| view.settings.is_open()),
-        "floating Settings must remain open"
+        pane_focused,
+        "closing viewer must focus Navo's pane, not Settings"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_command_center_focuses_navo_pane_while_settings_stays_open(cx: &mut TestAppContext) {
+    let rig = rig(cx, false);
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    assert!(rig.view.read_with(cx, |view, _| view.settings.is_open()));
+
+    cx.update_window(rig.window, |_, w, _| w.activate_window())
+        .expect("navo window");
+    super::press(cx, rig.window, &rig.view, "ctrl-k");
+    assert!(
+        rig.view
+            .read_with(cx, |view, _| view.command_center.is_open())
+    );
+
+    super::press(cx, rig.window, &rig.view, "escape");
+    assert!(
+        !rig.view
+            .read_with(cx, |view, _| view.command_center.is_open())
+    );
+    assert!(rig.view.read_with(cx, |view, _| view.settings.is_open()));
+    let (navo_active, pane_focused) = cx
+        .update_window(rig.window, |_, w, cx| {
+            w.render_frame(cx);
+            (
+                w.is_window_active(),
+                rig.view.read_with(cx, |view, _| view.pane_has_focus(w)),
+            )
+        })
+        .expect("navo window");
+    assert!(
+        navo_active,
+        "closing Command Center must keep Navo active, not jump to Settings"
+    );
+    assert!(
+        pane_focused,
+        "closing Command Center must focus Navo's pane"
+    );
+}
+
+fn push_running_job(cx: &mut TestAppContext, view: &Entity<NavoWindow>) {
+    view.update(cx, |view, cx| {
+        let source_tab = view.browser.state().active_tab().id();
+        view.browser.jobs_mut().push(crate::browser::JobView {
+            id: 1,
+            kind: navo_core::OpKind::Copy,
+            from: None,
+            target: None,
+            sources: 1,
+            progress: navo_fs::Progress {
+                bytes_done: 0,
+                bytes_total: 0,
+                files_done: 0,
+                files_total: 1,
+                current: None,
+                paused: false,
+            },
+            status: crate::browser::JobStatus::Running,
+            is_waiting: false,
+            cancel: navo_fs::CancelToken::new(),
+            source_tab,
+            undo: false,
+            report: crate::browser::RenameReport::default(),
+            first_new: None,
+            refused: Vec::new(),
+        });
+        cx.notify();
+    });
+}
+
+#[gpui_kit::test]
+fn restart_dialog_activates_navo_and_restart_failure_shows_hidden_settings(
+    cx: &mut TestAppContext,
+) {
+    use super::super::{UpdateFailure, UpdateHooks, UpdateView};
+
+    let fs = fake();
+    let mut options = options_for(fs.clone(), two_panes(&fs));
+    options.app_menu.identity.install = crate::app_menu::Install::Installed;
+    let shown_calls: ShownCalls = Arc::default();
+    let recorded_shown = shown_calls.clone();
+    options.open.window_shown = Some(Arc::new(move |raw, shown| {
+        recorded_shown
+            .lock()
+            .expect("shown calls")
+            .push((raw.map(raw_tag), shown));
+        true
+    }));
+    options.settings.updates = UpdateHooks {
+        state: Arc::new(|| UpdateView::Ready {
+            version: "1.0.0".into(),
+        }),
+        restart: Arc::new(|| Err(UpdateFailure::Busy)),
+        ..UpdateHooks::none()
+    };
+    let (window, view) = open_options(cx, options);
+    settle(cx, &view);
+
+    super::press(cx, window, &view, "ctrl-,");
+    let settings = view
+        .read_with(cx, |view, _| view.settings.host.window_handle())
+        .expect("settings window");
+    assert!(
+        cx.update_window(settings, |_, w, _| w.is_window_active())
+            .expect("settings window")
+    );
+
+    // Active job + restart: Navo activates for the restart dialog.
+    push_running_job(cx, &view);
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |view, cx| view.request_restart(w, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(
+        cx.update_window(window, |_, w, _| w.is_window_active())
+            .expect("navo window")
+    );
+
+    // Cancel, hide Settings, finish job, then trigger failing restart:
+    // failure shows and focuses the hidden Settings window.
+    view.update(cx, |view, cx| {
+        view.cancel_restart(cx);
+        view.browser.jobs_mut()[0].status = crate::browser::JobStatus::Done;
+        cx.notify();
+    });
+    click_settings(cx, settings, "title-bar-minimize");
+    assert!(view.read_with(cx, |view, _| view.settings.host.is_hidden()));
+    shown_calls.lock().expect("shown calls").clear();
+
+    cx.update_window(window, |_, w, cx| {
+        view.update(cx, |view, cx| view.request_restart(w, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+
+    assert!(!view.read_with(cx, |view, _| view.settings.host.is_hidden()));
+    assert!(
+        shown_calls
+            .lock()
+            .expect("shown calls")
+            .iter()
+            .any(|(_, shown)| *shown)
+    );
+    assert!(
+        cx.update_window(settings, |_, w, _| w.is_window_active())
+            .expect("settings window")
     );
 }

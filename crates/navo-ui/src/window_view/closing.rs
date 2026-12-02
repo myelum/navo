@@ -195,6 +195,7 @@ impl NavoWindow {
                 view.continue_restart(window, cx);
             }));
         if self.restart_busy() {
+            window.activate_window();
             self.browser.dialog_opened();
             self.settings.updates.restart_dialogs += 1;
             self.settings.updates.restart = Restart::Asking;
@@ -299,7 +300,7 @@ impl NavoWindow {
             .set_view(super::UpdateView::Failed(failure));
         self.forget_update_notice();
         if self.settings.is_open() {
-            self.focus_settings(window, cx);
+            self.open_settings(window, cx);
         } else {
             self.focus_core_pane(window, cx);
         }
