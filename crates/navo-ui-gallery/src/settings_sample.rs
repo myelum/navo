@@ -1,3 +1,6 @@
+#[cfg(test)]
+use gpui_kit::TestSupportExt;
+use navo_ui::NavoTitleBar;
 use navo_ui::git::ToolRow;
 use navo_ui::prelude::*;
 use navo_ui::primitives::TextFieldState;
@@ -5,7 +8,6 @@ use navo_ui::settings::{
     self, Change, DefaultShift, Field, Filter, Folds, GitPage, IndexProgress, Moved, SearchPage,
     ServiceStatus, SettingsBody, Split, Values, VolumeProgress, find_field,
 };
-use navo_ui::side_sheet::{SheetFrame, SheetState, SideSheet};
 use navo_ui::tokens::{Mode, Theme, ThemeChoice};
 use navo_ui::window_view::UpdateView;
 
@@ -111,7 +113,31 @@ fn git_sample(values: Values, field: Field) -> (Values, GitPage) {
     (values, GitPage::new(tools, Some(problem)))
 }
 
-pub fn sheet(t: &Theme, state: &Entity<SheetState>, frame: SheetFrame, shown: &Shown) -> SideSheet {
+/// Wraps `body` in the standalone Settings window frame (`NavoTitleBar` + `settings::content`).
+pub fn frame(t: &Theme, body: SettingsBody) -> AnyElement {
+    let root = div()
+        .id("settings-window")
+        .size_full()
+        .flex()
+        .flex_col()
+        .bg(t.surfaces.sheet)
+        .text_color(t.colors.text)
+        .font_family(t.typography.ui_font.clone())
+        .text_size(t.typography.body)
+        .child(
+            NavoTitleBar::new("Settings")
+                .menu_arrow(false)
+                .on_minimize("Minimise", |_, _| {})
+                .on_close(|_, _| {}),
+        )
+        .child(settings::content(body));
+    #[cfg(test)]
+    let root = root.test_support();
+    root.into_any_element()
+}
+
+/// Builds a Settings window sample for `shown`, optionally constrained to `width` logical px.
+pub fn window(t: &Theme, width: Option<f32>, shown: &Shown) -> AnyElement {
     let theme = match t.mode {
         Mode::Light => ThemeChoice::Light,
         Mode::Dark => ThemeChoice::Dark,
@@ -155,10 +181,14 @@ pub fn sheet(t: &Theme, state: &Entity<SheetState>, frame: SheetFrame, shown: &S
             .find(Some(find_field(t, input).into_any_element())),
         None => body,
     };
+    let body = match width {
+        Some(width) => body.viewport_width(px(width)),
+        None => body,
+    };
     let body = body.upgrade(if shown.extras.has_notice {
         notice()
     } else {
         Vec::new()
     });
-    settings::sheet(state, frame, body).close("escape", |_, _| {})
+    frame(t, body)
 }

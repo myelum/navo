@@ -6,7 +6,7 @@ use gpui_kit::{ElementId, Entity, FocusHandle, Stateful, transparent_black};
 use super::SettingsBody;
 use super::fields::Field;
 use super::fold;
-use super::inspector::{self, Layout};
+use super::inspector::Layout;
 use super::picker;
 use crate::dialog_focus;
 use crate::prelude::*;
@@ -258,8 +258,4 @@ pub(super) fn ring(
         .border_2()
         .border_color(color)
         .child(child)
-}
-
-pub(super) fn layout_for(window: &Window) -> Layout {
-    inspector::Layout::for_width(window.viewport_size().width)
 }

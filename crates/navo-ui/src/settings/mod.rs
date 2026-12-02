@@ -207,6 +207,7 @@ pub struct SettingsBody {
     rollback: RollbackState,
     focus: Option<FocusHandle>,
     scroll: Option<ScrollHandle>,
+    viewport_width: Option<Pixels>,
     on_event: Option<Handler>,
     summon_key_taken: bool,
     clipboard_key_taken: bool,
@@ -215,6 +216,14 @@ pub struct SettingsBody {
 }
 
 impl SettingsBody {
+    /// Computes the responsive Settings layout from the explicit override or real window viewport.
+    fn layout_for(&self, window: &Window) -> inspector::Layout {
+        let width = self
+            .viewport_width
+            .unwrap_or_else(|| window.viewport_size().width);
+        inspector::Layout::for_width(width)
+    }
+
     pub(super) fn effective_filter(&self) -> Filter {
         let filter = self.filter.clone().marking(&self.values);
         if self.values.changed_count() == 0 {
@@ -499,7 +508,7 @@ impl RenderOnce for SettingsBody {
         let t = tokens::current(cx).clone();
         self.filter = self.effective_filter();
         let section = section_of(self.row);
-        let layout = inspector::Layout::for_width(window.viewport_size().width);
+        let layout = self.layout_for(window);
         let handles = self
             .handles
             .take()

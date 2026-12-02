@@ -268,8 +268,8 @@ const MORE: [PageInfo; 170] = join(&MID, &clip_palette::ALL);
 const SETUP: [PageInfo; 193] = join(&MORE, &setup::ALL);
 
 /// Job cards for moves that kept files in place, at desktop width and in a 390 px column,
-/// followed by the terminal grid showcase.
-const KEPT: [PageInfo; 3] = [
+/// followed by the terminal grid showcase and standalone Settings window pages.
+const KEPT: [PageInfo; 5] = [
     info(Page::KeptJobs, "Kept files", "mr1d4-kept", false),
     info(
         Page::KeptJobs390,
@@ -278,6 +278,18 @@ const KEPT: [PageInfo; 3] = [
         false,
     ),
     info(Page::Terminal, "Terminal", "nv13c-terminal", true),
+    info(
+        Page::SettingsWindow390,
+        "Settings window, 390",
+        "sw13-settings-390",
+        false,
+    ),
+    info(
+        Page::SettingsWindow1040,
+        "Settings window, 1040",
+        "sw13-settings-1040",
+        false,
+    ),
 ];
 
-pub const PAGES: [PageInfo; 196] = join(&SETUP, &KEPT);
+pub const PAGES: [PageInfo; 198] = join(&SETUP, &KEPT);

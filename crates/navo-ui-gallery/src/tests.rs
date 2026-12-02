@@ -331,6 +331,81 @@ fn the_sheet_pages_cover_the_passive_pane_on_each_side(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn the_settings_window_pages_render_narrow_and_wide_in_both_themes(cx: &mut TestAppContext) {
+    let (window, gallery) = cx.update(|cx| {
+        navo_ui::init(Mode::Light, cx).expect("bundled fonts load");
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1280.), px(900.)),
+            })),
+            ..Default::default()
+        };
+        navo_ui::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Gallery::new(Mode::Light, window, cx))
+        })
+        .expect("open the gallery window")
+    });
+    for mode in [Mode::Light, Mode::Dark] {
+        for (page, expected_size, is_narrow) in [
+            (Page::SettingsWindow390, size(px(390.), px(700.)), true),
+            (Page::SettingsWindow1040, size(px(1040.), px(800.)), false),
+        ] {
+            cx.update(|cx| {
+                gallery.update(cx, |gallery, cx| {
+                    gallery.set_page(page, cx);
+                    gallery.set_mode(mode, cx);
+                });
+            });
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let frame = window.find("settings-window");
+                assert_eq!(frame.bounds().size, expected_size, "{page:?} {mode:?}");
+                assert!(window.find("title-bar").visible(), "{page:?} {mode:?}");
+                assert!(
+                    window.find("settings-content").visible(),
+                    "{page:?} {mode:?}"
+                );
+                assert!(
+                    window.find("settings-inspector").visible(),
+                    "{page:?} {mode:?}"
+                );
+                assert!(window.try_find("settings-sheet").is_none());
+                assert!(window.try_find("side-sheet-scrim").is_none());
+                if is_narrow {
+                    assert!(
+                        window.find("settings-page-picker").visible(),
+                        "{page:?} {mode:?}"
+                    );
+                    assert!(window.try_find("settings-nav").is_none());
+                } else {
+                    assert!(window.find("settings-nav").visible(), "{page:?} {mode:?}");
+                    assert!(window.try_find("settings-page-picker").is_none());
+                }
+            })
+            .expect("window");
+        }
+        cx.update(|cx| {
+            gallery.update(cx, |gallery, cx| {
+                gallery.set_page(Page::Shortcuts, cx);
+                gallery.set_mode(mode, cx);
+            });
+        });
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("title-bar").visible(), "Shortcuts {mode:?}");
+            assert!(
+                window.find("settings-content").visible(),
+                "Shortcuts {mode:?}"
+            );
+            assert!(window.try_find("settings-sheet").is_none());
+            assert!(window.try_find("side-sheet-scrim").is_none());
+        })
+        .expect("window");
+    }
+}
+
+#[gpui_kit::test]
 fn the_terminal_page_renders_in_both_themes(cx: &mut TestAppContext) {
     let (window, gallery) = cx.update(|cx| {
         navo_ui::init(Mode::Light, cx).expect("bundled fonts load");

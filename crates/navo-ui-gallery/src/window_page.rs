@@ -24,8 +24,7 @@ use navo_ui::shortcuts::ShortcutsPage;
 use navo_ui::side_sheet::{SheetFrame, SheetState, Side as PaneSide};
 use navo_ui::tokens::{self, Density, Mode, Theme, ThemeChoice};
 use navo_ui::window_view::{
-    DELETE_WARNING, delete_warning_in, key_labels, keys_in_layer, layer_keys, settings_labels_in,
-    window_view_menu,
+    DELETE_WARNING, delete_warning_in, key_labels, layer_keys, window_view_menu,
 };
 use navo_ui::{HeaderSearch, NavoTitleBar};
 
@@ -144,19 +143,7 @@ impl WindowPage {
         }
     }
 
-    fn shows_settings(&self) -> bool {
-        self.sheet
-            .as_ref()
-            .is_some_and(|sheet| sheet.shows.settings.is_some() || sheet.shows.shortcuts.is_some())
-    }
-
     fn fkey_bar(&self) -> Option<FKeyBar> {
-        if self.shows_settings() {
-            let labels = settings_labels_in(Keymap::builtin());
-            return Some(
-                FKeyBar::new("fkeys", keys_in_layer(&labels, self.held)).layers(self.held, labels),
-            );
-        }
         if !self.parts.fkey_bar {
             return None;
         }
@@ -311,6 +298,21 @@ impl WindowPage {
         }
     }
 
+    fn settings_window(&self, t: &Theme) -> Option<AnyElement> {
+        let sheet = self.sheet.as_ref()?;
+        match (&sheet.shows.shortcuts, sheet.shows.settings) {
+            (Some(page), _) => Some(shortcuts_sample::window(t, sheet.shows.window_width, page)),
+            (None, Some(field)) => {
+                let shown = Shown {
+                    field,
+                    extras: &sheet.shows.extras,
+                };
+                Some(settings_sample::window(t, sheet.shows.window_width, &shown))
+            }
+            (None, None) => None,
+        }
+    }
+
     fn sheet_layer(&self, t: &Theme, window: &Window) -> Option<impl IntoElement + use<>> {
         let sheet = self.sheet.as_ref()?;
         let width = sheet
@@ -320,36 +322,16 @@ impl WindowPage {
         let body = width - t.spacing.md * 2.;
         let passive_card = (body - t.spacing.md) / 2.;
         let frame = SheetFrame::new(body, passive_card, sheet.shows.active);
-        let frame = if self.shows_settings() {
-            frame.covering_passive_card()
-        } else {
-            frame
-        };
-        let shown = match (&sheet.shows.shortcuts, sheet.shows.settings) {
-            (Some(page), _) => shortcuts_sample::sheet(&sheet.state, frame, page),
-            (None, Some(field)) => {
-                let shown = Shown {
-                    field,
-                    extras: &sheet.shows.extras,
-                };
-                settings_sample::sheet(t, &sheet.state, frame, &shown)
-            }
-            (None, None) => match self.preview_parts {
-                Some(parts) => sheet_sample::sheet_with_parts(t, &sheet.state, frame, parts),
-                None => sheet_sample::sheet(t, &sheet.state, frame),
-            },
-        };
-        let (block, inline) = if self.shows_settings() {
-            (px(0.), px(0.))
-        } else {
-            (t.spacing.xs, t.spacing.md)
+        let shown = match self.preview_parts {
+            Some(parts) => sheet_sample::sheet_with_parts(t, &sheet.state, frame, parts),
+            None => sheet_sample::sheet(t, &sheet.state, frame),
         };
         let layer = div()
             .absolute()
-            .top(block)
-            .bottom(block)
-            .left(inline)
-            .right(inline);
+            .top(t.spacing.xs)
+            .bottom(t.spacing.xs)
+            .left(t.spacing.md)
+            .right(t.spacing.md);
         Some(layer.child(shown.accent_ring(sheet.shows.is_ringed)))
     }
 
@@ -376,6 +358,9 @@ impl WindowPage {
 impl Render for WindowPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens::current(cx).clone();
+        if let Some(settings) = self.settings_window(&t) {
+            return settings;
+        }
         let (left, right) = (self.card(0, window, cx), self.card(1, window, cx));
         let panes = Splitter::new("panes", &self.split, left, right).line_on_hover();
         let is_open = self.is_menu_open;
@@ -410,5 +395,6 @@ impl Render for WindowPage {
             .children(self.fkey_bar())
             .children(menu)
             .children(view_menu)
+            .into_any_element()
     }
 }

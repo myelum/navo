@@ -106,7 +106,7 @@ pub struct Gallery {
     sheet_windows: [Entity<WindowPage>; 9],
     help_windows: [Entity<WindowPage>; 3],
     fold_windows: [Entity<WindowPage>; 4],
-    settings_windows: [Entity<WindowPage>; 7],
+    settings_windows: [Entity<WindowPage>; 9],
     hint_windows: [Entity<WindowPage>; 4],
     notice_windows: [Entity<WindowPage>; 2],
     parts_windows: [Entity<WindowPage>; 3],

@@ -80,7 +80,7 @@ fn hints_for(body: &SettingsBody) -> Vec<ContentHint> {
 impl RenderOnce for SettingsContent {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens::current(cx).clone();
-        let layout = stops::layout_for(window);
+        let layout = self.body.layout_for(window);
         let handles = stops::Handles::collect(&self.body, window, cx);
         let all_stops = stops::Stops::collect(&self.body, layout, &handles, cx);
         let picker_menu = handles.picker.clone();

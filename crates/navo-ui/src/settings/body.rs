@@ -39,6 +39,7 @@ impl SettingsBody {
             rollback: RollbackState::default(),
             focus: None,
             scroll: None,
+            viewport_width: None,
             on_event: None,
             summon_key_taken: false,
             clipboard_key_taken: false,
@@ -197,6 +198,13 @@ impl SettingsBody {
     #[must_use]
     pub fn track_scroll(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// Overrides the viewport width used for responsive layout breakpoints (used by gallery frames).
+    #[must_use]
+    pub fn viewport_width(mut self, width: Pixels) -> Self {
+        self.viewport_width = Some(width);
         self
     }
 

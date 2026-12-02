@@ -74,7 +74,7 @@ pub fn sheet_windows(window: &mut Window, cx: &mut App) -> [Entity<WindowPage>; 
     })
 }
 
-pub fn settings_windows(window: &mut Window, cx: &mut App) -> [Entity<WindowPage>; 7] {
+pub fn settings_windows(window: &mut Window, cx: &mut App) -> [Entity<WindowPage>; 9] {
     let input = text_field_state("Find a setting by name, key or help", window, cx);
     input.update(cx, |state, cx| state.set_value("sort", window, cx));
     let progress = text_field_state("Find a setting by name, key or help", window, cx);
@@ -93,6 +93,8 @@ pub fn settings_windows(window: &mut Window, cx: &mut App) -> [Entity<WindowPage
         ),
         (Field::GitTool, false, None, false, None),
         (Field::GitToolCommand, false, None, false, Some(MINIMUM)),
+        (Field::Theme, false, None, false, Some(SETTINGS_NARROW.0)),
+        (Field::Theme, false, None, false, Some(SETTINGS_WIDE.0)),
     ]
     .map(
         |(field, has_notice, find, is_scrolled_to_end, window_width)| {
@@ -123,10 +125,16 @@ pub fn fold_windows(window: &mut Window, cx: &mut App) -> [Entity<WindowPage>; 4
         input.update(cx, |state, cx| state.set_value("width", window, cx));
         Some((input, "width"))
     };
-    [(None, true), (find(), false), (None, true), (find(), false)].map(|(find, on_fold)| {
+    [
+        (None, true, None),
+        (find(), false, None),
+        (None, true, Some(PHONE)),
+        (find(), false, Some(PHONE)),
+    ]
+    .map(|(find, on_fold, window_width)| {
         let shows = SheetShows {
             active: Side::Left,
-            window_width: None,
+            window_width,
             is_ringed: false,
             settings: Some(Field::WindowExtWidth),
             extras: Extras {
@@ -152,8 +160,18 @@ pub fn fold_element(page: Page, windows: &[Entity<WindowPage>; 4]) -> Option<Any
     }
 }
 
-pub fn settings_element(page: Page, windows: &[Entity<WindowPage>; 7]) -> Option<AnyElement> {
-    let [display, upgrade, find, search, index, git, git_minimum] = windows;
+pub fn settings_element(page: Page, windows: &[Entity<WindowPage>; 9]) -> Option<AnyElement> {
+    let [
+        display,
+        upgrade,
+        find,
+        search,
+        index,
+        git,
+        git_minimum,
+        window_narrow,
+        window_wide,
+    ] = windows;
     let shown = match page {
         Page::SettingsDisplay => display,
         Page::SettingsUpgrade => upgrade,
@@ -162,6 +180,16 @@ pub fn settings_element(page: Page, windows: &[Entity<WindowPage>; 7]) -> Option
         Page::IndexProgress => index,
         Page::SettingsGit => git,
         Page::SettingsGitMinimum => return Some(fixed(MINIMUM, git_minimum)),
+        Page::SettingsWindow390 => {
+            return Some(fixed_box(
+                SETTINGS_NARROW.0,
+                SETTINGS_NARROW.1,
+                window_narrow,
+            ));
+        }
+        Page::SettingsWindow1040 => {
+            return Some(fixed_box(SETTINGS_WIDE.0, SETTINGS_WIDE.1, window_wide));
+        }
         _ => return None,
     };
     Some(shown.clone().into_any_element())
@@ -223,11 +251,22 @@ pub const WIDE: f32 = 1440.;
 const SIX_WIDE: f32 = 1280.;
 const PHONE: f32 = 390.;
 const MINIMUM: f32 = 480.;
+const SETTINGS_NARROW: (f32, f32) = (390., 700.);
+const SETTINGS_WIDE: (f32, f32) = (1040., 800.);
 
 fn fixed(width: f32, window: &Entity<WindowPage>) -> AnyElement {
     div()
         .w(px(width))
         .h_full()
+        .flex_none()
+        .child(window.clone())
+        .into_any_element()
+}
+
+fn fixed_box(width: f32, height: f32, window: &Entity<WindowPage>) -> AnyElement {
+    div()
+        .w(px(width))
+        .h(px(height))
         .flex_none()
         .child(window.clone())
         .into_any_element()

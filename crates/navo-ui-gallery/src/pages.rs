@@ -206,6 +206,8 @@ pub enum Page {
     KeptJobs,
     KeptJobs390,
     Terminal,
+    SettingsWindow390,
+    SettingsWindow1040,
 }
 
 #[derive(Clone, Copy)]
