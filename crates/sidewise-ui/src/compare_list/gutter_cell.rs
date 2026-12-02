@@ -1,4 +1,4 @@
-//! One cell of the folder compare's centre gutter (D33): a word pill on the pane's rail colour.
+//! One cell of the folder compare's centre gutter (D33): a word pill over the rail colour.
 //!
 //! Sizes follow `design/prototypes/compare-marks-d114.html`, direction 2 with words.
 
@@ -69,6 +69,23 @@ fn pill(t: &Theme, label: &GutterLabel, compact: bool, width: Pixels) -> Div {
         .child(div().min_w_0().truncate().child(label.text.words()))
 }
 
+/// The gutter's rail: one full-height strip on the pane's trailing edge, behind the rows.
+///
+/// It has no handlers, so it takes no hit: row clicks, hover text and the scrollbar stay intact.
+#[must_use]
+pub fn gutter_rail(t: &Theme, width: Pixels) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(width)
+        .bg(t.colors.rail)
+        .border_l_1()
+        .border_r_1()
+        .border_color(t.colors.line)
+}
+
 /// The gutter cell of one row, `width` wide and as tall as its row; `None` leaves it empty.
 ///
 /// `id` must be unique among the visible cells, as the hover text needs it.
@@ -80,17 +97,14 @@ pub fn gutter_cell(
     label: Option<&GutterLabel>,
 ) -> impl IntoElement {
     let compact = width < WIDE;
+    // Transparent: the full-height `gutter_rail` behind the list paints the rail and its hairlines.
     let cell = div()
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .w(width)
-        .h_full()
-        .bg(t.colors.rail)
-        .border_l_1()
-        .border_r_1()
-        .border_color(t.colors.line);
+        .h_full();
     cell.when_some(label, |cell, label| {
         let tip = label.hover.clone();
         cell.child(

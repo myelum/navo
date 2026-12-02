@@ -9,7 +9,7 @@ use gpui_kit::{
     ParentElement, Pixels, RenderOnce, SharedString, Styled, Window, canvas, div,
 };
 
-use super::gutter_cell::gutter_cell;
+use super::gutter_cell::{gutter_cell, gutter_rail};
 use super::row::{RowLook, row_element};
 use super::{CompareEvent, EventHandler, gutter_width};
 use crate::browser::RowView;
@@ -249,6 +249,8 @@ impl RenderOnce for CompareList {
                 .gutter
                 .then(|| gutter_width(window.viewport_size().width)),
         });
+        // Painted first, so the rows and the scrollbar draw over it.
+        let rail = rows.gutter.map(|width| gutter_rail(&t, width));
         let described = Rc::clone(&rows);
         let list = VirtualList::new(
             "rows",
@@ -260,6 +262,9 @@ impl RenderOnce for CompareList {
         .label(self.label)
         .describe_rows(move |index| described.describe(index));
         let watch = self.on_scroll.map(|watch| scroll_watch(self.scroll, watch));
-        shell.child(focused.child(list)).children(watch)
+        shell
+            .children(rail)
+            .child(focused.child(list))
+            .children(watch)
     }
 }
