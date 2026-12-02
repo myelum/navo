@@ -5,7 +5,7 @@ use navo_automotive::space::{ScaleMode, Target, Tile};
 use navo_l10n::tr;
 
 use super::layout::GROUPINGS;
-use super::rich::{Pick, RichHost, RichSpace};
+use super::rich::{Pick, RichHost, RichSpace, drill_group};
 use super::strip::Step;
 use navo_ui::prelude::*;
 use navo_ui::viewer_sdk::keys_bar::hint;
@@ -17,6 +17,7 @@ pub(super) const STRIP_CONTEXT: &str = "SpaceStrip";
 pub(super) const TREEMAP_CONTEXT: &str = "SpaceTreemap";
 static OPEN_MODULE: LazyLock<String> = LazyLock::new(|| tr("space-open-module"));
 static ALL_MODULES: LazyLock<String> = LazyLock::new(|| tr("space-all-modules"));
+static ALL_GROUPS: LazyLock<String> = LazyLock::new(|| tr("space-treemap-all"));
 
 gpui_kit::actions!(
     space_view,
@@ -115,6 +116,7 @@ pub fn part_keys(rich: &RichSpace, cx: &App) -> Option<Vec<Key>> {
             .into_iter()
             .chain(next_part(cx))
             .chain(rich.module.as_ref().map(|_| ("Bksp", ALL_MODULES.as_str())))
+            .chain(rich.drill.as_ref().map(|_| ("Bksp", ALL_GROUPS.as_str())))
             .collect(),
         ),
     }
@@ -290,8 +292,14 @@ fn change_region<V: RichHost>(view: &mut V, below: bool, window: &mut Window, cx
 
 fn zoom<V: RichHost>(view: &mut V, out: bool, window: &Window, cx: &mut Context<V>) {
     let part = current(view, window, cx);
-    if out && matches!(part, Some((_, Part::Treemap))) && view.leave_module(cx) {
-        return;
+    if out && matches!(part, Some((_, Part::Treemap))) {
+        if view.rich().exit_drill(cx) {
+            cx.notify();
+            return;
+        }
+        if view.leave_module(cx) {
+            return;
+        }
     }
     let strip = match part {
         Some((_, Part::Strip(at))) => view.rich().strips.get(at).cloned(),
@@ -317,9 +325,17 @@ fn pick_group<V: RichHost>(view: &mut V, window: &Window, cx: &mut Context<V>) {
     let Some((_, Part::Treemap)) = current(view, window, cx) else {
         return cx.propagate();
     };
-    if let Some(id) = view.rich().tile
-        && !view.enter_module(id, cx)
-    {
+    let (is_drilled, tile) = {
+        let rich = view.rich();
+        (rich.is_drilled(), rich.tile)
+    };
+    let Some(id) = tile else {
+        return;
+    };
+    if is_drilled {
+        view.rich().select_drill_child(id, cx);
+        cx.notify();
+    } else if !view.enter_module(id, cx) && !drill_group(view, id, cx) {
         view.picked(Pick::Group(id), cx);
     }
 }

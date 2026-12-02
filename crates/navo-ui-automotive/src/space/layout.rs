@@ -9,12 +9,13 @@ use navo_l10n::{t, tr};
 use super::bars::{Legend, RegionHead, UsageBar, UsageLine};
 use super::keys::Part;
 use super::model::RichModel;
-use super::rich::{Pick, RichHost, RichSpace};
+use super::rich::{Pick, RichHost, RichSpace, drill_group};
 use super::switch::{Choice, switch};
-use super::treemap::{Treemap, TreemapEvent};
+use super::treemap::{Treemap, TreemapBreadcrumb, TreemapEvent};
 use navo_ui::format;
 use navo_ui::prelude::*;
 use navo_ui::tokens::Theme;
+use navo_ui::viewer_sdk::actions::Back;
 use navo_ui::viewer_sdk::parts::LayoutParts;
 
 const HEAD_WIDTH: f32 = 200.;
@@ -214,6 +215,36 @@ fn grouping_switch<V: RichHost>(t: &Theme, model: &RichModel, view: WeakEntity<V
     )
 }
 
+fn handle_treemap_pick<V: RichHost>(
+    view: &mut V,
+    id: u32,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    let (is_drilled, should_drill, focus) = {
+        let rich = view.rich();
+        rich.part = Part::Treemap;
+        (
+            rich.is_drilled(),
+            rich.pick == Some(Pick::Group(id)) && rich.can_drill(id),
+            rich.treemap_focus.clone(),
+        )
+    };
+    if let Some(focus) = focus {
+        window.focus(&focus, cx);
+    }
+    if is_drilled {
+        view.rich().select_drill_child(id, cx);
+        cx.notify();
+        return;
+    }
+    if should_drill && drill_group(view, id, cx) {
+        return;
+    }
+    view.rich().tile = Some(id);
+    view.picked(Pick::Group(id), cx);
+}
+
 fn treemap_box<V: RichHost>(rich: &RichSpace, model: &RichModel, cx: &mut Context<V>) -> Div {
     let measure = cx.weak_entity();
     let ruler = canvas(
@@ -229,20 +260,38 @@ fn treemap_box<V: RichHost>(rich: &RichSpace, model: &RichModel, cx: &mut Contex
     .absolute()
     .size_full();
     let stripped = model.stripped;
-    let selected = match rich.pick {
-        Some(Pick::Group(id)) => Some(id),
-        _ => None,
+    let selected = if rich.is_drilled() {
+        rich.drilled_selected_child()
+    } else {
+        match rich.pick {
+            Some(Pick::Group(id)) => Some(id),
+            _ => None,
+        }
     };
     let picker = cx.weak_entity();
     let on_pick = move |TreemapEvent::Pick(id), window: &mut Window, cx: &mut App| {
-        let _ = picker.update(cx, |view, cx| {
-            let rich = view.rich();
-            rich.part = Part::Treemap;
-            rich.tile = Some(id);
-            if let Some(focus) = &rich.treemap_focus {
-                window.focus(focus, cx);
+        let _ = picker.update(cx, |view, cx| handle_treemap_pick(view, id, window, cx));
+    };
+    let driller = cx.weak_entity();
+    let on_drill = move |id: u32, window: &mut Window, cx: &mut App| {
+        let _ = driller.update(cx, |view, cx| {
+            let focus = {
+                let rich = view.rich();
+                rich.part = Part::Treemap;
+                rich.treemap_focus.clone()
+            };
+            if let Some(focus) = focus {
+                window.focus(&focus, cx);
             }
-            view.picked(Pick::Group(id), cx);
+            if !drill_group(view, id, cx) {
+                handle_treemap_pick(view, id, window, cx);
+            }
+        });
+    };
+    let hoverer = cx.weak_entity();
+    let on_hover = move |hovered: Option<u32>, _: &mut Window, cx: &mut App| {
+        let _ = hoverer.update(cx, |view, cx| {
+            view.rich().hover_drill_child(hovered, cx);
         });
     };
     let map = rich.tiles().filter(|_| !stripped).map(|tiles| {
@@ -250,6 +299,8 @@ fn treemap_box<V: RichHost>(rich: &RichSpace, model: &RichModel, cx: &mut Contex
             .selected(selected)
             .focus(rich.treemap_focus.clone(), rich.tile)
             .on_event(on_pick)
+            .on_drill(on_drill)
+            .on_hover(on_hover)
     });
     let note = stripped
         .then(|| Treemap::new("space-treemap", rich.groups(), Rc::from(Vec::new())).stripped(true));
@@ -273,6 +324,14 @@ fn module_path(t: &Theme, name: &str) -> impl IntoElement {
         .text_size(t.typography.small)
         .text_color(t.colors.text)
         .child(name)
+}
+
+fn exit_drill_view<V: RichHost>(view: &WeakEntity<V>, cx: &mut App) {
+    let _ = view.update(cx, |view, cx| {
+        if view.rich().exit_drill(cx) {
+            cx.notify();
+        }
+    });
 }
 
 fn who_panel<V: RichHost>(
@@ -311,6 +370,12 @@ fn who_panel<V: RichHost>(
                 .child(hint.unwrap_or_else(|| tr("space-who-none"))),
         )
         .child(grouping_switch(t, model, cx.weak_entity()));
+    let zoomer = cx.weak_entity();
+    let crumb = rich.drilled_name().map(|name| {
+        TreemapBreadcrumb::new(name.to_owned(), move |_, cx| {
+            exit_drill_view(&zoomer, cx);
+        })
+    });
     div()
         .id("space-who")
         .role(Role::Group)
@@ -323,6 +388,7 @@ fn who_panel<V: RichHost>(
         .min_h_0()
         .child(title)
         .children(rich.module.as_ref().map(|name| module_path(t, name)))
+        .children(crumb)
         .child(treemap_box(rich, model, cx))
 }
 
@@ -371,7 +437,19 @@ pub fn rich_layout<V: RichHost>(
     mut look: RichLook,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
-    let root = div().id("space-rich").flex().flex_col().flex_1().min_h_0();
+    let root = div()
+        .id("space-rich")
+        .on_action(cx.listener(|view, _: &Back, _, cx| {
+            if view.rich().exit_drill(cx) {
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
+        }))
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0();
     let Some(model) = rich.model.clone() else {
         return root
             .child(provenance(t, tr("space-loading")))

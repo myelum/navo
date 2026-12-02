@@ -199,3 +199,61 @@ fn a_focused_module_outline_never_paints_over_its_children(cx: &mut gpui_kit::Te
         .expect("window");
     }
 }
+
+#[gpui_kit::test]
+fn standalone_treemap_breadcrumb_zooms_out_on_click_and_escape(cx: &mut gpui_kit::TestAppContext) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui_kit::FocusHandle;
+    use gpui_kit::test::TestWindowExt;
+    use navo_ui::prelude::*;
+
+    use super::{Treemap, TreemapGroup};
+
+    struct Host {
+        focus: FocusHandle,
+        zoom_outs: Rc<Cell<usize>>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let group = TreemapGroup {
+                id: 0,
+                name: "Can_Init".into(),
+                by_kind: [0; navo_automotive::space::Kind::COUNT],
+                parts: Vec::new(),
+            };
+            let tile = tile(Target::Item(0), true);
+            let hits = Rc::clone(&self.zoom_outs);
+            div().w(px(400.)).h(px(200.)).child(
+                Treemap::new("map", vec![group].into(), vec![tile].into())
+                    .focus(Some(self.focus.clone()), Some(0))
+                    .breadcrumb(Some("Can".into()))
+                    .on_zoom_out(move |_, _| {
+                        hits.set(hits.get() + 1);
+                    }),
+            )
+        }
+    }
+
+    let zoom_outs = Rc::new(Cell::new(0usize));
+    let (window, host) = navo_ui::test_support::open_window(cx, |_, cx| Host {
+        focus: cx.focus_handle(),
+        zoom_outs: Rc::clone(&zoom_outs),
+    });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("treemap-breadcrumb").is_some());
+        window.click("treemap-breadcrumb-root", cx);
+    })
+    .expect("window");
+    assert_eq!(zoom_outs.get(), 1);
+    let focus = host.read_with(cx, |host, _| host.focus.clone());
+    cx.update_window(window, |_, window, cx| {
+        window.focus(&focus, cx);
+        window.render_frame(cx);
+    })
+    .expect("window");
+    cx.simulate_keystrokes(window, "escape");
+    assert_eq!(zoom_outs.get(), 2);
+}

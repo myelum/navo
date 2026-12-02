@@ -2,6 +2,8 @@
 //! model, layout, facts, sibling discovery, and keyboard navigation) for automotive viewers.
 
 mod bars;
+#[cfg(test)]
+mod drill_tests;
 mod facts;
 mod keys;
 mod layout;
@@ -17,7 +19,7 @@ pub use bars::{FileBytes, FileBytesBar, FilePart, Legend, RegionHead, UsageBar, 
 pub use strip::{
     Item as StripItem, Label as StripLabel, MemoryStrip, Step as StripStep, StripData, StripEvent,
 };
-pub use treemap::{Treemap, TreemapEvent, TreemapGroup, TreemapPart};
+pub use treemap::{Treemap, TreemapBreadcrumb, TreemapEvent, TreemapGroup, TreemapPart};
 
 pub(crate) use facts::{Picked, pick_facts, share_cell, share_head, share_of};
 pub(crate) use keys::{Part, bind_keys, host_context, next_part, part_keys, space_keys};

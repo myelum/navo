@@ -34,12 +34,21 @@ space-kind-fill = linker fill
 space-kind-free = free
 space-kind-reserved = reserved
 space-usage-label = { $name }: { $percent }% used, { $free } free
+space-usage-label-overflow = { $name }: { $percent }% used, overflow by { $overflow }
 space-usage-label-unknown = { $name }: { $used } used, free not known
 space-usage-label-sizeless = { $name }: { $used } used
 space-usage-line = { $used } used · { $free } free · of { $total }
 space-usage-line-reserved = { $used } used · { $free } free · { $reserved } reserved · of { $total }
+space-usage-line-overflow = { $used } used · overflow by { $overflow } · of { $total }
+space-usage-line-overflow-reserved = { $used } used · { $reserved } reserved · overflow by { $overflow } · of { $total }
 space-usage-used = { $used } used
 space-usage-unknown = free not known: no .map or .mdf beside this file
+space-budget-overflow = Overflow by { $overflow } ({ $percent }%)
+space-budget-headroom = Headroom { $free } ({ $percent }%)
+space-budget-largest-gap = { $count ->
+    [one] Largest free gap { $size } ({ $count } gap)
+   *[other] Largest free gap { $size } ({ $count } gaps)
+}
 space-file-bytes-title = File bytes
 space-file-bytes-label = File bytes: { $loaded } loaded, { $dwarf } DWARF, { $notes } notes, { $symbols } symbols and strings, { $other } other
 space-file-loaded = loaded
@@ -80,6 +89,8 @@ space-who-hint = { $region } · { $bytes } used
 space-who-none = No loaded bytes to trace.
 space-open-module = Open
 space-all-modules = All modules
+space-treemap-all = All
+space-treemap-breadcrumb-label = All > { $group }
 space-group-module = Module
 space-group-source = Source file
 space-group-object = Object file

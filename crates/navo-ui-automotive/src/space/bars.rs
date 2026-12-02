@@ -1,19 +1,24 @@
 mod file;
 
-use gpui_kit::base::TestSupportExt;
+use std::sync::Arc;
+
+use gpui_kit::base::{TestSupportExt, TestTextExt};
 use gpui_kit::{RenderOnce, Role, pattern_slash, relative};
-use navo_automotive::space::{Kind, Region};
+use navo_automotive::space::{Kind, Region, RegionBudget, region_budget};
 use navo_l10n::{t, tr};
 
 pub use file::{FileBytes, FileBytesBar, FilePart};
 
 use navo_ui::format;
 use navo_ui::prelude::*;
+use navo_ui::primitives::{IconName, icon};
 use navo_ui::tokens::{self, MemKind, Theme};
 
 const BAR_HEIGHT: f32 = 14.;
 const THIN_BAR_HEIGHT: f32 = 6.;
 const SWATCH: f32 = 10.;
+const BADGE_ICON: f32 = 12.;
+const LOW_HEADROOM_PCT: f64 = 10.;
 const SHOWN_KINDS: usize = 5;
 
 pub(super) fn percent_text(used: u64, total: u64) -> String {
@@ -29,8 +34,35 @@ pub(super) fn percent_text(used: u64, total: u64) -> String {
     }
 }
 
+fn taken_percent_text(used: u64, reserved: u64, total: u64) -> String {
+    let taken = u128::from(used) + u128::from(reserved);
+    if taken == 0 {
+        return "0".into();
+    }
+    if total == 0 {
+        return "100".into();
+    }
+    let total_wide = u128::from(total);
+    if taken > total_wide {
+        let whole = taken.saturating_mul(100) / total_wide;
+        return if whole <= 100 {
+            ">100".into()
+        } else {
+            whole.to_string()
+        };
+    }
+    match taken.saturating_mul(100) / total_wide {
+        0 => "<1".into(),
+        whole => whole.to_string(),
+    }
+}
+
 fn sized_total(region: &Region) -> Option<u64> {
     region.total.filter(|total| *total > 0)
+}
+
+fn is_overflowing(region: &Region, budget: &RegionBudget) -> bool {
+    sized_total(region).is_some() && budget.overflow
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -57,31 +89,49 @@ pub(super) fn bar_parts(region: &Region) -> Vec<(Part, f64)> {
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn usage_label(region: &Region) -> String {
+    usage_label_for(region, &region_budget(region))
+}
+
+fn usage_label_for(region: &Region, budget: &RegionBudget) -> String {
     let name = region.name.clone();
-    match (sized_total(region), region.free()) {
-        (Some(total), Some(free)) => t!(
-            "space-usage-label",
-            name = name,
-            percent = percent_text(region.used, total),
-            free = format::size(free)
-        ),
-        _ if region.total == Some(0) => t!(
+    if let Some(total) = sized_total(region) {
+        if budget.overflow {
+            return t!(
+                "space-usage-label-overflow",
+                name = name,
+                percent = taken_percent_text(region.used, budget.reserved, total),
+                overflow = format::size(budget.overflow_bytes)
+            );
+        }
+        if let Some(free) = budget.free {
+            return t!(
+                "space-usage-label",
+                name = name,
+                percent = percent_text(region.used, total),
+                free = format::size(free)
+            );
+        }
+    }
+    if region.total == Some(0) {
+        t!(
             "space-usage-label-sizeless",
             name = name,
             used = format::size(region.used)
-        ),
-        _ => t!(
+        )
+    } else {
+        t!(
             "space-usage-label-unknown",
             name = name,
             used = format::size(region.used)
-        ),
+        )
     }
 }
 
 pub(super) fn usage_lines(region: &Region, reserved: Option<u64>) -> Vec<String> {
     let used = format::size(region.used);
-    let (Some(free), Some(total)) = (region.free(), sized_total(region)) else {
+    let Some(total) = sized_total(region) else {
         let used_line = t!("space-usage-used", used = used);
         return if region.total == Some(0) {
             vec![used_line]
@@ -89,16 +139,42 @@ pub(super) fn usage_lines(region: &Region, reserved: Option<u64>) -> Vec<String>
             vec![used_line, tr("space-usage-unknown")]
         };
     };
-    let (free, total) = (format::size(free), format::size(total));
-    vec![match reserved.filter(|reserved| *reserved > 0) {
+    let budget = region_budget(region);
+    let total_text = format::size(total);
+    let reserved = reserved.filter(|reserved| *reserved > 0);
+    if budget.overflow {
+        let overflow = format::size(budget.overflow_bytes);
+        return vec![match reserved {
+            Some(reserved) => t!(
+                "space-usage-line-overflow-reserved",
+                used = used,
+                reserved = format::size(reserved),
+                overflow = overflow,
+                total = total_text
+            ),
+            None => t!(
+                "space-usage-line-overflow",
+                used = used,
+                overflow = overflow,
+                total = total_text
+            ),
+        }];
+    }
+    let free = format::size(budget.free.unwrap_or(0));
+    vec![match reserved {
         Some(reserved) => t!(
             "space-usage-line-reserved",
             used = used,
             free = free,
             reserved = format::size(reserved),
-            total = total
+            total = total_text
         ),
-        None => t!("space-usage-line", used = used, free = free, total = total),
+        None => t!(
+            "space-usage-line",
+            used = used,
+            free = free,
+            total = total_text
+        ),
     }]
 }
 
@@ -133,20 +209,128 @@ fn reserved_segment(t: &Theme, share: f64) -> Div {
     segment(share, t.mem.free).child(reserved_hatch(t))
 }
 
+fn overflow_badge(
+    t: &Theme,
+    parent: &Arc<ElementId>,
+    region: &Region,
+    budget: &RegionBudget,
+    total: u64,
+) -> AnyElement {
+    let text = t!(
+        "space-budget-overflow",
+        overflow = format::size(budget.overflow_bytes),
+        percent = taken_percent_text(region.used, budget.reserved, total)
+    );
+    div()
+        .id(ElementId::NamedChild(Arc::clone(parent), "overflow".into()))
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .test_support()
+        .flex()
+        .items_center()
+        .gap(t.spacing.xxs)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(t.colors.mark)
+        .child(icon(IconName::TriangleAlert, px(BADGE_ICON), t.colors.mark))
+        .child(text.clone().test_text(text))
+        .into_any_element()
+}
+
+fn headroom_note(
+    t: &Theme,
+    parent: &Arc<ElementId>,
+    budget: &RegionBudget,
+    total: u64,
+) -> AnyElement {
+    let free = budget.free.unwrap_or(0);
+    let text = t!(
+        "space-budget-headroom",
+        free = format::size(free),
+        percent = percent_text(free, total)
+    );
+    let color = if budget.free_pct.is_some_and(|pct| pct < LOW_HEADROOM_PCT) {
+        t.colors.warn
+    } else {
+        t.colors.muted
+    };
+    div()
+        .id(ElementId::NamedChild(Arc::clone(parent), "headroom".into()))
+        .role(Role::Label)
+        .aria_label(text.clone())
+        .test_support()
+        .text_color(color)
+        .child(text.clone().test_text(text))
+        .into_any_element()
+}
+
+fn gap_note(t: &Theme, parent: &Arc<ElementId>, budget: &RegionBudget) -> Option<AnyElement> {
+    let span = (budget.gap_count > 0)
+        .then_some(budget.largest_free_span)
+        .flatten()?;
+    let text = t!(
+        "space-budget-largest-gap",
+        size = format::size(span.size),
+        count = budget.gap_count as i64
+    );
+    Some(
+        div()
+            .id(ElementId::NamedChild(Arc::clone(parent), "gap".into()))
+            .role(Role::Label)
+            .aria_label(text.clone())
+            .test_support()
+            .text_color(t.colors.muted)
+            .child(text.clone().test_text(text))
+            .into_any_element(),
+    )
+}
+
+fn budget_metrics(
+    t: &Theme,
+    parent_id: &ElementId,
+    region: &Region,
+    budget: &RegionBudget,
+) -> Option<Div> {
+    let mut items: Vec<AnyElement> = Vec::new();
+    let parent = Arc::new(parent_id.clone());
+    if let Some(total) = sized_total(region) {
+        items.push(if budget.overflow {
+            overflow_badge(t, &parent, region, budget, total)
+        } else {
+            headroom_note(t, &parent, budget, total)
+        });
+    }
+    if let Some(gap) = gap_note(t, &parent, budget) {
+        items.push(gap);
+    }
+    (!items.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(t.spacing.md)
+            .gap_y(t.spacing.xxs)
+            .text_size(t.typography.tiny)
+            .children(items)
+    })
+}
+
 #[derive(IntoElement)]
 pub struct UsageBar {
     id: ElementId,
     region: Region,
+    budget: RegionBudget,
 }
 
 impl UsageBar {
     pub fn new(id: impl Into<ElementId>, region: &Region) -> Self {
+        let budget = region_budget(region);
         Self {
             id: id.into(),
             region: Region {
                 blocks: Vec::new(),
                 ..region.clone()
             },
+            budget,
         }
     }
 }
@@ -156,10 +340,11 @@ impl RenderOnce for UsageBar {
         let t = tokens::current(cx).clone();
         let region = &self.region;
         let known = sized_total(region).is_some();
+        let overflow = is_overflowing(region, &self.budget);
         let track = div()
-            .id(self.id)
+            .id(self.id.clone())
             .role(Role::ProgressIndicator)
-            .aria_label(usage_label(region))
+            .aria_label(usage_label_for(region, &self.budget))
             .test_support()
             .flex()
             .w_full()
@@ -169,18 +354,29 @@ impl RenderOnce for UsageBar {
             track
                 .h(px(BAR_HEIGHT))
                 .border_1()
-                .border_color(t.mem.free_line)
+                .border_color(if overflow {
+                    t.colors.mark
+                } else {
+                    t.mem.free_line
+                })
                 .bg(t.mem.free)
         } else {
             track.h(px(THIN_BAR_HEIGHT))
         };
-        bar_parts(region)
+        let track = bar_parts(region)
             .into_iter()
             .fold(track, |bar, (part, share)| match part {
                 Part::Kind(index) => bar.child(segment(share, kind_colours(&t, index).strong)),
                 Part::Fill => bar.child(fill_segment(&t, share)),
                 Part::Reserved => bar.child(reserved_segment(&t, share)),
-            })
+            });
+        let metrics = budget_metrics(&t, &self.id, region, &self.budget);
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.spacing.xxs)
+            .child(track)
+            .children(metrics)
     }
 }
 
@@ -213,11 +409,18 @@ impl RenderOnce for UsageLine {
 pub struct RegionHead {
     name: SharedString,
     figure: String,
+    overflow: bool,
 }
 
 impl RegionHead {
     pub fn new(region: &Region) -> Self {
+        let budget = region_budget(region);
+        let overflow = is_overflowing(region, &budget);
         let figure = match sized_total(region) {
+            Some(total) if overflow => t!(
+                "viewer-space-share",
+                percent = taken_percent_text(region.used, budget.reserved, total)
+            ),
             Some(total) => t!(
                 "viewer-space-share",
                 percent = percent_text(region.used, total)
@@ -227,6 +430,7 @@ impl RegionHead {
         Self {
             name: region.name.clone().into(),
             figure,
+            overflow,
         }
     }
 }
@@ -249,6 +453,7 @@ impl RenderOnce for RegionHead {
                     .text_size(t.typography.body * 2.)
                     .font_family(t.typography.numbers_font.clone())
                     .font_features(t.typography.numbers_font_features)
+                    .when(self.overflow, |el| el.text_color(t.colors.mark))
                     .child(self.figure),
             )
     }

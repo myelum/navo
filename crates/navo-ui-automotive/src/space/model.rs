@@ -103,6 +103,27 @@ impl RichModel {
         });
         (groups.collect(), items.collect())
     }
+
+    /// Builds top-level treemap tiles for the `Child` items of `groups[group_id]`.
+    pub fn treemap_children(&self, group_id: u32) -> Option<(Rc<[TreemapGroup]>, Vec<Item>)> {
+        let group = self.groups.get(group_id as usize)?;
+        if group.children.is_empty() {
+            return None;
+        }
+        let shown = &group.children[..group.children.len().min(TOP_GROUPS)];
+        let groups = shown.iter().enumerate().map(|(at, child)| TreemapGroup {
+            id: at as u32,
+            name: child.name.clone().into(),
+            by_kind: child.by_kind,
+            parts: Vec::new(),
+        });
+        let items = group.children.iter().enumerate().map(|(at, child)| Item {
+            id: at as u32,
+            value: child.bytes,
+            parts: Vec::new(),
+        });
+        Some((groups.collect(), items.collect()))
+    }
 }
 
 pub(super) fn table(siblings: &Siblings) -> Option<RegionTable> {

@@ -153,3 +153,154 @@ fn bar_parts_of_near_u64_max_kinds_stay_within_the_bar() {
     let total: f64 = parts.iter().map(|(_, share)| share).sum();
     assert!(total <= 4.0 && parts.iter().all(|(_, share)| share.is_finite()));
 }
+
+#[gpui_kit::test]
+fn usage_bar_shows_overflow_indicator_for_overflowing_region(cx: &mut gpui_kit::TestAppContext) {
+    use std::sync::Arc;
+
+    use gpui_kit::ElementId;
+    use gpui_kit::test::TestWindowExt;
+    use navo_automotive::space::{Block, OwnerRef};
+    use navo_ui::prelude::*;
+    use navo_ui::test_support::open_window;
+
+    use super::{UsageBar, UsageLine};
+
+    struct Host {
+        region: Region,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(400.))
+                .child(UsageBar::new(("space-usage", 0usize), &self.region))
+                .child(UsageLine::new(&self.region, self.region.reserved))
+        }
+    }
+
+    let mut over = region(Some(4096), 5120);
+    over.blocks.push(Block {
+        start: 0x8000_0000,
+        size: 5120,
+        kind: Kind::Code,
+        owner: OwnerRef::ElfSection(0),
+    });
+    let (window, _) = open_window(cx, |_, _| Host { region: over });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar_id = ElementId::from(("space-usage", 0usize));
+        let bar_label = window.find(bar_id.clone()).label().unwrap_or("").to_owned();
+        assert!(
+            bar_label.contains("125%")
+                && bar_label.contains("overflow")
+                && bar_label.contains("1.0 KB"),
+            "expected overflow aria label, got: {bar_label}"
+        );
+        let overflow_id = ElementId::NamedChild(Arc::new(bar_id.clone()), "overflow".into());
+        let overflow_label = window
+            .try_find(overflow_id)
+            .and_then(|el| el.label().map(str::to_owned))
+            .expect("overflow indicator should render");
+        assert!(
+            overflow_label.contains("1.0 KB") && overflow_label.contains("125%"),
+            "unexpected overflow badge text: {overflow_label}"
+        );
+        let headroom_id = ElementId::NamedChild(Arc::new(bar_id), "headroom".into());
+        assert!(
+            window.try_find(headroom_id).is_none(),
+            "headroom indicator must not render when overflowing"
+        );
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn usage_bar_shows_headroom_and_largest_free_gap_for_fragmented_region(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::sync::Arc;
+
+    use gpui_kit::ElementId;
+    use gpui_kit::test::TestWindowExt;
+    use navo_automotive::space::{Block, OwnerRef};
+    use navo_ui::prelude::*;
+    use navo_ui::test_support::open_window;
+
+    use super::UsageBar;
+
+    struct Host {
+        region: Region,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(400.))
+                .child(UsageBar::new(("space-usage", 0usize), &self.region))
+        }
+    }
+
+    let mut fragmented = region(Some(0x4000), 0x1000);
+    fragmented.blocks = vec![
+        Block {
+            start: 0x8000_0000,
+            size: 0x0800,
+            kind: Kind::Code,
+            owner: OwnerRef::ElfSection(0),
+        },
+        Block {
+            start: 0x8000_1000,
+            size: 0x0800,
+            kind: Kind::Code,
+            owner: OwnerRef::ElfSection(1),
+        },
+    ];
+    let (window, _) = open_window(cx, |_, _| Host { region: fragmented });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar_id = ElementId::from(("space-usage", 0usize));
+        let overflow_id = ElementId::NamedChild(Arc::new(bar_id.clone()), "overflow".into());
+        assert!(
+            window.try_find(overflow_id).is_none(),
+            "overflow indicator must not render when within budget"
+        );
+        let headroom_id = ElementId::NamedChild(Arc::new(bar_id.clone()), "headroom".into());
+        let headroom_label = window
+            .try_find(headroom_id)
+            .and_then(|el| el.label().map(str::to_owned))
+            .expect("headroom indicator should render");
+        assert!(
+            headroom_label.contains("12.0 KB") && headroom_label.contains("75%"),
+            "unexpected headroom text: {headroom_label}"
+        );
+        let gap_id = ElementId::NamedChild(Arc::new(bar_id), "gap".into());
+        let gap_label = window
+            .try_find(gap_id)
+            .and_then(|el| el.label().map(str::to_owned))
+            .expect("largest free gap indicator should render when gaps exist");
+        assert!(
+            gap_label.contains("10.0 KB") && gap_label.contains("1 gap"),
+            "unexpected gap text: {gap_label}"
+        );
+    })
+    .expect("window");
+}
+
+#[test]
+fn overflow_lines_and_percent_report_exact_excess() {
+    let tiny_over = region(Some(4096), 4097);
+    assert_eq!(
+        usage_label(&tiny_over),
+        "pflash0: >100% used, overflow by 1 B"
+    );
+    assert_eq!(
+        usage_lines(&tiny_over, None),
+        ["4.0 KB used · overflow by 1 B · of 4.0 KB"]
+    );
+    let mut reserved_over = region(Some(4096), 3584);
+    reserved_over.reserved = Some(1024);
+    assert!(usage_label(&reserved_over).contains("112% used, overflow by 512 B"));
+    assert_eq!(
+        usage_lines(&reserved_over, Some(1024)),
+        ["3.5 KB used · 1.0 KB reserved · overflow by 512 B · of 4.0 KB"]
+    );
+}

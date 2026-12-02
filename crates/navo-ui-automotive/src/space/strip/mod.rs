@@ -13,7 +13,7 @@ use gpui_kit::{
     Bounds, EventEmitter, FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent,
     Role, canvas,
 };
-use navo_automotive::space::{Owners, Region, ScaleMode};
+use navo_automotive::space::{Kind, OTHER, Owners, Region, ScaleMode};
 use navo_l10n::t;
 
 use self::cache::{Hit, Key, Layout};
@@ -119,9 +119,43 @@ impl MemoryStrip {
         cx.notify();
     }
 
+    pub fn lit(&self) -> Option<&[bool]> {
+        self.lit.as_deref()
+    }
+
     pub fn set_lit(&mut self, lit: Option<Rc<[bool]>>, cx: &mut Context<Self>) {
         self.lit = lit;
         cx.notify();
+    }
+
+    /// Computes a per-block highlight mask for a drilled-in child name inside this strip's region.
+    pub fn lit_blocks_for_child(
+        &self,
+        child_name: &str,
+        by_object: bool,
+        group_mask: Option<&[bool]>,
+    ) -> Option<Rc<[bool]>> {
+        let owners = self.data.owners.as_deref()?;
+        let describe = self.data.describe.as_ref();
+        let mut any = false;
+        let lit: Vec<bool> = self
+            .data
+            .region
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(block_idx, block)| {
+                let matches = block_matches_child(
+                    owners,
+                    describe,
+                    (block_idx, block),
+                    (child_name, by_object, group_mask),
+                );
+                any |= matches;
+                matches
+            })
+            .collect();
+        any.then(|| Rc::from(lit))
     }
 
     pub fn zoom(&self) -> Option<usize> {
@@ -253,6 +287,42 @@ impl MemoryStrip {
             .tooltip(move |window, cx| Tooltip::new(shown.clone()).build(window, cx))
             .into_any_element()
     }
+}
+
+fn block_matches_child(
+    owners: &Owners,
+    describe: &dyn Fn(Item) -> Label,
+    (block_idx, block): (usize, &navo_automotive::space::Block),
+    (child_name, by_object, group_mask): (&str, bool, Option<&[bool]>),
+) -> bool {
+    if group_mask.is_some_and(|mask| !mask.get(block_idx).copied().unwrap_or(false)) {
+        return false;
+    }
+    let start = owners.items.partition_point(|o| o.start < block.start);
+    let end = owners
+        .items
+        .partition_point(|o| o.start < block.start.saturating_add(block.size));
+    (start..end.max(start))
+        .any(|idx| owner_matches_child(owners, describe, idx, child_name, by_object))
+}
+
+fn owner_matches_child(
+    owners: &Owners,
+    describe: &dyn Fn(Item) -> Label,
+    idx: usize,
+    child_name: &str,
+    by_object: bool,
+) -> bool {
+    if owners.items[idx].kind == Kind::Fill {
+        return false;
+    }
+    let label = describe(Item::Owner(idx));
+    let candidate = if by_object {
+        label.object.as_deref().unwrap_or(OTHER)
+    } else {
+        label.name.as_ref()
+    };
+    candidate.eq_ignore_ascii_case(child_name)
 }
 
 fn surface(look: Look, cx: &mut Context<MemoryStrip>) -> impl IntoElement {

@@ -1,14 +1,15 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui_kit::base::TestSupportExt;
-use gpui_kit::{FocusHandle, RenderOnce, Role, StatefulInteractiveElement, relative};
+use gpui_kit::base::{TestSupportExt, TestTextExt};
+use gpui_kit::{FocusHandle, KeyDownEvent, RenderOnce, Role, StatefulInteractiveElement, relative};
 use navo_automotive::space::{KIND_BAR_PX, Kind, Rect, Target, Tile};
-use navo_l10n::t;
+use navo_l10n::{t, tr};
 
 use self::palette::{GroupColours, Shade, palette};
 use navo_ui::format;
 use navo_ui::prelude::*;
+use navo_ui::primitives::{IconName, icon};
 use navo_ui::tokens::{self, Theme};
 
 mod palette;
@@ -16,6 +17,7 @@ mod palette;
 const GAP: f32 = 1.;
 const SELECTED_WIDTH: f32 = 2.;
 const CURSOR_INSET: f64 = 3.;
+const CRUMB_CHEVRON: f32 = 12.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreemapPart {
@@ -38,6 +40,87 @@ pub enum TreemapEvent {
 }
 
 type OnEvent = Rc<dyn Fn(TreemapEvent, &mut Window, &mut App)>;
+type OnDrill = Rc<dyn Fn(u32, &mut Window, &mut App)>;
+type OnHover = Rc<dyn Fn(Option<u32>, &mut Window, &mut App)>;
+type OnZoomOut = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Clickable `All > <Group>` breadcrumb bar shown while drilled into a treemap group.
+#[derive(IntoElement)]
+pub struct TreemapBreadcrumb {
+    group: SharedString,
+    on_reset: Option<OnZoomOut>,
+}
+
+impl TreemapBreadcrumb {
+    /// Creates a breadcrumb bar for `group` whose root target invokes `on_reset`.
+    pub fn new(
+        group: impl Into<SharedString>,
+        on_reset: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            group: group.into(),
+            on_reset: Some(Rc::new(on_reset)),
+        }
+    }
+
+    fn with_handler(group: SharedString, on_reset: Option<OnZoomOut>) -> Self {
+        Self { group, on_reset }
+    }
+}
+
+impl RenderOnce for TreemapBreadcrumb {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens::current(cx).clone();
+        let all = tr("space-treemap-all");
+        let label = t!(
+            "space-treemap-breadcrumb-label",
+            group = self.group.to_string()
+        );
+        let root_button = div()
+            .id("treemap-breadcrumb-root")
+            .role(Role::Button)
+            .aria_label(all.clone())
+            .test_support()
+            .flex_none()
+            .px(t.spacing.xs)
+            .py(t.spacing.xxs)
+            .rounded(t.radii.xs)
+            .text_color(t.colors.accent_text)
+            .cursor_pointer()
+            .hover(|style| style.bg(t.colors.hover))
+            .when_some(self.on_reset, |el, on_reset| {
+                el.on_click(move |_, window, cx| on_reset(window, cx))
+            })
+            .child(all.clone().test_text(all));
+        let current = div()
+            .id("treemap-breadcrumb-current")
+            .role(Role::Label)
+            .aria_label(self.group.clone())
+            .test_support()
+            .min_w_0()
+            .truncate()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(t.colors.text)
+            .child(self.group.clone().test_text(self.group));
+        div()
+            .id("treemap-breadcrumb")
+            .role(Role::Group)
+            .aria_label(label)
+            .test_support()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(t.spacing.xs)
+            .text_size(t.typography.small)
+            .child(root_button)
+            .child(icon(
+                IconName::ChevronRight,
+                px(CRUMB_CHEVRON),
+                t.colors.muted,
+            ))
+            .child(current)
+    }
+}
 
 #[derive(IntoElement)]
 pub struct Treemap {
@@ -49,7 +132,11 @@ pub struct Treemap {
     stripped: bool,
     focus: Option<FocusHandle>,
     cursor: Option<u32>,
+    breadcrumb: Option<SharedString>,
     on_event: Option<OnEvent>,
+    on_drill: Option<OnDrill>,
+    on_hover: Option<OnHover>,
+    on_zoom_out: Option<OnZoomOut>,
 }
 
 impl Treemap {
@@ -64,7 +151,11 @@ impl Treemap {
             stripped: false,
             focus: None,
             cursor: None,
+            breadcrumb: None,
             on_event: None,
+            on_drill: None,
+            on_hover: None,
+            on_zoom_out: None,
         }
     }
 
@@ -84,8 +175,32 @@ impl Treemap {
         self
     }
 
+    /// Shows an inline `All > <group>` breadcrumb header inside the standalone treemap.
+    pub fn breadcrumb(mut self, group: Option<SharedString>) -> Self {
+        self.breadcrumb = group;
+        self
+    }
+
     pub fn on_event(mut self, f: impl Fn(TreemapEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_event = Some(Rc::new(f));
+        self
+    }
+
+    /// Fires when a tile is double-clicked to drill down into its children.
+    pub fn on_drill(mut self, f: impl Fn(u32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_drill = Some(Rc::new(f));
+        self
+    }
+
+    /// Fires when the pointer enters or leaves a treemap tile.
+    pub fn on_hover(mut self, f: impl Fn(Option<u32>, &mut Window, &mut App) + 'static) -> Self {
+        self.on_hover = Some(Rc::new(f));
+        self
+    }
+
+    /// Fires when zooming out via breadcrumb click or Escape/Backspace in standalone mode.
+    pub fn on_zoom_out(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_zoom_out = Some(Rc::new(f));
         self
     }
 }
@@ -280,15 +395,17 @@ impl Treemap {
             share(tile.value, self.total)
         );
         let on_event = self.on_event.clone();
-        cell.id(("treemap-tile", id))
+        let on_drill = self.on_drill.clone();
+        let on_hover = self.on_hover.clone();
+        let cell = cell
+            .id(("treemap-tile", id))
             .role(Role::Button)
             .aria_label(described)
-            .test_support()
-            .when_some(pick_of(tile), |cell, id| {
-                cell.cursor_pointer().on_click(move |_, window, cx| {
-                    emit(on_event.as_ref(), TreemapEvent::Pick(id), window, cx);
-                })
-            })
+            .test_support();
+        let Some(tile_id) = pick_of(tile) else {
+            return cell;
+        };
+        attach_tile_events(cell, tile_id, (on_event, on_drill, on_hover))
     }
 
     fn inner_tile(&self, t: &Theme, tile: &Tile, (parent, rank): (&Parent<'_>, usize)) -> Div {
@@ -311,6 +428,44 @@ impl Treemap {
                 None => cell,
             },
         }
+    }
+}
+
+fn attach_tile_events(
+    cell: gpui_kit::base::ObservedElement<gpui_kit::Stateful<Div>>,
+    id: u32,
+    (on_event, on_drill, on_hover): (Option<OnEvent>, Option<OnDrill>, Option<OnHover>),
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<Div>> {
+    let cell = cell.cursor_pointer().on_click(move |event, window, cx| {
+        dispatch_tile_click(
+            event.click_count(),
+            id,
+            (on_event.as_ref(), on_drill.as_ref()),
+            window,
+            cx,
+        );
+    });
+    match on_hover {
+        Some(hover) => cell.on_hover(move |hovered, window, cx| {
+            hover(hovered.then_some(id), window, cx);
+        }),
+        None => cell,
+    }
+}
+
+fn dispatch_tile_click(
+    clicks: usize,
+    id: u32,
+    (on_event, on_drill): (Option<&OnEvent>, Option<&OnDrill>),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if clicks >= 2
+        && let Some(drill) = on_drill
+    {
+        drill(id, window, cx);
+    } else {
+        emit(on_event, TreemapEvent::Pick(id), window, cx);
     }
 }
 
@@ -345,9 +500,27 @@ impl Treemap {
     }
 }
 
+fn handle_zoom_out_key(event: &KeyDownEvent, zoom: &OnZoomOut, window: &mut Window, cx: &mut App) {
+    if is_zoom_out_key(event) {
+        cx.stop_propagation();
+        zoom(window, cx);
+    }
+}
+
+fn is_zoom_out_key(event: &KeyDownEvent) -> bool {
+    let ks = &event.keystroke;
+    !ks.modifiers.control
+        && !ks.modifiers.alt
+        && !ks.modifiers.platform
+        && !ks.modifiers.shift
+        && matches!(ks.key.as_str(), "escape" | "backspace")
+}
+
 impl RenderOnce for Treemap {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens::current(cx).clone();
+        let breadcrumb = self.breadcrumb.clone();
+        let on_zoom_out = self.on_zoom_out.clone();
         let root = div()
             .id(self.id.clone())
             .relative()
@@ -365,7 +538,8 @@ impl RenderOnce for Treemap {
                 .p(t.spacing.xl)
                 .text_size(t.typography.small)
                 .text_color(t.colors.muted)
-                .child(t!("viewer-space-stripped"));
+                .child(t!("viewer-space-stripped"))
+                .into_any_element();
         }
         let by_id: HashMap<u32, &TreemapGroup> =
             self.groups.iter().map(|group| (group.id, group)).collect();
@@ -381,11 +555,29 @@ impl RenderOnce for Treemap {
             .iter()
             .find(|tile| pick_of(tile) == self.selected && self.selected.is_some());
         let ring = self.cursor_ring(&t, window);
-        root.children(tiles)
+        let canvas = root
+            .children(tiles)
             .when_some(outline, |root, tile| {
                 root.child(selection_outline(&t, tile.rect))
             })
-            .children(ring)
+            .children(ring);
+        let Some(group_name) = breadcrumb else {
+            return canvas.into_any_element();
+        };
+        let key_zoom = on_zoom_out.clone();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .gap(t.spacing.xs)
+            .when_some(key_zoom, |el, zoom| {
+                el.on_key_down(move |event, window, cx| {
+                    handle_zoom_out_key(event, &zoom, window, cx);
+                })
+            })
+            .child(TreemapBreadcrumb::with_handler(group_name, on_zoom_out))
+            .child(div().relative().flex_1().min_h_0().child(canvas))
+            .into_any_element()
     }
 }
 
