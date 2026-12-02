@@ -84,7 +84,7 @@ impl SortMemo {
             self.columns[at].used = self.clock;
             return order;
         }
-        let keys = parse_keys(&table.rows, column);
+        let keys = parse_keys(table, column);
         let order = sort_ids(&keys, table.rows.len(), descending);
         let bytes = keys.bytes();
         self.remember(ColumnKeys {
@@ -134,25 +134,33 @@ impl SortKeys {
     }
 }
 
-fn parse_keys(rows: &[Vec<String>], column: usize) -> SortKeys {
-    if let Some(numbers) = numeric_keys(rows, column) {
+fn parse_keys(table: &Table, column: usize) -> SortKeys {
+    if let Some(numbers) = numeric_keys(table, column) {
         return SortKeys::Numbers(numbers);
     }
     SortKeys::Text(
-        (0..rows.len())
+        (0..table.rows.len())
             .map(|row| {
                 count_parsed();
-                cell(rows, row, column).to_lowercase()
+                if table.is_null_cell(row, column) {
+                    String::new()
+                } else {
+                    cell(&table.rows, row, column).to_lowercase()
+                }
             })
             .collect(),
     )
 }
 
-fn numeric_keys(rows: &[Vec<String>], column: usize) -> Option<Vec<Option<f64>>> {
-    let mut keys = Vec::with_capacity(rows.len());
+fn numeric_keys(table: &Table, column: usize) -> Option<Vec<Option<f64>>> {
+    let mut keys = Vec::with_capacity(table.rows.len());
     let mut has_number = false;
-    for row in 0..rows.len() {
-        let text = cell(rows, row, column);
+    for row in 0..table.rows.len() {
+        if table.is_null_cell(row, column) {
+            keys.push(None);
+            continue;
+        }
+        let text = cell(&table.rows, row, column);
         if text.is_empty() {
             keys.push(None);
             continue;

@@ -94,6 +94,7 @@ fn big(head: &[u8]) -> TableLoad {
         table: Table {
             header,
             rows: Vec::new(),
+            nulls: Vec::new(),
             columns,
             widest: columns,
         },

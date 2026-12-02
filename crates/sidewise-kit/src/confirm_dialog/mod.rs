@@ -40,6 +40,7 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub const SHOWN_LINES: usize = 5;
 const LINE_CHARS: usize = 58;
 const TITLE_SIZE: f32 = 18.;
+const TITLE_LINE_HEIGHT: f32 = 26.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConfirmProps {
@@ -238,7 +239,8 @@ fn heading(t: &Theme, props: &ConfirmProps, shown: Option<SharedString>) -> Div 
             spoken_label("title", shown, props.title.clone())
                 .font_family(t.typography.brand_font.clone())
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(TITLE_SIZE)),
+                .text_size(px(TITLE_SIZE))
+                .line_height(px(TITLE_LINE_HEIGHT)),
         )
 }
 

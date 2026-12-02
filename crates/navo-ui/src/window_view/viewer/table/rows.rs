@@ -109,6 +109,21 @@ impl Rows {
         }
     }
 
+    /// Returns whether `(row, column)` in the current display order originated from SQL `NULL`.
+    pub(super) fn is_null(&self, row: usize, column: usize) -> bool {
+        let Self::Memory { table, order } = self else {
+            return false;
+        };
+        let original = match order {
+            Some(order) => match order.get(row) {
+                Some(&at) => at as usize,
+                None => return false,
+            },
+            None => row,
+        };
+        table.is_null_cell(original, column)
+    }
+
     pub(super) fn missing(&self, wanted: &Range<u64>) -> bool {
         let Self::Indexed(indexed) = self else {
             return false;

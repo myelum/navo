@@ -80,7 +80,7 @@ impl Frame<'_> {
     }
 }
 
-fn cell_view(frame: &Frame<'_>, column: usize, text: &str, is_cursor: bool) -> Div {
+fn cell_view(frame: &Frame<'_>, column: usize, text: &str, is_null: bool, is_cursor: bool) -> Div {
     let t = frame.t;
     let c = &t.colors;
     div()
@@ -92,7 +92,8 @@ fn cell_view(frame: &Frame<'_>, column: usize, text: &str, is_cursor: bool) -> D
         .px(t.spacing.md)
         .border_r_1()
         .border_color(c.line.opacity(0.5))
-        .when(is_number(text), |cell| {
+        .when(is_null && !is_cursor, |cell| cell.text_color(c.muted))
+        .when(!is_null && is_number(text), |cell| {
             cell.justify_end()
                 .font_family(t.typography.numbers_font.clone())
                 .font_features(t.typography.numbers_font_features.clone())
@@ -232,7 +233,8 @@ impl TableView {
             .child(number_cell(frame, number.to_string()))
             .children(frame.columns.clone().zip(cells).map(|(at, text)| {
                 let is_cursor = index == row && at == column;
-                cell_view(frame, at, text, is_cursor)
+                let is_null = self.rows.is_null(index, at);
+                cell_view(frame, at, text, is_null, is_cursor)
                     .id(("table-cell", at))
                     .test_support()
                     .when(!is_cursor, |cell| match self.found_cell((index, at)) {
@@ -404,9 +406,9 @@ mod tests {
             widths: &[8],
             number: px(20.),
         };
-        let mut selected = cell_view(&frame, 0, "value", true);
+        let mut selected = cell_view(&frame, 0, "value", false, true);
         assert_eq!(selected.text_style().color, Some(palette.highlight_text));
-        let mut plain = cell_view(&frame, 0, "value", false);
+        let mut plain = cell_view(&frame, 0, "value", false, false);
         assert_ne!(plain.text_style().color, Some(palette.highlight_text));
     }
 }

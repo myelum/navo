@@ -38,9 +38,29 @@ pub struct SheetInfo {
 pub struct TablePage {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Per-cell explicit null mask (e.g. SQLite `NULL`); empty when the source has no typed nulls.
+    pub nulls: Vec<Vec<bool>>,
     pub total_rows: u64,
     pub offset: u64,
     pub is_cut: bool,
+}
+
+impl TablePage {
+    /// Returns whether `(row, column)` originated from an explicit null value (such as SQL `NULL`).
+    #[must_use]
+    pub fn is_null_cell(&self, row: usize, column: usize) -> bool {
+        self.nulls
+            .get(row)
+            .and_then(|flags| flags.get(column))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Computes column statistics for `column` over this page, respecting explicit null flags.
+    #[must_use]
+    pub fn column_stats(&self, column: usize, partial: bool) -> crate::table::ColumnStats {
+        crate::table::column_stats_with_nulls(&self.rows, &self.nulls, column, partial)
+    }
 }
 
 /// Result of a read-only SQL query against a database table source.
@@ -48,7 +68,27 @@ pub struct TablePage {
 pub struct QueryResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Per-cell explicit null mask for SQL `NULL` values; empty when no cell is null.
+    pub nulls: Vec<Vec<bool>>,
     pub truncated: bool,
+}
+
+impl QueryResult {
+    /// Returns whether `(row, column)` originated from a SQL `NULL`.
+    #[must_use]
+    pub fn is_null_cell(&self, row: usize, column: usize) -> bool {
+        self.nulls
+            .get(row)
+            .and_then(|flags| flags.get(column))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Computes column statistics for `column` over this query result, respecting SQL `NULL`s.
+    #[must_use]
+    pub fn column_stats(&self, column: usize) -> crate::table::ColumnStats {
+        crate::table::column_stats_with_nulls(&self.rows, &self.nulls, column, self.truncated)
+    }
 }
 
 /// Typed errors returned by table sources.

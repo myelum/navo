@@ -206,7 +206,7 @@ impl NavoWindow {
     /// Unlike a held modifier, it ignores list focus and held mouse buttons.
     fn pinned_combo(&self) -> Option<Combo> {
         let is_on = self.values.modifier_hints() == HintsMode::All;
-        let is_free = self.viewer.is_none() && !self.settings.is_open();
+        let is_free = self.viewer.is_none() && !self.settings.is_shown();
         let combo = match self.hints.pinned? {
             KeyLayer::Shift => Combo::SHIFT,
             KeyLayer::Ctrl => Combo::CTRL,

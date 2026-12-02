@@ -148,6 +148,7 @@ pub(super) fn table_from_page(page: &TablePage) -> Table {
     Table {
         header: page.columns.iter().take(columns).cloned().collect(),
         rows: page.rows.clone(),
+        nulls: page.nulls.clone(),
         columns,
         widest: page.columns.len(),
     }
@@ -158,6 +159,7 @@ fn table_from_query(result: QueryResult) -> Table {
     Table {
         header: result.columns.into_iter().take(columns).collect(),
         rows: result.rows,
+        nulls: result.nulls,
         columns,
         widest: columns,
     }

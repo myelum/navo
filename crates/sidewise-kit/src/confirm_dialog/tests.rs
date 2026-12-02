@@ -375,3 +375,37 @@ fn the_switch_row_is_absent_when_unset(cx: &mut TestAppContext) {
     })
     .expect("window");
 }
+
+#[gpui_kit::test]
+fn the_title_line_height_leaves_room_for_descenders_under_body_line_height(
+    cx: &mut TestAppContext,
+) {
+    struct BodyRoot {
+        props: ConfirmProps,
+    }
+    impl Render for BodyRoot {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let t = crate::tokens::current(cx);
+            div()
+                .size_full()
+                .text_size(t.typography.body)
+                .line_height(t.typography.line_height)
+                .child(ConfirmDialog::new(DIALOG, self.props.clone()))
+        }
+    }
+
+    let mut copy = props(1, 0);
+    copy.title = "Copy \"long_payload.txt\"".into();
+    copy.danger = false;
+    let (window, _) = open(cx, |_, _| BodyRoot { props: copy });
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let title_height = window.within(DIALOG).find("title").bounds().size.height;
+        assert!(
+            title_height >= gpui_kit::px(super::TITLE_SIZE + 6.),
+            "dialog heading height {title_height:?} clips descenders of {}px title",
+            super::TITLE_SIZE,
+        );
+    })
+    .expect("window");
+}

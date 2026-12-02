@@ -32,11 +32,33 @@ pub struct ColumnStats {
 /// Computes count, nulls, distinct, min, and max for `column` across `rows`.
 #[must_use]
 pub fn column_stats(rows: &[Vec<String>], column: usize, partial: bool) -> ColumnStats {
-    column_stats_with_cap(rows, column, partial, DISTINCT_CAP)
+    column_stats_with_nulls(rows, &[], column, partial)
+}
+
+/// Computes column summary statistics while treating cells marked `true` in `nulls` as null.
+///
+/// Explicit null flags let typed sources such as SQLite distinguish SQL `NULL` (rendered as
+/// `"NULL"`) from a non-null literal `"NULL"` text cell.
+#[must_use]
+pub fn column_stats_with_nulls(
+    rows: &[Vec<String>],
+    nulls: &[Vec<bool>],
+    column: usize,
+    partial: bool,
+) -> ColumnStats {
+    column_stats_with_cap((rows, nulls), column, partial, DISTINCT_CAP)
+}
+
+fn is_explicit_null(nulls: &[Vec<bool>], row: usize, column: usize) -> bool {
+    nulls
+        .get(row)
+        .and_then(|flags| flags.get(column))
+        .copied()
+        .unwrap_or(false)
 }
 
 fn column_stats_with_cap(
-    rows: &[Vec<String>],
+    (rows, null_flags): (&[Vec<String>], &[Vec<bool>]),
     column: usize,
     partial: bool,
     distinct_cap: usize,
@@ -51,7 +73,11 @@ fn column_stats_with_cap(
     let mut text_min: Option<&str> = None;
     let mut text_max: Option<&str> = None;
 
-    for row in rows {
+    for (row_index, row) in rows.iter().enumerate() {
+        if is_explicit_null(null_flags, row_index, column) {
+            nulls += 1;
+            continue;
+        }
         let cell = row.get(column).map_or("", |value| value.trim());
         if cell.is_empty() {
             nulls += 1;
@@ -202,11 +228,40 @@ mod tests {
     #[test]
     fn distinct_tracking_caps_cleanly_while_preserving_exact_min_max() {
         let data = rows(&[&["50"], &["20"], &["90"], &["5"], &["100"]]);
-        let stats = column_stats_with_cap(&data, 0, false, 3);
+        let stats = column_stats_with_cap((&data, &[]), 0, false, 3);
         assert_eq!(stats.count, 5);
         assert_eq!(stats.distinct, 3);
         assert!(stats.distinct_capped);
         assert_eq!(stats.min.as_deref(), Some("5"));
         assert_eq!(stats.max.as_deref(), Some("100"));
+    }
+
+    #[test]
+    fn explicit_null_flags_separate_sql_null_from_literal_null_text() {
+        let data = rows(&[
+            &["1250.5", "NULL"],
+            &["420.25", "NULL"],
+            &["9900", "ok"],
+            &["NULL", "alpha"],
+        ]);
+        let null_flags = vec![
+            vec![false, false], // literal "NULL" text
+            vec![false, true],  // SQL NULL
+            vec![false, false],
+            vec![true, false], // SQL NULL in numeric column
+        ];
+        let amount = column_stats_with_nulls(&data, &null_flags, 0, false);
+        assert_eq!(amount.count, 3);
+        assert_eq!(amount.nulls, 1);
+        assert_eq!(amount.distinct, 3);
+        assert_eq!(amount.min.as_deref(), Some("420.25"));
+        assert_eq!(amount.max.as_deref(), Some("9900"));
+
+        let note = column_stats_with_nulls(&data, &null_flags, 1, false);
+        assert_eq!(note.count, 3);
+        assert_eq!(note.nulls, 1);
+        assert_eq!(note.distinct, 3);
+        assert_eq!(note.min.as_deref(), Some("alpha"));
+        assert_eq!(note.max.as_deref(), Some("ok"));
     }
 }

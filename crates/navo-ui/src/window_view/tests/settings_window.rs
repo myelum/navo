@@ -1083,3 +1083,73 @@ fn showing_hidden_settings_while_offscreen_closes_and_reopens_on_screen(cx: &mut
         "reopened window must be on-screen, got {bounds:?}"
     );
 }
+
+#[gpui_kit::test]
+fn minimising_settings_window_restores_main_window_f_key_bar(cx: &mut TestAppContext) {
+    let rig = rig_with(cx, false, Some(true), false);
+    // Enable the main window F-key bar.
+    rig.view.update(cx, |view, cx| {
+        view.values = super::with_fkey_bar(view.values.clone());
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    let (base, _) = super::fkeys::key_labels(cx, rig.window);
+    assert_eq!(base[1], "F2 Rename");
+    assert_eq!(base[4], "F5 Copy");
+
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+    assert_eq!(
+        super::fkeys::key_labels(cx, rig.window).0[1],
+        "F2 Edit value"
+    );
+
+    click_settings(cx, handle, "title-bar-minimize");
+
+    let (after_hide, _) = super::fkeys::key_labels(cx, rig.window);
+    assert_eq!(
+        after_hide, base,
+        "hiding Settings via minimise must restore the main window file-list F-key bar"
+    );
+
+    // Restoring Settings via Ctrl+, updates the main window cleanly.
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    assert_eq!(
+        super::fkeys::key_labels(cx, rig.window).0[1],
+        "F2 Edit value"
+    );
+}
+
+#[gpui_kit::test]
+fn minimising_settings_window_hides_temporary_f_key_bar_when_setting_is_off(
+    cx: &mut TestAppContext,
+) {
+    let rig = rig_with(cx, false, Some(true), false);
+    rig.view.update(cx, |view, cx| {
+        view.values = view.values.with(&Change {
+            field: Field::WindowFkeyBar,
+            value: Value::Flag(false),
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let has_fkeys = |cx: &mut TestAppContext| {
+        cx.update_window(rig.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("fkeys").is_some()
+        })
+        .expect("window")
+    };
+    assert!(!has_fkeys(cx));
+
+    super::press(cx, rig.window, &rig.view, "ctrl-,");
+    let handle = settings_window(&rig, cx).expect("settings window handle");
+    assert!(has_fkeys(cx));
+
+    click_settings(cx, handle, "title-bar-minimize");
+    assert!(
+        !has_fkeys(cx),
+        "hiding Settings must hide the temporary F-key bar when fkey-bar is off"
+    );
+}

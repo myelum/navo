@@ -224,6 +224,7 @@ impl XlsxPageBuilder {
         TablePage {
             columns,
             rows: self.page_rows,
+            nulls: Vec::new(),
             total_rows,
             offset: self.offset,
             is_cut: self.is_cut,
@@ -320,6 +321,7 @@ fn read_ods_page(
     Ok(TablePage {
         columns,
         rows: collected,
+        nulls: Vec::new(),
         total_rows: total_rows as u64,
         offset,
         is_cut,

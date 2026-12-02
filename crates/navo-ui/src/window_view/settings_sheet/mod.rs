@@ -218,6 +218,11 @@ impl SettingsPanel {
         self.is_open
     }
 
+    /// Returns whether Settings is open and visible (not hidden via minimise or tray).
+    pub(super) fn is_shown(&self) -> bool {
+        self.is_open && !self.host.is_any_hidden()
+    }
+
     #[cfg(test)]
     pub(super) fn is_editing(&self) -> bool {
         self.edit.is_some()
@@ -289,6 +294,7 @@ impl NavoWindow {
             && self.settings.host.show(self.window_shown.as_ref(), cx)
         {
             self.focus_settings(window, cx);
+            cx.notify();
             return;
         }
         if had_window {

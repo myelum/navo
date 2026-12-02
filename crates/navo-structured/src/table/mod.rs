@@ -14,7 +14,7 @@ pub use sources::{
     SheetKind, SourceError, SpreadsheetFormat, SpreadsheetTableSource, SqliteTableSource,
     TablePage, quote_identifier,
 };
-pub use stats::{ColumnStats, DISTINCT_CAP, column_stats};
+pub use stats::{ColumnStats, DISTINCT_CAP, column_stats, column_stats_with_nulls};
 
 use crate::ParseError;
 
@@ -27,8 +27,28 @@ pub const MAX_COLUMNS: usize = 4096;
 pub struct Table {
     pub header: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Per-cell explicit null mask for typed sources (e.g. SQLite `NULL`); empty when unused.
+    pub nulls: Vec<Vec<bool>>,
     pub columns: usize,
     pub widest: usize,
+}
+
+impl Table {
+    /// Returns whether `(row, column)` came from an explicit null value such as SQLite `NULL`.
+    #[must_use]
+    pub fn is_null_cell(&self, row: usize, column: usize) -> bool {
+        self.nulls
+            .get(row)
+            .and_then(|flags| flags.get(column))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Computes summary statistics for `column`, respecting explicit null flags on this table.
+    #[must_use]
+    pub fn column_stats(&self, column: usize, partial: bool) -> ColumnStats {
+        column_stats_with_nulls(&self.rows, &self.nulls, column, partial)
+    }
 }
 
 pub(crate) fn reader<R: std::io::Read>(dialect: Dialect, source: R) -> csv::Reader<R> {
@@ -106,6 +126,7 @@ pub fn parse_table(bytes: &[u8], dialect: Dialect) -> Result<Table, ParseError> 
     Ok(Table {
         header: header_of(first, columns),
         rows,
+        nulls: Vec::new(),
         columns,
         widest,
     })

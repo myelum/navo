@@ -56,6 +56,7 @@ fn table_from(rows: Vec<Vec<String>>) -> Arc<Table> {
     Arc::new(Table {
         header: (0..columns).map(column_name).collect(),
         rows,
+        nulls: Vec::new(),
         columns,
         widest: columns,
     })

@@ -326,7 +326,7 @@ impl NavoWindow {
         open.search.cancel();
         open.content_flight = None;
         self.command_center.generation = open.search.generation();
-        if self.settings.is_open() {
+        if self.settings.is_shown() {
             self.focus_settings(window, cx);
         } else if self.recent.is_open() {
             self.focus_recent(window, cx);

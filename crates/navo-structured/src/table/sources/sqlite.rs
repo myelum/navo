@@ -166,13 +166,14 @@ impl SqliteTableSource {
         let mut rows = stmt
             .query([limit_i64, offset_i64])
             .map_err(classify_sqlite_error)?;
-        let (collected, is_cut) = collect_rows(&mut rows, columns.len(), limit)?;
+        let collected = collect_rows(&mut rows, columns.len(), limit)?;
         Ok(TablePage {
             columns,
-            rows: collected,
+            rows: collected.rows,
+            nulls: collected.nulls,
             total_rows,
             offset,
-            is_cut,
+            is_cut: collected.is_cut,
         })
     }
 
@@ -188,15 +189,16 @@ impl SqliteTableSource {
         let _limit = self.limit_for_columns(stmt.column_count())?;
         let columns = statement_columns(&stmt);
         let mut rows = stmt.query([]).map_err(classify_sqlite_error)?;
-        let (collected, budget_cut) = collect_rows(&mut rows, columns.len(), max_rows)?;
-        let has_more = if budget_cut {
+        let collected = collect_rows(&mut rows, columns.len(), max_rows)?;
+        let has_more = if collected.is_cut {
             true
         } else {
             rows.next().map_err(classify_sqlite_error)?.is_some()
         };
         Ok(QueryResult {
             columns,
-            rows: collected,
+            rows: collected.rows,
+            nulls: collected.nulls,
             truncated: has_more,
         })
     }
@@ -414,13 +416,23 @@ fn load_sheets(conn: &Connection) -> Result<Vec<SheetInfo>, rusqlite::Error> {
     Ok(sheets)
 }
 
-/// Streams up to `max_rows` formatted rows from `rows`, stopping early if `ROWS_BYTES` is reached.
+/// Formatted rows, explicit SQL `NULL` flags, and whether `ROWS_BYTES` stopped collection early.
+struct CollectedRows {
+    rows: Vec<Vec<String>>,
+    nulls: Vec<Vec<bool>>,
+    is_cut: bool,
+}
+
+/// Streams up to `max_rows` formatted rows and explicit SQL `NULL` flags from `rows`, stopping
+/// early if `ROWS_BYTES` is reached.
 fn collect_rows(
     rows: &mut Rows<'_>,
     column_count: usize,
     max_rows: usize,
-) -> Result<(Vec<Vec<String>>, bool), SourceError> {
+) -> Result<CollectedRows, SourceError> {
     let mut out = Vec::new();
+    let mut null_rows = Vec::new();
+    let mut has_any_null = false;
     let mut used_bytes = 0_usize;
     let mut is_cut = false;
     while out.len() < max_rows {
@@ -428,19 +440,31 @@ fn collect_rows(
             break;
         };
         let mut cells = Vec::with_capacity(column_count);
+        let mut nulls = Vec::with_capacity(column_count);
         for index in 0..column_count {
             let value = row.get_ref(index).map_err(classify_sqlite_error)?;
+            let is_null = matches!(value, ValueRef::Null);
+            has_any_null |= is_null;
             let formatted = format_value(value);
             used_bytes = used_bytes.saturating_add(formatted.len());
             cells.push(formatted);
+            nulls.push(is_null);
         }
         out.push(cells);
+        null_rows.push(nulls);
         if used_bytes >= ROWS_BYTES {
             is_cut = true;
             break;
         }
     }
-    Ok((out, is_cut))
+    if !has_any_null {
+        null_rows.clear();
+    }
+    Ok(CollectedRows {
+        rows: out,
+        nulls: null_rows,
+        is_cut,
+    })
 }
 
 /// Formats one SQLite cell value into a bounded display string.

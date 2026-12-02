@@ -188,7 +188,7 @@ impl SettingsHost {
     }
 
     /// Returns whether Settings is hidden either by the user or while following Navo to the tray.
-    pub(super) fn is_any_hidden(&self) -> bool {
+    pub(in crate::window_view) fn is_any_hidden(&self) -> bool {
         self.user_hidden || self.follow_hidden
     }
 
@@ -354,6 +354,7 @@ impl NavoWindow {
             && self.settings.host.show(self.window_shown.as_ref(), cx)
         {
             self.focus_settings(window, cx);
+            cx.notify();
             return;
         }
         let navo = cx.weak_entity();
@@ -365,9 +366,7 @@ impl NavoWindow {
         // SettingsWindow, which reads Navo's settings state. Defer the open so the draw
         // runs outside this NavoWindow update lease.
         cx.defer(move |cx| {
-            match navo.update(cx, |navo, cx| {
-                navo.settings.host.show(navo.window_shown.as_ref(), cx)
-            }) {
+            match navo.update(cx, |navo, cx| navo.reshow_settings_window(cx)) {
                 Ok(false) => {}
                 Ok(true) | Err(_) => return,
             }
@@ -399,6 +398,15 @@ impl NavoWindow {
             view.update(cx, |settings, cx| settings.set_snapshot(snapshot, cx));
             focus_in_settings(navo, handle, cx);
         });
+    }
+
+    /// Shows an already-open Settings window and notifies Navo so the F-key bar updates.
+    fn reshow_settings_window(&mut self, cx: &mut Context<Self>) -> bool {
+        let shown = self.settings.host.show(self.window_shown.as_ref(), cx);
+        if shown {
+            cx.notify();
+        }
+        shown
     }
 
     /// Minimises (hides) the floating Settings window on user action and activates Navo.

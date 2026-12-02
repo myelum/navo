@@ -203,3 +203,43 @@ fn f3_on_xlsx_opens_table_viewer_over_archive_and_switches_worksheets(cx: &mut T
     assert_eq!(label(cx, window, ("table-row", 0)), "1: owner, admin");
     assert_eq!(text_of(cx, window, "table-stat-count"), "Count: 1");
 }
+
+#[gpui_kit::test]
+fn sqlite_column_stats_treats_sql_null_as_null_and_keeps_literal_null_text(
+    cx: &mut TestAppContext,
+) {
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("orders_null.sqlite");
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, amount REAL, note TEXT);
+         INSERT INTO orders (id, amount, note) VALUES
+             (1, 1250.5, 'NULL'),
+             (2, 420.25, NULL),
+             (3, 9900.0, 'ok'),
+             (4, 3100.0, 'ok'),
+             (5, 750.0, NULL),
+             (6, 5400.75, 'alpha'),
+             (7, 825.5, 'beta'),
+             (8, NULL, 'gamma');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let (window, view) = open_local_file(cx, "orders_null.sqlite", db_path);
+    // Move cursor to the `amount` column (7 finite floats + 1 SQL NULL).
+    press(cx, window, &view, "right");
+    assert_eq!(text_of(cx, window, "table-stat-count"), "Count: 7");
+    assert_eq!(text_of(cx, window, "table-stat-nulls"), "Nulls: 1");
+    assert_eq!(text_of(cx, window, "table-stat-distinct"), "Distinct: 7");
+    assert_eq!(text_of(cx, window, "table-stat-min"), "Min: 420.25");
+    assert_eq!(text_of(cx, window, "table-stat-max"), "Max: 9900");
+
+    // Move cursor to the `note` column (2 SQL NULLs + 1 literal text 'NULL' + 5 other strings).
+    press(cx, window, &view, "right");
+    assert_eq!(text_of(cx, window, "table-stat-count"), "Count: 6");
+    assert_eq!(text_of(cx, window, "table-stat-nulls"), "Nulls: 2");
+    assert_eq!(text_of(cx, window, "table-stat-distinct"), "Distinct: 5");
+    assert_eq!(text_of(cx, window, "table-stat-min"), "Min: alpha");
+    assert_eq!(text_of(cx, window, "table-stat-max"), "Max: ok");
+}

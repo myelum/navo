@@ -461,3 +461,72 @@ fn generated_column_amplification_is_bounded_by_per_row_length_budget() {
         .expect("default 16 MiB limit must be restored after wide query");
     assert_eq!(narrow.rows, vec![vec!["2097152"]]);
 }
+
+#[test]
+fn sqlite_column_stats_counts_sql_null_as_null_and_preserves_literal_null_text() {
+    use std::sync::Arc;
+
+    use crate::table::{SortMemo, Table};
+
+    let dir = TempDir::new().unwrap();
+    let db_path = dir.path().join("stats_null.sqlite");
+    let conn = Connection::open(&db_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY, amount REAL, note TEXT);
+         INSERT INTO orders (id, amount, note) VALUES
+             (1, 1250.5, 'NULL'),
+             (2, 420.25, NULL),
+             (3, 9900.0, 'ok'),
+             (4, 3100.0, 'ok'),
+             (5, 750.0, NULL),
+             (6, 5400.75, 'alpha'),
+             (7, 825.5, 'beta'),
+             (8, NULL, 'gamma');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let source = SqliteTableSource::open(&db_path).unwrap();
+    let page = source.read_page("orders", 0, 100).unwrap();
+    assert!(page.is_null_cell(7, 1));
+    assert!(!page.is_null_cell(0, 2));
+    assert!(page.is_null_cell(1, 2));
+    assert_eq!(page.rows[7][1], "NULL");
+    assert_eq!(page.rows[0][2], "NULL");
+
+    let amount = page.column_stats(1, false);
+    assert_eq!(amount.count, 7);
+    assert_eq!(amount.nulls, 1);
+    assert_eq!(amount.distinct, 7);
+    assert_eq!(amount.min.as_deref(), Some("420.25"));
+    assert_eq!(amount.max.as_deref(), Some("9900"));
+
+    let note = page.column_stats(2, false);
+    assert_eq!(note.count, 6);
+    assert_eq!(note.nulls, 2);
+    assert_eq!(note.distinct, 5);
+    assert_eq!(note.min.as_deref(), Some("alpha"));
+    assert_eq!(note.max.as_deref(), Some("ok"));
+
+    let query = source
+        .query_read_only("SELECT amount, note FROM orders ORDER BY id", 100)
+        .unwrap();
+    let q_amount = query.column_stats(0);
+    assert_eq!(q_amount.count, 7);
+    assert_eq!(q_amount.nulls, 1);
+    assert_eq!(q_amount.distinct, 7);
+    assert_eq!(q_amount.min.as_deref(), Some("420.25"));
+    assert_eq!(q_amount.max.as_deref(), Some("9900"));
+
+    // Sorting a numeric SQLite column with SQL NULL stays numeric and places NULL last.
+    let table = Arc::new(Table {
+        header: page.columns.clone(),
+        rows: page.rows.clone(),
+        nulls: page.nulls.clone(),
+        columns: page.columns.len(),
+        widest: page.columns.len(),
+    });
+    let mut memo = SortMemo::default();
+    let asc = memo.sort_order(&table, 1, false);
+    assert_eq!(asc, vec![1, 4, 6, 0, 3, 5, 2, 7]);
+}

@@ -43,7 +43,7 @@ impl NavoWindow {
         let parts = WindowParts::of(&self.values);
         parts.button_bar
             && self.viewer.is_none()
-            && !self.settings.is_open()
+            && !self.settings.is_shown()
             && !self.host_screen_open(cx)
     }
 

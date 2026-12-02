@@ -45,13 +45,13 @@ impl TableView {
                     .is_some_and(|source| source.is_partial_rows(table.rows.len()));
                 if table.rows.len() <= INLINE_STATS_ROWS {
                     self.stats_job = None;
-                    let computed = column_stats(&table.rows, column, partial);
+                    let computed = table.column_stats(column, partial);
                     self.store_column_stats(column, computed);
                 } else {
                     let table = Arc::clone(table);
                     let job = spawn_job(
                         cx,
-                        move |_, send| send((column, column_stats(&table.rows, column, partial))),
+                        move |_, send| send((column, table.column_stats(column, partial))),
                         Self::column_stats_ready,
                     );
                     self.stats_job = Some((column, job));
