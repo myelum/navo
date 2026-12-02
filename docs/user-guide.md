@@ -307,7 +307,7 @@ Some drives cannot keep deleted files. Navo tells you before it deletes, and the
 | --- | --- | --- |
 | Text | `1` | Plain text and code, with colours |
 | Hex | `3` | The raw bytes |
-| Rich | `5` | A readable view of the file type, such as Markdown, tables, trees, images, PDF, ELF and MAP files |
+| Rich | `5` | A readable view of the file type, such as Markdown, CSV/TSV, SQLite, Excel/ODS spreadsheets, trees, images, SVG, PDF, ELF and MAP files |
 
 In table views and while you type or edit, hold `Alt`: `Alt+1`, `Alt+3` and `Alt+5`.
 
@@ -329,11 +329,39 @@ Press `Ctrl+F` in the viewer. Find works in Text, Hex, Table, Tree and Markdown 
 - `Alt+Enter` lists all matches.
 - `Up` and `Down` in the box bring back older searches.
 
+### Tables, spreadsheets and SQLite
+
+CSV, TSV, SQLite databases and spreadsheets (`.xlsx`, `.xlsm`, `.xlam`, `.ods`) open in Table view (read-only).
+
+- Use the sheet bar at the top to switch tables or worksheets.
+- The footer shows live column statistics (`Count`, `Nulls`, `Distinct`, `Min`, `Max`) for the active column.
+- On SQLite files, type a read-only `SELECT` query in the **SQL** bar and press **Run** (or **Reset** to return to the table). Write statements are refused.
+
+### Log tools and JSONL columns
+
+In large-file and log text views, open **Log tools** from the viewer bar:
+
+- Toggle `ERROR`, `WARN`, `INFO`, `DEBUG` and `TRACE` chips to show or hide severity levels.
+- Filter lines with **Include** and **Exclude** regular expressions while keeping original line numbers.
+- Toggle **Δt** to display elapsed time deltas between visible lines.
+- Toggle **JSONL** to display JSON Lines keys as aligned columns.
+
+### Images and SVG source
+
+In the Image viewer, press `E` for the eyedropper (copy Hex, RGB or OKLCH). On `.svg` and `.svgz` files, press `S` (or click **SVG source**) to show syntax-highlighted XML beside the rendered picture.
+
 ### The editor (F4)
 
 `F4` opens the file in the editor. `Ctrl+S` saves. `Ctrl+E` switches the viewer to the editor. `Shift+F4` lets you choose another program. On a folder, `F4` opens the folder in your editor.
 
-In a Markdown file, `Ctrl+Shift+V` shows or hides a live preview.
+A status line at the bottom shows the file path (click any folder to reveal it), save state, problem count (`F8`), cursor line and column (`Ctrl+G`), line endings, encoding (`Ctrl+Shift+E`) and language.
+
+- **Multi-cursor and lines:** `Ctrl+Alt+Up`/`Ctrl+Alt+Down` add cursors above or below, `Ctrl+D` selects the next match, `Ctrl+Alt+D` selects all matches, `Alt+Up`/`Alt+Down` move lines, `Ctrl+Shift+D` duplicates a line, and `Ctrl+/` toggles line comments.
+- **Regex find, replace and Filter Lines:** In `Ctrl+F`, switch on **Regex** for pattern search, capture replacement, or **Filter Lines** (keep, remove, copy or bookmark matching lines).
+- **Diff gutter and crash-safe drafts:** Changed lines show added, modified and deleted marks beside the line numbers compared to the saved file on disk. Unsaved edits autosave every second; if Navo closes unexpectedly, reopening the file offers **Restore (`Alt+Shift+R`)** or **Discard (`Alt+Shift+D`)**.
+- **Transforms and formatting:** Press `Ctrl+K` while editing for line sorting, deduplication, case conversion, Base64/URL/JSON codecs, invisible-character scanning, line-ending conversion, and JSON/TOML/XML formatting.
+- **Markdown preview:** `Ctrl+Shift+V` shows or hides a live preview.
+- **Optional CLI tools and LSP (`navo.toml`):** Power users can configure allowlisted linters/formatters under `[editor.tools.<ext>]` and opt-in language servers under `[editor.lsp.<ext>]` (`enabled = true`), allowed to start only inside folders listed in `editor.trusted-folders`.
 
 ## Layouts, panes and workspaces
 
@@ -495,6 +523,12 @@ Settings are stored in a plain text file, `navo.toml`. You can edit it by hand. 
 Under Colour theme you can choose Open sea, Red bill, Black cap, Fine mesh, Grain or Ink and amber. Each has a light and a dark version. You can follow the system, or keep light or dark. A separate Syntax theme sets the colours of code in the viewer and the editor.
 
 Other sections cover the file index for `Ctrl+K`, rename options, the clipboard, the safety net and diagnostics.
+
+In **Settings** → **Keyboard & Shortcuts**, filter commands by **All**, **Customised** or **Unbound**, inspect details in the side panel, and resolve shortcut conflicts directly with **Replace binding** or **Cancel**.
+
+In **Settings** → **Index**, check live build percentages and per-volume states (`Ready`, `Building`, `Updating`, `Catching up`, `Rebuild waiting`, `Not updating`), or click **Rebuild now** to trigger a manual refresh.
+
+Press `F1` anywhere in Navo to open this guide in a 2-pane viewer with live cross-chapter search, Quick Start cards, and a toggleable **Keyboard Cheat Sheet**.
 
 ## Installing and uninstalling
 

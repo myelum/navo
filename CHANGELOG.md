@@ -2,6 +2,43 @@
 
 Each entry is a pre-release build for Windows. Downloads are on the GitHub releases page.
 
+## v0.9.6 — Deep Water redesign, F3 Universal Workbench, and live Index health
+
+*2026-12-02*
+
+A major visual and F3 workbench release. Navo adopts the Deep Water redesign with refreshed light and dark palettes, a selection bar, and redesigned copy/move/delete dialogs. F3 becomes a universal workbench with read-only SQLite and spreadsheet tables, column statistics, streaming log tools and JSONL columns, an SVG source split view, a unified status line, multi-cursor editing, crash-safe drafts, a diff gutter, and opt-in CLI/LSP tools. Settings gains shortcut filters, a 2-pane in-app User Guide, and live NTFS index progress with manual rebuild.
+
+### Added
+
+- **Deep Water main window and dialogs.** Refreshed dark and light palettes, updated pane cards and folder icons, centred title-bar search (keeping all controls inside the 800 px minimum width), a selection bar for marked items, and a new copy/move/delete dialog showing the destination (both rise and fade in unless motion is reduced). Running copy and move temporary files are hidden from listings while active, and "Tabs row with one tab" and the extension column are off by default.
+- **Breadcrumb path bar, live copy strip, and F-key bar polish.** Interactive path breadcrumbs gain clearer hover contrast, full-path tooltips, and an edit-path pencil button. The activity strip and drawer gain tinted status icons, a bottom progress hairline, tabular speed and counts, and clickable **Undo** (with live shortcut pill) and **Dismiss** actions on the latest undoable operation. Pinned `Shift`/`Ctrl`/`Alt` modifier pills show a pin dot and `Pinned · Esc` indicator, and `Shift+Delete` / `Shift+F8` share consistent danger styling.
+- **F3 Table view for SQLite and spreadsheets.** Local SQLite databases and `.xlsx`, `.xlsm`, `.xlam`, and `.ods` spreadsheets open directly in F3 Table view (read-only) with a table/sheet selector strip, a live column stats footer (`Count`, `Nulls`, `Distinct`, `Min`, `Max`) that accurately distinguishes SQL `NULL` from literal text, and a read-only SQL query bar (`Run` / `Reset`) for SQLite databases.
+- **F3 Log tools, timestamp deltas, and JSONL columns.** Open **Log tools** in paged text view to filter by severity chips (`ERROR`, `WARN`, `INFO`, `DEBUG`, `TRACE`) and include/exclude regular expressions with background match counts and original line numbers preserved. Toggle **Δt** to show time deltas between visible lines and **JSONL** to view JSON Lines keys as aligned columns.
+- **F3 power editor and unified status line.** A single clickable status line under text, editor, large-text, and hex views shows path breadcrumbs, save state and time, problem count (`F8`), cursor line/column or byte offset, line endings, encoding, and language. Editing adds multi-cursor occurrence selection (`Ctrl+D`, `Ctrl+Alt+D`), move/duplicate line (`Alt+Up`/`Alt+Down`, `Ctrl+Shift+D`), toggle line comment (`Ctrl+/`), a diff gutter against the saved file on disk, crash-safe autosaved drafts with a **Restore (`Alt+Shift+R`) / Discard (`Alt+Shift+D`)** banner on reopen, off-UI regex search/replace and Filter Lines, and line transforms, codecs, invisible-character scanning, document formatting, and line-ending conversion in `Ctrl+K`.
+- **Opt-in external editor tools and LSP servers (`navo.toml`).** Configure allowlisted per-extension CLI linters and formatters under `[editor.tools.<ext>]` and opt-in stdio language servers under `[editor.lsp.<ext>]` (`enabled = false` by default) for inline diagnostics, hover, and go-to-definition, gated by `editor.trusted-folders`.
+- **SVG XML source split view.** Press `S` (or click **SVG source**) in the Image viewer on `.svg` and `.svgz` files to view syntax-highlighted XML source beside the rendered graphic.
+- **Settings → Keyboard & Shortcuts filters and conflict resolution.** Filter shortcuts by `All`, `Customised`, or `Unbound` with live counts, inspect and record/clear/reset keys in a responsive right-hand Shortcut Inspector, and resolve key conflicts from an inline banner and inspector card (`Replace binding` / `Cancel`).
+- **2-pane in-app User Guide (`F1`).** Upgraded with a chapter table of contents, live cross-chapter search with highlighted snippets and per-chapter match counts, a 3-card Quick Start strip, and a toggleable **Keyboard Cheat Sheet**.
+- **Live index build progress, volume states, and Rebuild now.** NTFS indexing reports a rising percentage (`1–99 %`) during builds. **Settings → Index** displays all six volume states (`Ready`, `Building`, `Updating`, `Catching up` with lag, `Rebuild waiting` with countdown, `Not updating` with error details), last full build age/count, and a **Rebuild now** button (with a 60-second cooldown). `Ctrl+K` shows a calm footer note whenever the index is catching up, waiting to rebuild, or stale.
+- **One-click terminal enable.** Clicking **Turn on** in the terminal-off notice enables the Terminal module and opens the drawer immediately.
+
+### Fixed
+
+- **F3 Follow (`Alt+F`) on growing files.** Incrementally extends the line index when new bytes are appended in place so newly written lines appear in Follow mode instead of clamping at the previous end of file.
+- **F3 "Changed on disk" overwrite confirmation and long-line performance.** Clearing or replacing a header notice (such as switching encoding or dismissing an `Esc` warning) now disarms any pending overwrite confirmation so `Ctrl+S` always asks again before overwriting. Cursor line/column tracking in the F3 status line is now cached so very long lines stay smooth.
+- **Activity Undo targeting and editor teardown safety.** Clickable **Undo** buttons now appear only on the latest undoable file operation and target that exact batch, preventing out-of-order or accidental workspace undos. Editor language-server shutdown runs off the UI thread and terminates child process trees cleanly when F3 closes.
+- **Danger keycap contrast on Deep Water light theme.** Adjusted the `Shift+F8` chip tint so text meets WCAG AA contrast on light surfaces.
+
+### Under the hood
+
+Not switched on by default yet.
+
+- **Floating Settings window (`NAVO_SETTINGS_WINDOW=1`).** Now hides cleanly on minimise (restoring the main window's F-key rail), follows Navo to and from the system tray, closes on exit, remembers size and position per monitor setup, and re-homes onto a visible display if off-screen.
+
+### Known issues
+
+- **Terminal shell picker shortcut on Windows.** `Ctrl+Shift+Space` may not open the shell picker in the live window; clicking the header chevron opens it reliably.
+
 ## v0.9.5 — Find Results window, Classic Find, and complete built-in terminal
 
 *2026-12-01*
