@@ -63,5 +63,6 @@ impl ViewerKind for MapKind {
 
     fn bind_keys(&self, cx: &mut App) {
         crate::map::bind_keys(cx);
+        crate::space::bind_keys(cx);
     }
 }

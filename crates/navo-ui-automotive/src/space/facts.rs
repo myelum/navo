@@ -3,12 +3,12 @@ use gpui_kit::relative;
 use navo_automotive::space::{Block, Group, Kind, Region};
 use navo_l10n::{t, tr};
 
+use super::kind_name;
 use super::model::RichModel;
 use super::rich::Pick;
-use super::strip::kind_name;
-use crate::format;
-use crate::prelude::*;
-use crate::tokens::Theme;
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::tokens::Theme;
 
 const SHARE_WIDTH: f32 = 104.;
 const LARGEST_ITEMS: usize = 8;

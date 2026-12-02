@@ -9,8 +9,7 @@ use navo_automotive::space::{
 use navo_automotive::{Boundaries, Elf, Lines, MapModel, Mdf, RegionTable};
 use navo_l10n::{t, tr};
 
-use super::sibling::{SiblingProblem, Siblings};
-use super::treemap::{TreemapGroup, TreemapPart};
+use super::{SiblingProblem, Siblings, TreemapGroup, TreemapPart};
 
 const SHOWN_PARTS: usize = 14;
 
@@ -297,4 +296,4 @@ fn companion(name: &str, siblings: &Siblings) -> String {
 }
 
 #[cfg(test)]
-pub(in crate::window_view::viewer) mod tests;
+pub(super) mod tests;

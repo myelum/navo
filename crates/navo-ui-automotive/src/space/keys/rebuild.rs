@@ -5,14 +5,13 @@ use gpui_kit::{AnyWindowHandle, Entity, FocusHandle, Focusable, TestAppContext};
 use navo_automotive::elf_sample::demo;
 use navo_automotive::{Elf, ElfReader, Watch, parse_mdf};
 
-use crate::prelude::*;
-use crate::test_window::open;
-use crate::window_view::viewer::parts::LayoutParts;
-use crate::window_view::viewer::space::model::{RichModel, build_model};
-use crate::window_view::viewer::space::rich::{Pick, RichHost, RichSpace};
-use crate::window_view::viewer::space::sibling::Siblings;
-use crate::window_view::viewer::space::strip::{Label, StripData};
-use crate::window_view::viewer::space::{DEMO_MDF, Part};
+use navo_ui::prelude::*;
+use navo_ui::test_support::open_window;
+use navo_ui::viewer_sdk::parts::LayoutParts;
+
+use crate::space::model::{RichModel, build_model};
+use crate::space::rich::{Pick, RichHost, RichSpace};
+use crate::space::{DEMO_MDF, Label, Part, Siblings, StripData};
 
 const ONE_CHIP: &str = "\
 space linear 1 8
@@ -87,7 +86,7 @@ fn install(cx: &mut TestAppContext, host: &Entity<Host>, mdf: &str) {
 }
 
 fn rig(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Host>) {
-    let (window, host) = open(cx, |_, cx| Host {
+    let (window, host) = open_window(cx, |_, cx| Host {
         rich: RichSpace::default(),
         table: cx.focus_handle(),
     });

@@ -9,13 +9,13 @@ use navo_ui::window_view::{Host, Key};
 use super::loaded::Loaded;
 use super::select::{Column, Order, Table};
 use super::{Focus, Index, MapView};
-use navo_ui::prelude::*;
-use navo_ui::viewer_sdk::background::{Job, spawn_job};
-use navo_ui::viewer_sdk::parts::LayoutParts;
-use navo_ui::viewer_sdk::space::{
+use crate::space::{
     GroupingOptions, Item as StripItem, Label, Part, Pick, RichHost, RichModel, RichSpace,
     StripData, build_map_model, part_keys, regrouped, start_siblings, stem_of,
 };
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, spawn_job};
+use navo_ui::viewer_sdk::parts::LayoutParts;
 
 const LARGEST: Order = Order {
     column: Column::Size,

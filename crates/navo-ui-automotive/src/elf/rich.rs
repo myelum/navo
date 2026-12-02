@@ -6,13 +6,13 @@ use navo_automotive::space::{GroupBy, Grouping, Origin, OwnerRef, Owners, Region
 use navo_automotive::{Column, Elf, MapModel, Order};
 
 use super::{ElfView, Focus, Index};
-use navo_ui::prelude::*;
-use navo_ui::viewer_sdk::background::{Job, spawn_job};
-use navo_ui::viewer_sdk::parts::LayoutParts;
-use navo_ui::viewer_sdk::space::{
+use crate::space::{
     GroupingOptions, Item as StripItem, Label, Part, Pick, RichHost, RichModel, RichSpace,
     StripData, build_model, part_keys, regrouped, start_siblings, stem_of,
 };
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, spawn_job};
+use navo_ui::viewer_sdk::parts::LayoutParts;
 use navo_ui::window_view::{Host, Key};
 
 const LARGEST: Order = Order {

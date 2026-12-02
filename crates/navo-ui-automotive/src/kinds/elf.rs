@@ -58,5 +58,6 @@ impl ViewerKind for ElfKind {
 
     fn bind_keys(&self, cx: &mut App) {
         crate::elf::bind_keys(cx);
+        crate::space::bind_keys(cx);
     }
 }

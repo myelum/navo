@@ -16,6 +16,7 @@ mod palette;
 const GAP: f32 = 1.;
 const SELECTED_WIDTH: f32 = 2.;
 const CURSOR_INSET: f64 = 3.;
+const TREEMAP_CONTEXT: &str = "SpaceTreemap";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreemapPart {
@@ -354,8 +355,7 @@ impl RenderOnce for Treemap {
             .size_full()
             .overflow_hidden()
             .when_some(self.focus.clone(), |root, focus| {
-                root.track_focus(&focus)
-                    .key_context(super::keys::TREEMAP_CONTEXT)
+                root.track_focus(&focus).key_context(TREEMAP_CONTEXT)
             });
         if self.stripped {
             return root

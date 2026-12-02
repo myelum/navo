@@ -12,6 +12,7 @@ pub mod kinds;
 mod map;
 mod mdf;
 mod memory;
+mod space;
 mod trace;
 
 #[cfg(test)]
@@ -44,5 +45,6 @@ pub fn bind_keys(cx: &mut App) {
     memory::bind_keys(cx);
     elf::bind_keys(cx);
     map::bind_keys(cx);
+    space::bind_keys(cx);
     trace::bind_keys(cx);
 }

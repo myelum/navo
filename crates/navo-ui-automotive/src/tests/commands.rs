@@ -11,7 +11,7 @@ use navo_ui::window_view::{Kinds, Sniff, ViewerKind};
 use crate::kinds::{elf::ElfKind, map::MapKind, toggles};
 use crate::{bind_keys, register};
 
-const MODULE_NAMESPACES: [&str; 2] = ["elf_view", "map_view"];
+const MODULE_NAMESPACES: [&str; 3] = ["elf_view", "map_view", "space_view"];
 
 const TASKING_HEAD: &[u8] =
     b"TASKING VX-toolset for TriCore linker map file\n* Link Result\n* Locate Result\n";

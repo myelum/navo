@@ -349,25 +349,6 @@ markdown.open_link | enter | Markdown
 markdown.next_link | tab | Markdown
 markdown.previous_link | shift-tab | Markdown
 markdown.copy_block | ctrl-c | Markdown
-[space_view]
-space.next_part | tab | Space
-space.previous_part | shift-tab | Space
-space.next_grouping | alt-g | Space
-space.toggle_scale | alt-z | Space
-space.previous_item | left | SpaceStrip
-space.next_item | right | SpaceStrip
-space.region_above | up | SpaceStrip
-space.region_below | down | SpaceStrip
-space.first_block | home | SpaceStrip
-space.last_block | end | SpaceStrip
-space.zoom_in | enter | SpaceStrip
-space.zoom_out | backspace | SpaceStrip
-space.previous_item | left | SpaceTreemap
-space.previous_item | up | SpaceTreemap
-space.next_item | right | SpaceTreemap
-space.next_item | down | SpaceTreemap
-space.pick_group | enter | SpaceTreemap
-space.zoom_out | backspace | SpaceTreemap
 [viewer_pdf]
 pdf.fit | ctrl-0 | Pdf
 pdf.actual_size | ctrl-1 | Pdf

@@ -1,4 +1,4 @@
-use super::{markdown, pdf, space, table, tree};
+use super::{markdown, pdf, table, tree};
 use crate::prelude::*;
 
 gpui_kit::actions!(
@@ -129,6 +129,5 @@ pub fn bind_keys(cx: &mut App) {
     tree::bind_keys(cx);
     table::bind_keys(cx);
     markdown::bind_keys(cx);
-    space::bind_keys(cx);
     pdf::bind_keys(cx);
 }

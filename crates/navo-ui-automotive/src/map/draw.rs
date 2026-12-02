@@ -4,6 +4,7 @@ use gpui_kit::{ClickEvent, Role, Stateful, WeakEntity};
 use super::keys::{CONTEXT, TABLE_CONTEXT};
 use super::text::{Check, flavor, row_label, status, summary};
 use super::{Focus, Index, MapView};
+use crate::space::{Part, RichLook, host_context, rich_layout, space_keys};
 use navo_ui::file_list::filter_bar;
 use navo_ui::format;
 use navo_ui::prelude::*;
@@ -11,7 +12,6 @@ use navo_ui::primitives::{IconName, VirtualList, icon};
 use navo_ui::tokens::{self, Theme};
 use navo_ui::viewer_sdk::rich_header::{HeaderParts, header};
 use navo_ui::viewer_sdk::search_bar::{BarLook, bar_row};
-use navo_ui::viewer_sdk::space::{Part, RichLook, host_context, rich_layout, space_keys};
 
 fn select_row(
     view: WeakEntity<MapView>,

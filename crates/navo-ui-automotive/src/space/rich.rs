@@ -6,10 +6,9 @@ use navo_automotive::space::{Grouping, Item, Rect, Region, ScaleMode, TOP_GROUPS
 
 use super::keys::Part;
 use super::model::RichModel;
-use super::strip::{MemoryStrip, StripData, StripEvent};
-use super::treemap::TreemapGroup;
-use crate::prelude::*;
-use crate::window_view::viewer::parts::LayoutParts;
+use super::{MemoryStrip, StripData, StripEvent, TreemapGroup};
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::parts::LayoutParts;
 
 const FLASH_STRIP: f32 = 40.;
 const OTHER_STRIP: f32 = 28.;

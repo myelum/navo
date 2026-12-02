@@ -187,6 +187,12 @@ impl LayoutParts {
             row_bars: shown(Field::AutomotiveRowBars),
         }
     }
+
+    /// Returns true when any rich memory panel (strip, usage bars, or treemap) is shown.
+    #[must_use]
+    pub fn is_rich(self) -> bool {
+        self.strip || self.bars || self.who
+    }
 }
 
 /// View part set for automotive table viewers (CAN trace and MDF).

@@ -20,6 +20,7 @@ use navo_automotive::{Elf, Lines, Query, Scope, Symbol};
 pub(crate) use keys::bind_keys;
 pub(crate) use text::parse_address;
 
+use crate::space::{FileBytes, RichSpace, Siblings, next_part};
 use navo_ui::prelude::*;
 use navo_ui::primitives::{ListScroll, TextFieldState};
 use navo_ui::settings::Values;
@@ -27,7 +28,6 @@ use navo_ui::side_sheet::SheetState;
 use navo_ui::viewer_sdk::background::Job;
 use navo_ui::viewer_sdk::parts::{AUTOMOTIVE_LAYOUT, LayoutParts, PartSet};
 use navo_ui::viewer_sdk::search_bar::GO_TO_KEYS;
-use navo_ui::viewer_sdk::space::{FileBytes, RichSpace, Siblings, next_part};
 use navo_ui::window_view::{BodyKeys, Host, ViewerBody};
 
 pub(crate) struct ElfFile {

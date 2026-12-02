@@ -7,13 +7,13 @@ use crate::prelude::*;
 use crate::primitives::Tooltip;
 use crate::tokens::Theme;
 
-pub(in crate::window_view::viewer) struct Choice {
+pub struct Choice {
     pub label: String,
     pub is_on: bool,
     pub blocked: Option<String>,
 }
 
-pub(in crate::window_view::viewer) fn switch<F: Fn(usize, &mut Window, &mut App) + 'static>(
+pub fn switch<F: Fn(usize, &mut Window, &mut App) + 'static>(
     t: &Theme,
     id: &'static str,
     choices: Vec<Choice>,

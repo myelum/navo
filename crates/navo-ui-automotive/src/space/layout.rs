@@ -6,16 +6,14 @@ use gpui_kit::{Role, Stateful, WeakEntity, canvas, relative};
 use navo_automotive::space::{Grouping, Kind, Region, ScaleMode};
 use navo_l10n::{t, tr};
 
-use super::bars::{Legend, RegionHead, UsageBar, UsageLine};
 use super::keys::Part;
 use super::model::RichModel;
 use super::rich::{Pick, RichHost, RichSpace};
-use super::switch::{Choice, switch};
-use super::treemap::{Treemap, TreemapEvent};
-use crate::format;
-use crate::prelude::*;
-use crate::tokens::Theme;
-use crate::window_view::viewer::parts::LayoutParts;
+use super::{Choice, Legend, RegionHead, Treemap, TreemapEvent, UsageBar, UsageLine, switch};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::tokens::Theme;
+use navo_ui::viewer_sdk::parts::LayoutParts;
 
 const HEAD_WIDTH: f32 = 200.;
 const WHO_SHARE: f32 = 5. / 12.;
@@ -36,13 +34,6 @@ pub struct RichLook {
     pub width: Pixels,
     pub file_bytes: Option<AnyElement>,
     pub table: AnyElement,
-}
-
-impl LayoutParts {
-    /// Returns true when any rich memory panel (strip, usage bars, or treemap) is shown.
-    pub fn is_rich(self) -> bool {
-        self.strip || self.bars || self.who
-    }
 }
 
 fn provenance(t: &Theme, text: String) -> impl IntoElement {

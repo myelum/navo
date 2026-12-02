@@ -32,6 +32,7 @@ use self::facts::Inspection;
 use self::loaded::Loaded;
 use self::nav::NavItem;
 use self::select::{Query, Table};
+use crate::space::{RichModel, RichSpace, Siblings, next_part};
 use navo_ui::prelude::*;
 use navo_ui::primitives::{ListScroll, TextFieldState};
 use navo_ui::settings::Values;
@@ -39,7 +40,6 @@ use navo_ui::side_sheet::SheetState;
 use navo_ui::viewer_sdk::background::Job;
 use navo_ui::viewer_sdk::parts::{AUTOMOTIVE_LAYOUT, LayoutParts, PartSet};
 use navo_ui::viewer_sdk::search_bar::GO_TO_KEYS;
-use navo_ui::viewer_sdk::space::{RichModel, RichSpace, Siblings, next_part};
 use navo_ui::window_view::{BodyKeys, Host, ViewerBody};
 
 pub(crate) struct MapFile {

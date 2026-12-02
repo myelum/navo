@@ -19,10 +19,12 @@ use navo_l10n::t;
 use self::cache::{Hit, Key, Layout};
 pub use self::cache::{Item, Step};
 use self::paint::{Look, Scene};
-pub(in crate::window_view::viewer) use self::tip::kind_name;
+pub use self::tip::kind_name;
 use crate::prelude::*;
 use crate::primitives::Tooltip;
 use crate::tokens;
+
+const STRIP_CONTEXT: &str = "SpaceStrip";
 
 #[derive(Clone)]
 pub struct Label {
@@ -288,7 +290,7 @@ impl Render for MemoryStrip {
         let label = t!("space-strip-label", region = self.data.region.name.clone());
         div()
             .id("memory-strip")
-            .key_context(super::keys::STRIP_CONTEXT)
+            .key_context(STRIP_CONTEXT)
             .role(Role::Group)
             .aria_label(label)
             .test_support()

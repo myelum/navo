@@ -7260,7 +7260,6 @@ dependencies = [
  "navo-structured",
  "navo-syntax",
  "navo-term",
- "object 0.41.0",
  "proptest",
  "raw-window-handle",
  "regex",

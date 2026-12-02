@@ -43,15 +43,13 @@ pub mod search_bar {
     pub use super::super::viewer::search::bar::{BarLook, GO_TO_KEYS, bar_row};
 }
 
-/// Temporary bridge exposing `viewer::space` during incremental extraction (`P3f`–`P3h`).
-/// Removed in `P3i` once `space` moves to `navo-ui-automotive`.
+/// Temporary bridge exposing remaining `viewer::space` leaf widgets during `P3h`.
+/// Removed in `P3i` once `space` leaf widgets move to `navo-ui-automotive`.
 pub mod space {
     pub use super::super::viewer::space::{
-        FileBytes, FileBytesBar, FilePart, GroupingOptions, Item, Label, Legend, MemoryStrip, Part,
-        Pick, Picked, RegionHead, RichHost, RichLook, RichModel, RichSpace, Share, SiblingNames,
-        SiblingProblem, Siblings, SpanText, Stem, Step, StripData, StripEvent, Treemap,
-        TreemapEvent, TreemapGroup, TreemapPart, UsageBar, UsageLine, bind_keys, build_map_model,
-        build_model, host_context, next_part, part_keys, pick_facts, regrouped, rich_layout,
-        share_cell, share_head, share_of, space_keys, start_siblings, stem_of,
+        Choice, FileBytes, FileBytesBar, FilePart, Item, Label, Legend, MemoryStrip, RegionHead,
+        SiblingNames, SiblingProblem, Siblings, Stem, Step, StripData, StripEvent, Treemap,
+        TreemapEvent, TreemapGroup, TreemapPart, UsageBar, UsageLine, kind_name, start_siblings,
+        stem_of, switch,
     };
 }

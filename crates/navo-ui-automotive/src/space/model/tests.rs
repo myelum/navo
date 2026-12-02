@@ -5,9 +5,9 @@ use navo_automotive::space::{Grouping, Kind};
 use navo_automotive::{Elf, ElfReader, Watch, index_map, parse_mdf};
 
 use super::{GroupingOptions, build_model};
-use crate::window_view::viewer::space::sibling::{SiblingNames, SiblingProblem, Siblings};
+use crate::space::{SiblingNames, SiblingProblem, Siblings};
 
-pub(in crate::window_view::viewer) const DEMO_MDF: &str = "\
+pub(crate) const DEMO_MDF: &str = "\
 space linear 1 8
 chip pflash 1 8 0x10000 rom
 chip dsram 2 8 0x8000 ram

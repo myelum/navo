@@ -4,17 +4,15 @@ use gpui_kit::{Focusable, KeyContext, Stateful};
 use navo_automotive::space::{ScaleMode, Target, Tile};
 use navo_l10n::tr;
 
+use super::Step;
 use super::layout::GROUPINGS;
 use super::rich::{Pick, RichHost, RichSpace};
-use super::strip::Step;
-use crate::prelude::*;
-use crate::window_view::viewer::body::Key;
-use crate::window_view::viewer::keys_bar::hint;
-use crate::window_view::viewer::parts::LayoutParts;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::keys_bar::hint;
+use navo_ui::viewer_sdk::parts::LayoutParts;
+use navo_ui::window_view::Key;
 
-pub(in crate::window_view::viewer) const CONTEXT: &str = "Space";
-pub(super) const STRIP_CONTEXT: &str = "SpaceStrip";
-pub(super) const TREEMAP_CONTEXT: &str = "SpaceTreemap";
+pub(crate) const CONTEXT: &str = "Space";
 static OPEN_MODULE: LazyLock<String> = LazyLock::new(|| tr("space-open-module"));
 static ALL_MODULES: LazyLock<String> = LazyLock::new(|| tr("space-all-modules"));
 
@@ -48,7 +46,7 @@ pub enum Part {
 
 /// Binds the `space_view` action namespace into GPUI's keymap.
 pub fn bind_keys(cx: &mut App) {
-    crate::commands::bind_namespace(cx, "space_view");
+    navo_ui::commands::bind_namespace(cx, "space_view");
 }
 
 /// Builds a GPUI key context combining the host viewer context with `Space`.
