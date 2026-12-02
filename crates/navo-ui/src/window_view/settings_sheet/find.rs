@@ -1,5 +1,5 @@
 use gpui_kit::component::input::InputEvent;
-use gpui_kit::{Focusable, Subscription};
+use gpui_kit::{FocusHandle, Focusable, Subscription};
 
 use crate::prelude::*;
 use crate::primitives::{TextFieldState, text_field_state};
@@ -14,6 +14,7 @@ const PLACEHOLDER: &str = "Find a setting by name, key or help";
 
 pub(super) struct Find {
     pub(super) input: Entity<TextFieldState>,
+    pub(super) focus: FocusHandle,
     _change: Subscription,
 }
 
@@ -27,8 +28,10 @@ impl NavoWindow {
         if self.settings.find.is_some() {
             return;
         }
-        let input = self.settings.host.with_window_or(window, cx, |target, cx| {
-            text_field_state(PLACEHOLDER, target, cx)
+        let (input, focus) = self.settings.host.with_window_or(window, cx, |target, cx| {
+            let input = text_field_state(PLACEHOLDER, target, cx);
+            let focus = input.read(cx).focus_handle(cx);
+            (input, focus)
         });
         let change = cx.subscribe_in(&input, window, |view, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
@@ -37,6 +40,7 @@ impl NavoWindow {
         });
         self.settings.find = Some(Find {
             input,
+            focus,
             _change: change,
         });
     }
@@ -119,6 +123,10 @@ impl NavoWindow {
             self.settings.confirming_terminal_off_from_undo = false;
             self.focus_settings(window, cx);
             cx.notify();
+            return;
+        }
+        if self.settings.edit.is_some() {
+            self.cancel_edit(window, cx);
             return;
         }
         if self.settings.is_shortcuts {

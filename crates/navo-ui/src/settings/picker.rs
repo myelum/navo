@@ -7,10 +7,11 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{Anchor, AnyElement, ClickEvent, Entity, Role, Window, anchored, deferred, point};
 
-use super::SheetEvent;
 use super::fields::{FIELDS, Section};
 use super::row_state;
+use super::stops;
 use super::view::{DIMMED, Look, section_label};
+use super::{EditValue, SheetEvent, ValueFlip};
 use crate::prelude::*;
 use crate::primitives::popup_menu::{
     self, ChooseHandler, Keys, PopupMenu, choose, toggle, wire_anchor, wire_keys,
@@ -78,6 +79,19 @@ fn select_current(state: &Entity<PopupMenu>, at: usize, count: usize, cx: &mut A
     });
 }
 
+fn open_at(
+    state: &Entity<PopupMenu>,
+    (at, count): (usize, usize),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if state.read(cx).is_open {
+        return;
+    }
+    popup_menu::open(state, window, cx);
+    select_current(state, at, count, cx);
+}
+
 fn toggle_at(
     state: &Entity<PopupMenu>,
     (at, count): (usize, usize),
@@ -134,6 +148,7 @@ pub(super) fn picker(
     look: &Look,
     current: Option<Section>,
     menu_state: &Entity<PopupMenu>,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     let t = look.theme;
@@ -144,6 +159,7 @@ pub(super) fn picker(
         .position(|entry| entry.page == shown)
         .unwrap_or(0);
     let is_open = menu_state.read(cx).is_open;
+    let is_focused = menu_state.read(cx).anchor().is_focused(window);
     let (count, changed_dot) = page_count(look, shown);
     let label = section_label(shown);
     let border = if is_open {
@@ -153,6 +169,8 @@ pub(super) fn picker(
     };
     let hover = t.colors.hover;
     let toggled = menu_state.clone();
+    let open_edit = menu_state.clone();
+    let open_flip = menu_state.clone();
     let count_len = pages.len();
     let trigger = div()
         .id("settings-page-picker")
@@ -180,6 +198,12 @@ pub(super) fn picker(
             cx.stop_propagation();
             toggle_at(&toggled, (current_index, count_len), event, window, cx);
         })
+        .on_action(move |_: &EditValue, window, cx| {
+            open_at(&open_edit, (current_index, count_len), window, cx);
+        })
+        .on_action(move |_: &ValueFlip, window, cx| {
+            open_at(&open_flip, (current_index, count_len), window, cx);
+        })
         .child(icon(shown.icon(), t.spacing.icon, t.colors.accent_text))
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(count.map(|n| {
@@ -192,6 +216,7 @@ pub(super) fn picker(
         }))
         .child(icon(IconName::ChevronDown, t.spacing.icon, t.colors.muted));
 
+    let ring = stops::ring(t, "settings-stop-picker", is_focused, trigger);
     let menu = is_open.then(|| menu_popup(look, &pages, current_index, menu_state, cx));
     div()
         .relative()
@@ -201,7 +226,7 @@ pub(super) fn picker(
         .pb(t.spacing.xs)
         .border_b_1()
         .border_color(t.surfaces.card_edge)
-        .child(trigger)
+        .child(ring)
         .children(menu)
         .into_any_element()
 }

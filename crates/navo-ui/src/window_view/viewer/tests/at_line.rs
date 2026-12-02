@@ -129,7 +129,7 @@ fn a_key_whose_section_is_not_in_the_file_opens_at_the_last_line(cx: &mut TestAp
     let (window, view) = settings_window(cx);
     press(cx, window, &view, "ctrl-,");
     let settings = settings_handle(cx, &view);
-    press(cx, settings, &view, "tab");
+    press(cx, settings, &view, "ctrl-tab");
     open_at_key(cx, window, &view);
     assert_eq!(cursor_line(cx, &view), Some(3));
 }

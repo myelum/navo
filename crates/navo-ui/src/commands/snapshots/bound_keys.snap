@@ -1,6 +1,5 @@
 ---
 source: crates/navo-ui/src/commands/tests.rs
-assertion_line: 360
 expression: "lines.join(\"\\n\")"
 ---
 activity.act | enter | ActivityStrip
@@ -493,7 +492,9 @@ settings.find_to_list | enter | SettingsFind > Input
 settings.flip_value | space | SettingsSheet
 settings.next_section | ctrl-pagedown | SettingsSheet
 settings.next_section | ctrl-tab | SettingsSheet
-settings.next_section | tab | SettingsSheet
+settings.next_stop | tab | SettingsFind
+settings.next_stop | tab | SettingsFind > Input
+settings.next_stop | tab | SettingsSheet
 settings.next_value | right | SettingsSheet
 settings.page_about | ctrl-0 | SettingsSheet
 settings.page_appearance | ctrl-1 | SettingsSheet
@@ -507,7 +508,9 @@ settings.page_viewers | ctrl-6 | SettingsSheet
 settings.page_window | ctrl-2 | SettingsSheet
 settings.previous_section | ctrl-pageup | SettingsSheet
 settings.previous_section | ctrl-shift-tab | SettingsSheet
-settings.previous_section | shift-tab | SettingsSheet
+settings.previous_stop | shift-tab | SettingsFind
+settings.previous_stop | shift-tab | SettingsFind > Input
+settings.previous_stop | shift-tab | SettingsSheet
 settings.previous_value | left | SettingsSheet
 settings.reset_value | f8 | SettingsSheet
 settings.row_down | down | SettingsSheet

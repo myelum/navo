@@ -34,12 +34,13 @@ pub(super) fn content(
     section: Section,
     shortcuts: Option<AnyElement>,
     scroll: Option<&ScrollHandle>,
+    window: &Window,
     cx: &App,
 ) -> AnyElement {
     match shortcuts {
         Some(list) => with_shortcuts(look, list, cx),
         None => {
-            let rows = super::view::content(look, section, scroll, cx);
+            let rows = super::view::content(look, section, scroll, window, cx);
             page(look, section, rows.into_any_element())
         }
     }

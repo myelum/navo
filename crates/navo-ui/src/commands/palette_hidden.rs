@@ -183,6 +183,8 @@ pub(super) const HIDDEN: &[&str] = &[
     "settings.next_value",
     "settings.next_section",
     "settings.previous_section",
+    "settings.next_stop",
+    "settings.previous_stop",
     "settings.page_appearance",
     "settings.page_window",
     "settings.page_files",

@@ -1,6 +1,5 @@
 ---
 source: crates/navo-ui/src/commands/tests.rs
-assertion_line: 555
 expression: "lines.join(\"\\n\")"
 ---
 workspace.preview_first | FileList | false
@@ -192,6 +191,8 @@ settings.next_value | SettingsSheet | false
 settings.flip_value | SettingsSheet | true
 settings.next_section | SettingsSheet | false
 settings.previous_section | SettingsSheet | false
+settings.next_stop | SettingsSheet | false
+settings.previous_stop | SettingsSheet | false
 settings.edit_value | SettingsSheet | true
 settings.show_in_file | SettingsSheet | true
 settings.reset_value | SettingsSheet | true

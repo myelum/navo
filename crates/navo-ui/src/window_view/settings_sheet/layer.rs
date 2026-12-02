@@ -40,6 +40,7 @@ pub(in crate::window_view) struct SettingsSnapshot {
     service_notice: Option<SharedString>,
     filter: Filter,
     find_input: Option<Entity<TextFieldState>>,
+    find_focus: Option<FocusHandle>,
     upgrade: Vec<Moved>,
     index_progress: IndexProgress,
     git_hooks: Option<Arc<dyn GitHooks>>,
@@ -84,11 +85,13 @@ impl SettingsSnapshot {
             .messages(self.error.clone(), self.service_notice.clone())
             .filter(self.filter.clone())
             .find(find)
+            .find_focus(self.find_focus.clone())
             .upgrade(self.upgrade.clone())
             .index_progress(self.index_progress.clone())
             .git_page(git_page_for(self.git_hooks.as_ref(), &self.values))
             .search_page(self.search_page)
             .editor(edit_bar(route, &bottom, t))
+            .editing(self.edit.is_some())
             .shortcuts(
                 self.shortcuts
                     .as_ref()
@@ -124,6 +127,7 @@ impl NavoWindow {
             service_notice: self.settings.service_notice.clone(),
             filter: self.settings_filter(),
             find_input: self.settings.find.as_ref().map(|find| find.input.clone()),
+            find_focus: self.settings.find.as_ref().map(|find| find.focus.clone()),
             upgrade: self.settings.upgrade.items(),
             index_progress: self.settings.index_progress.clone(),
             git_hooks: self.git_badges.hooks(),

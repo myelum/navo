@@ -676,7 +676,7 @@ fn f4_uses_the_editor_set_in_settings(cx: &mut TestAppContext) {
         .read_with(cx, |view, _| view.settings.host.window_handle())
         .expect("settings window");
     for _ in 0..6 {
-        press(cx, settings, &view, "tab");
+        press(cx, settings, &view, "ctrl-tab");
     }
     press(cx, settings, &view, "down");
     press(cx, settings, &view, "down");

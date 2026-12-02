@@ -24,7 +24,10 @@ pub(super) enum Entry {
         input: Entity<TextFieldState>,
         _enter: Subscription,
     },
-    Recorded(FocusHandle),
+    Recorded {
+        focus: FocusHandle,
+        _keys: Subscription,
+    },
 }
 
 fn joined(text: &str) -> String {
@@ -98,6 +101,19 @@ fn combo_text(keystroke: &Keystroke) -> Option<String> {
     Some(parts.join("+"))
 }
 
+fn defer_record_key(
+    main_window: gpui_kit::AnyWindowHandle,
+    this: gpui_kit::WeakEntity<NavoWindow>,
+    stroke: Keystroke,
+    cx: &mut App,
+) {
+    cx.defer(move |cx| {
+        let _ = cx.update_window(main_window, |_, window, cx| {
+            let _ = this.update(cx, |view, cx| view.record_key(&stroke, window, cx));
+        });
+    });
+}
+
 impl NavoWindow {
     /// Builds a text field holding `current` that saves on Enter, and focuses it.
     fn typed_entry(
@@ -127,6 +143,26 @@ impl NavoWindow {
         }
     }
 
+    /// Builds a key-recording entry that intercepts every keystroke while focused (including
+    /// `Ctrl+,`) before global bindings run, routing back to `NavoWindow` on Navo's window.
+    fn recorded_entry(&self, window: &mut Window, cx: &mut Context<Self>) -> Entry {
+        let focus = cx.focus_handle();
+        let check_focus = focus.clone();
+        let main_window = window.window_handle();
+        let this = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, event_window, cx| {
+            if !check_focus.is_focused(event_window) {
+                return;
+            }
+            cx.stop_propagation();
+            defer_record_key(main_window, this.clone(), event.keystroke.clone(), cx);
+        });
+        self.settings
+            .host
+            .with_window_or(window, cx, |target, cx| target.focus(&focus, cx));
+        Entry::Recorded { focus, _keys: keys }
+    }
+
     /// Opens the editor for a text, number or key field; other controls are ignored.
     pub(in crate::window_view) fn start_edit(
         &mut self,
@@ -145,11 +181,7 @@ impl NavoWindow {
         self.settings.row = field.row();
         self.settings.folds.reveal(self.settings.row);
         let entry = if is_recorded(field) {
-            let focus = cx.focus_handle();
-            self.settings
-                .host
-                .with_window_or(window, cx, |target, cx| target.focus(&focus, cx));
-            Entry::Recorded(focus)
+            self.recorded_entry(window, cx)
         } else {
             self.typed_entry(field, current, window, cx)
         };

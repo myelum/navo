@@ -21,8 +21,11 @@ impl SettingsBody {
             error: None,
             notice: None,
             editor: None,
+            is_editing: false,
             shortcuts: None,
             find: None,
+            find_focus: None,
+            handles: None,
             upgrade: Vec::new(),
             page: SearchPage::default(),
             git: GitPage::default(),
@@ -90,6 +93,13 @@ impl SettingsBody {
         self
     }
 
+    /// Marks whether a Settings value editor (typed or recorded-key) is currently open.
+    #[must_use]
+    pub fn editing(mut self, is_editing: bool) -> Self {
+        self.is_editing = is_editing;
+        self
+    }
+
     #[must_use]
     pub fn shortcuts(mut self, page: Option<AnyElement>) -> Self {
         self.shortcuts = page;
@@ -105,6 +115,13 @@ impl SettingsBody {
     #[must_use]
     pub fn find(mut self, bar: Option<AnyElement>) -> Self {
         self.find = bar;
+        self
+    }
+
+    /// Focus handle of the Find input so Tab/Shift+Tab ordering starts from Find.
+    #[must_use]
+    pub fn find_focus(mut self, focus: Option<FocusHandle>) -> Self {
+        self.find_focus = focus;
         self
     }
 

@@ -31,7 +31,7 @@ impl EditSnapshot {
     pub(super) fn from_edit(edit: &TextEdit) -> Self {
         let entry = match &edit.entry {
             Entry::Typed { input, .. } => EditEntrySnapshot::Typed(input.clone()),
-            Entry::Recorded(focus) => EditEntrySnapshot::Recorded(focus.clone()),
+            Entry::Recorded { focus, .. } => EditEntrySnapshot::Recorded(focus.clone()),
         };
         Self {
             field: edit.field,

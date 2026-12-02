@@ -34,6 +34,7 @@ mod rows;
 mod search_fields;
 mod search_page;
 mod steps;
+mod stops;
 mod stored;
 mod summon_key;
 mod terminal_fields;
@@ -109,6 +110,8 @@ gpui_kit::actions!(
         ValueFlip,
         NextSection,
         PreviousSection,
+        NextStop,
+        PreviousStop,
         EditValue,
         OpenKey,
         ResetValue,
@@ -185,9 +188,12 @@ pub struct SettingsBody {
     error: Option<SharedString>,
     notice: Option<SharedString>,
     editor: Option<AnyElement>,
+    is_editing: bool,
     shortcuts: Option<AnyElement>,
     filter: Filter,
     find: Option<AnyElement>,
+    find_focus: Option<FocusHandle>,
+    handles: Option<stops::Handles>,
     upgrade: Vec<Moved>,
     page: SearchPage,
     git: GitPage,
@@ -209,11 +215,32 @@ pub struct SettingsBody {
 }
 
 impl SettingsBody {
-    fn shown_spec(&self) -> Option<&'static FieldSpec> {
+    pub(super) fn effective_filter(&self) -> Filter {
+        let filter = self.filter.clone().marking(&self.values);
+        if self.values.changed_count() == 0 {
+            filter.changed_only(false)
+        } else {
+            filter
+        }
+    }
+
+    pub(super) fn diagnostics_open_selected(&self) -> bool {
+        self.diagnostics_open
+            && section_of(self.row) == Section::About
+            && self
+                .selected_diagnostic
+                .is_some_and(|index| self.diagnostics.get(index).is_some())
+    }
+
+    pub(super) fn shown_spec_for(&self, filter: &Filter) -> Option<&'static FieldSpec> {
         if self.row == HELP_ROW && self.shortcuts.is_none() {
             return Some(Field::CheckUpdates.spec());
         }
-        FIELDS.get(self.row).filter(|spec| self.filter.admits(spec))
+        FIELDS.get(self.row).filter(|spec| filter.admits(spec))
+    }
+
+    fn shown_spec(&self) -> Option<&'static FieldSpec> {
+        self.shown_spec_for(&self.filter)
     }
 
     fn event_for(&self, nudge: Nudge) -> Option<SheetEvent> {
@@ -341,14 +368,39 @@ pub(super) fn on_event_dismissing(
     }
 }
 
-fn register(root: Div, body: &SettingsBody, menus: &[(Field, Entity<PopupMenu>)]) -> Div {
+fn register(
+    root: Div,
+    body: &SettingsBody,
+    menus: &[(Field, Entity<PopupMenu>)],
+    (picker_menu, all_stops): (&Entity<PopupMenu>, &stops::Stops),
+) -> Div {
     let next = on_event_dismissing(body, body.section_event(true), menus);
     let previous = on_event_dismissing(body, body.section_event(false), menus);
     let close = on_event_dismissing(body, Some(SheetEvent::Close), menus);
+    let close_picker = picker_menu.clone();
+    let close_stops = all_stops.clone();
+    let is_editing = body.is_editing;
+    let next_picker = picker_menu.clone();
+    let prev_picker = picker_menu.clone();
     let root = root
-        .on_action(move |_: &NextSection, window, cx| next(window, cx))
-        .on_action(move |_: &PreviousSection, window, cx| previous(window, cx))
-        .on_action(move |_: &CloseSettings, window, cx| close(window, cx));
+        .on_action(move |_: &NextSection, window, cx| {
+            let _ = popup_menu::dismiss(&next_picker, cx);
+            next(window, cx);
+        })
+        .on_action(move |_: &PreviousSection, window, cx| {
+            let _ = popup_menu::dismiss(&prev_picker, cx);
+            previous(window, cx);
+        })
+        .on_action(move |_: &CloseSettings, window, cx| {
+            if close_picker.read(cx).is_open {
+                popup_menu::close(&close_picker, window, cx);
+                return;
+            }
+            if !is_editing && close_stops.return_from_inspector(window, cx) {
+                return;
+            }
+            close(window, cx);
+        });
     let root = page_keys::register(root, body, menus);
     if body.shortcuts.is_some() {
         return root;
@@ -405,23 +457,19 @@ fn register_fields(root: Div, body: &SettingsBody, menus: &[(Field, Entity<Popup
         .on_action(move |_: &FindSetting, window, cx| find(window, cx))
 }
 
-impl RenderOnce for SettingsBody {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens::current(cx).clone();
-        self.filter = self.filter.marking(&self.values);
-        if self.values.changed_count() == 0 {
-            self.filter = self.filter.changed_only(false);
-        }
-        let section = section_of(self.row);
-        let layout = inspector::Layout::for_width(window.viewport_size().width);
-        let picker_menu = picker::state(window, cx);
-        let menus =
-            dropdown::visible_menus(&self.filter, section, self.shortcuts.is_some(), window, cx);
-        let keys = register(div().key_context(CONTEXT), &self, &menus);
-        let look = view::Look {
-            theme: &t,
+impl SettingsBody {
+    fn build_look<'a>(
+        &'a self,
+        theme: &'a tokens::Theme,
+        menus: &'a [(Field, Entity<PopupMenu>)],
+        (layout, shows_shortcuts): (inspector::Layout, bool),
+        stops: &'a stops::InspectorStops,
+        cx: &'a App,
+    ) -> view::Look<'a> {
+        view::Look {
+            theme,
             values: &self.values,
-            row: keyboard_page::shown_row(self.row, self.shortcuts.is_some()),
+            row: keyboard_page::shown_row(self.row, shows_shortcuts),
             filter: &self.filter,
             page: &self.page,
             git: &self.git,
@@ -439,23 +487,58 @@ impl RenderOnce for SettingsBody {
             clipboard_key_taken: self.clipboard_key_taken,
             automotive_restart_needed: self.automotive_restart_needed,
             confirming_terminal_off: self.confirming_terminal_off,
-            menus: &menus,
+            menus,
             layout,
+            stops,
+        }
+    }
+}
+
+impl RenderOnce for SettingsBody {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens::current(cx).clone();
+        self.filter = self.effective_filter();
+        let section = section_of(self.row);
+        let layout = inspector::Layout::for_width(window.viewport_size().width);
+        let handles = self
+            .handles
+            .take()
+            .unwrap_or_else(|| stops::Handles::collect(&self, window, cx));
+        let picker_menu = handles.picker.clone();
+        let all_stops = stops::Stops::collect(&self, layout, &handles, cx);
+        let shows_shortcuts = self.shortcuts.is_some();
+        let menus = dropdown::visible_menus(&self.filter, section, shows_shortcuts, window, cx);
+        let keys = register(
+            div().key_context(CONTEXT),
+            &self,
+            &menus,
+            (&picker_menu, &all_stops),
+        );
+        let shortcuts = self.shortcuts.take();
+        let shown = (!shows_shortcuts).then_some(section);
+        let is_narrow = layout == inspector::Layout::Narrow;
+        let (navigation, content) = {
+            let look = self.build_look(
+                &t,
+                &menus,
+                (layout, shows_shortcuts),
+                &handles.inspector,
+                cx,
+            );
+            let navigation = if is_narrow {
+                picker::picker(&look, shown, &picker_menu, window, cx)
+            } else {
+                let nav = nav::NavState::new(shown, window);
+                nav::nav(&look, &nav).into_any_element()
+            };
+            let content =
+                keyboard_page::content(&look, section, shortcuts, self.scroll.as_ref(), window, cx);
+            (navigation, content)
         };
-        let shown = self.shortcuts.is_none().then_some(section);
         let notice = shown
             .filter(|_| !self.upgrade.is_empty())
             .map(|_| upgrade::card(&t, &self.upgrade, self.on_event.as_ref()));
         let footer = shown.map(|_| row_state::footer(&t, &self.values));
-        let content =
-            keyboard_page::content(&look, section, self.shortcuts, self.scroll.as_ref(), cx);
-        let is_narrow = layout == inspector::Layout::Narrow;
-        let navigation = if is_narrow {
-            picker::picker(&look, shown, &picker_menu, cx)
-        } else {
-            let nav = nav::NavState::new(shown, window);
-            nav::nav(&look, &nav).into_any_element()
-        };
         let keyed = keys
             .id("settings-body")
             .role(Role::Group)

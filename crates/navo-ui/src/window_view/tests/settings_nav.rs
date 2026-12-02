@@ -94,7 +94,7 @@ fn down_from_the_last_keyboard_row_opens_the_shortcut_list_on_the_same_page(
     let rig = rig(cx, ThemeChoice::System);
     open(cx, &rig);
     for _ in 0..8 {
-        rig.press_in(cx, Target::Settings, "tab");
+        rig.press_in(cx, Target::Settings, "ctrl-tab");
     }
     assert_eq!(row(cx, &rig), Field::ModifierHints.index());
     rig.press_in(cx, Target::Settings, "down");
@@ -105,7 +105,7 @@ fn down_from_the_last_keyboard_row_opens_the_shortcut_list_on_the_same_page(
     );
     assert!(is_selected(cx, &rig, Section::Keyboard));
     assert!(label(cx, &rig, ("settings-row", Field::ModifierHints.index())).is_some());
-    rig.press_in(cx, Target::Settings, "tab");
+    rig.press_in(cx, Target::Settings, "ctrl-tab");
     assert!(is_selected(cx, &rig, Section::About));
 }
 

@@ -190,8 +190,8 @@ fn arrows_change_the_density_live_and_save_only_that_key(cx: &mut TestAppContext
 fn space_on_hidden_files_hides_them_in_the_live_pane(cx: &mut TestAppContext) {
     let rig = rig(cx, ThemeChoice::System);
     open(cx, &rig);
-    rig.press_in(cx, Target::Settings, "tab");
-    rig.press_in(cx, Target::Settings, "tab");
+    rig.press_in(cx, Target::Settings, "ctrl-tab");
+    rig.press_in(cx, Target::Settings, "ctrl-tab");
     assert_eq!(
         label(cx, &rig, "settings-key").as_deref(),
         Some("files.hidden-files")
@@ -249,8 +249,8 @@ fn walk_pages(cx: &mut TestAppContext) {
         "Appearance",
     ];
     for (step, name) in pages.iter().enumerate() {
-        rig.press_in(cx, Target::Settings, "tab");
-        assert!(sheet_has_focus(cx, &rig), "after tab {step}");
+        rig.press_in(cx, Target::Settings, "ctrl-tab");
+        assert!(sheet_has_focus(cx, &rig), "after ctrl-tab {step}");
         let current = (0..=Section::ALL.len()).find(|index| {
             cx.update_window(settings, |_, window, cx| {
                 window.render_frame(cx);
@@ -262,7 +262,7 @@ fn walk_pages(cx: &mut TestAppContext) {
         assert_eq!(shown.as_deref(), Some(*name));
     }
     for _ in 0..10 {
-        rig.press_in(cx, Target::Settings, "shift-tab");
+        rig.press_in(cx, Target::Settings, "ctrl-shift-tab");
     }
     assert_eq!(
         label(cx, &rig, "settings-key").as_deref(),
@@ -722,8 +722,8 @@ fn switching_pages_dismisses_an_open_dropdown(cx: &mut TestAppContext) {
     assert!(!shows(cx, &rig, menu));
     rig.press_in(cx, Target::Settings, "enter");
     assert!(shows(cx, &rig, menu));
-    rig.press_in(cx, Target::Settings, "tab");
-    rig.press_in(cx, Target::Settings, "shift-tab");
+    rig.press_in(cx, Target::Settings, "ctrl-tab");
+    rig.press_in(cx, Target::Settings, "ctrl-shift-tab");
     assert!(!shows(cx, &rig, menu));
 }
 

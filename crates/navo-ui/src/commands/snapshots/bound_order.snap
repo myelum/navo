@@ -1,6 +1,5 @@
 ---
 source: crates/navo-ui/src/commands/tests.rs
-assertion_line: 349
 expression: "lines.join(\"\\n\")"
 ---
 [file_list]
@@ -126,12 +125,16 @@ settings.row_down | down | SettingsSheet
 settings.previous_value | left | SettingsSheet
 settings.next_value | right | SettingsSheet
 settings.flip_value | space | SettingsSheet
-settings.next_section | tab | SettingsSheet
 settings.next_section | ctrl-tab | SettingsSheet
 settings.next_section | ctrl-pagedown | SettingsSheet
-settings.previous_section | shift-tab | SettingsSheet
 settings.previous_section | ctrl-shift-tab | SettingsSheet
 settings.previous_section | ctrl-pageup | SettingsSheet
+settings.next_stop | tab | SettingsSheet
+settings.next_stop | tab | SettingsFind
+settings.next_stop | tab | SettingsFind > Input
+settings.previous_stop | shift-tab | SettingsSheet
+settings.previous_stop | shift-tab | SettingsFind
+settings.previous_stop | shift-tab | SettingsFind > Input
 settings.page_appearance | ctrl-1 | SettingsSheet
 settings.page_window | ctrl-2 | SettingsSheet
 settings.page_files | ctrl-3 | SettingsSheet

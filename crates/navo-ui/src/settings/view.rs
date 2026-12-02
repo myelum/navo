@@ -10,6 +10,7 @@ use super::index_page;
 use super::inspector::{self, Layout};
 use super::row_state;
 use super::search_page::{self, SearchPage};
+use super::stops::InspectorStops;
 use super::values::Values;
 use super::{Handler, SheetEvent};
 use crate::commands::{CommandSpec, Keymap};
@@ -48,6 +49,7 @@ pub(super) struct Look<'a> {
     pub confirming_terminal_off: bool,
     pub menus: &'a [(Field, Entity<PopupMenu>)],
     pub layout: Layout,
+    pub stops: &'a InspectorStops,
 }
 
 /// False for a row whose controlling setting is off, or the update check on a copy that
@@ -223,6 +225,7 @@ pub(super) fn content(
     look: &Look,
     section: Section,
     scroll: Option<&ScrollHandle>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let t = look.theme;
@@ -237,7 +240,7 @@ pub(super) fn content(
         Vec::new()
     };
     let mut inline_inspector = (look.layout == Layout::Narrow)
-        .then(|| inspector::details(look).map(|inner| inspector::inline_frame(t, inner)))
+        .then(|| inspector::details(look, window).map(|inner| inspector::inline_frame(t, inner)))
         .flatten();
     let mut rows: Vec<AnyElement> = Vec::new();
     for line in shown_lines {
@@ -289,7 +292,7 @@ pub(super) fn content(
         layout: look.layout,
         rows: list.into_any_element(),
         inspector: (look.layout != Layout::Narrow)
-            .then(|| inspector::details(look))
+            .then(|| inspector::details(look, window))
             .flatten(),
     }
 }

@@ -8,8 +8,8 @@ use gpui_kit::{
 };
 
 use super::app_menu::{Rig, Target, rig};
-use super::settings_sheet::{go_to, label, shows};
-use crate::settings::{Field, Section};
+use super::settings_sheet::{go_to, label, sheet_has_focus, shows};
+use crate::settings::{Field, Section, fold_row};
 use crate::tokens::ThemeChoice;
 
 fn open_resized(cx: &mut TestAppContext, width: f32, height: f32) -> Rig {
@@ -139,4 +139,317 @@ fn medium_window_at_800px_stacks_inspector_under_the_list_with_nav_visible(
     );
     assert_eq!(inspector.left(), rows.left());
     let _ = Section::Appearance;
+}
+
+fn is_focused(cx: &mut TestAppContext, rig: &Rig, id: impl Into<ElementId>) -> bool {
+    let Some(window) = rig.settings_window(cx) else {
+        return false;
+    };
+    let id = id.into();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.try_find(id).and_then(|found| found.focused()) == Some(true)
+    })
+    .expect("settings window")
+}
+
+fn is_open(cx: &mut TestAppContext, rig: &Rig) -> bool {
+    rig.view.read_with(cx, |view, _| view.settings.is_open())
+}
+
+fn current_row(cx: &mut TestAppContext, rig: &Rig) -> usize {
+    rig.view.read_with(cx, |view, _| view.settings_row())
+}
+
+#[gpui_kit::test]
+fn tab_walks_fold_inspector_items_activates_with_enter_and_advances_to_next_page(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_resized(cx, 1040., 760.);
+    rig.press_in(cx, Target::Settings, "ctrl-2");
+    let fold = fold_row(Field::WindowExtWidth).expect("columns fold");
+    for _ in 0..30 {
+        if current_row(cx, &rig) == fold {
+            break;
+        }
+        rig.press_in(cx, Target::Settings, "down");
+    }
+    assert_eq!(current_row(cx, &rig), fold);
+
+    let ext = ("settings-stop-fold", Field::WindowExtWidth.index());
+    let size_w = ("settings-stop-fold", Field::WindowSizeWidth.index());
+    let date_w = ("settings-stop-fold", Field::WindowDateWidth.index());
+
+    // Tab on fold row focuses its first inspector entry with a focus ring.
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, ext), "Tab must focus first fold entry");
+    let ring = bounds(cx, &rig, ext);
+    let inner = bounds(
+        cx,
+        &rig,
+        ("settings-inspector-advanced", Field::WindowExtWidth.index()),
+    );
+    assert!(
+        ring.size.width > inner.size.width && ring.size.height > inner.size.height,
+        "focus ring must frame the fold entry: ring={ring:?} inner={inner:?}"
+    );
+
+    // Shift+Tab walks back to the row.
+    rig.press_in(cx, Target::Settings, "shift-tab");
+    assert!(sheet_has_focus(cx, &rig), "Shift+Tab must return to row");
+
+    // Esc on an inspector item returns to the row without closing Settings.
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, ext));
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(sheet_has_focus(cx, &rig), "Esc on item must return to row");
+    assert!(is_open(cx, &rig));
+
+    // Tab walks all three fold items and then advances to the next page's row.
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, ext));
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, size_w));
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, date_w));
+    rig.press_in(cx, Target::Settings, "tab");
+    assert_eq!(
+        crate::settings::section_of(current_row(cx, &rig)),
+        Section::Files,
+        "Tab past last inspector item must advance to next page"
+    );
+    assert!(sheet_has_focus(cx, &rig));
+
+    // Shift+Tab on a list row goes to the previous page.
+    rig.press_in(cx, Target::Settings, "shift-tab");
+    assert_eq!(
+        crate::settings::section_of(current_row(cx, &rig)),
+        Section::Window,
+        "Shift+Tab on list row must go to previous page"
+    );
+
+    // Return to fold, Tab to first entry, Enter opens fold at that setting.
+    for _ in 0..30 {
+        if current_row(cx, &rig) == fold {
+            break;
+        }
+        rig.press_in(cx, Target::Settings, "down");
+    }
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, ext));
+    rig.press_in(cx, Target::Settings, "enter");
+    assert_eq!(current_row(cx, &rig), Field::WindowExtWidth.index());
+    assert!(shows(
+        cx,
+        &rig,
+        ("settings-row", Field::WindowExtWidth.index())
+    ));
+}
+
+fn is_changed_only(cx: &mut TestAppContext, rig: &Rig) -> bool {
+    let Some(window) = rig.settings_window(cx) else {
+        return false;
+    };
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find("settings-changed-chip")
+            .and_then(|found| found.selected())
+            == Some(true)
+    })
+    .expect("settings window")
+}
+
+fn find_text(cx: &mut TestAppContext, rig: &Rig) -> String {
+    let Some(window) = rig.settings_window(cx) else {
+        return String::new();
+    };
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .try_find("settings-find")
+            .and_then(|found| found.value().map(str::to_owned))
+            .unwrap_or_default()
+    })
+    .expect("settings window")
+}
+
+#[gpui_kit::test]
+fn tab_order_from_find_walks_changed_chip_picker_row_and_inspector_buttons(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_resized(cx, 390., 700.);
+    go_to(cx, &rig, Field::Density);
+    rig.press_in(cx, Target::Settings, "left");
+
+    // Focus Find; Shift+Tab in Find does nothing.
+    rig.press_in(cx, Target::Settings, "ctrl-f");
+    assert!(is_focused(cx, &rig, "settings-find"));
+    rig.press_in(cx, Target::Settings, "shift-tab");
+    assert!(
+        is_focused(cx, &rig, "settings-find"),
+        "Shift+Tab in Find must do nothing"
+    );
+
+    // Forward Tab: Find -> changed chip -> page picker -> list row -> Reset -> Open line.
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, "settings-changed-chip"));
+    // Space toggles changed filter on; Enter toggles it back off.
+    rig.press_in(cx, Target::Settings, "space");
+    assert!(is_changed_only(cx, &rig));
+    rig.press_in(cx, Target::Settings, "enter");
+    assert!(!is_changed_only(cx, &rig));
+
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, "settings-page-picker"));
+    // Enter on page picker opens the picker popup; Esc closes it.
+    rig.press_in(cx, Target::Settings, "enter");
+    assert!(shows(cx, &rig, "settings-page-picker-menu"));
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(!shows(cx, &rig, "settings-page-picker-menu"));
+
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(sheet_has_focus(cx, &rig));
+
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, "settings-stop-reset"));
+    let reset_ring = bounds(cx, &rig, "settings-stop-reset");
+    let reset_btn = bounds(cx, &rig, ("settings-reset", Field::Density.index()));
+    assert!(reset_ring.size.width > reset_btn.size.width);
+
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, "settings-stop-locate"));
+
+    // Shift+Tab walks back: Locate -> Reset -> Row.
+    rig.press_in(cx, Target::Settings, "shift-tab");
+    assert!(is_focused(cx, &rig, "settings-stop-reset"));
+    rig.press_in(cx, Target::Settings, "shift-tab");
+    assert!(sheet_has_focus(cx, &rig));
+}
+
+#[gpui_kit::test]
+fn escape_chain_unwinds_innermost_first_one_step_per_press(cx: &mut TestAppContext) {
+    let rig = open_resized(cx, 390., 700.);
+    go_to(cx, &rig, Field::FontSize);
+    rig.press_in(cx, Target::Settings, "right");
+
+    // Activate changed filter + Find query "font" + typed editor + open picker popup.
+    rig.click_in(cx, Target::Settings, "settings-changed-chip");
+    assert!(is_changed_only(cx, &rig));
+    rig.press_in(cx, Target::Settings, "ctrl-f");
+    rig.input_in(cx, Target::Settings, "font");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    assert_eq!(find_text(cx, &rig), "font");
+    rig.press_in(cx, Target::Settings, "enter");
+    assert!(sheet_has_focus(cx, &rig));
+
+    // Open typed editor on FontSize, then open page picker popup on top.
+    rig.press_in(cx, Target::Settings, "enter");
+    assert!(rig.view.read_with(cx, |v, _| v.settings.is_editing()));
+    rig.click_in(cx, Target::Settings, "settings-page-picker");
+    assert!(shows(cx, &rig, "settings-page-picker-menu"));
+
+    // 1. Esc closes picker popup; editor stays open.
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(!shows(cx, &rig, "settings-page-picker-menu"));
+    assert!(rig.view.read_with(cx, |v, _| v.settings.is_editing()));
+
+    // 2. Esc cancels editor; Find query and changed filter stay on.
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(!rig.view.read_with(cx, |v, _| v.settings.is_editing()));
+    assert_eq!(find_text(cx, &rig), "font");
+    assert!(is_changed_only(cx, &rig));
+
+    // 3. Focus inspector item -> Esc returns to row; Find query and changed filter stay on.
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(is_focused(cx, &rig, "settings-stop-reset"));
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(sheet_has_focus(cx, &rig));
+    assert_eq!(find_text(cx, &rig), "font");
+    assert!(is_changed_only(cx, &rig));
+
+    // 4. Esc clears Find words; changed filter stays on.
+    rig.press_in(cx, Target::Settings, "escape");
+    assert_eq!(find_text(cx, &rig), "");
+    assert!(is_changed_only(cx, &rig));
+    assert!(is_open(cx, &rig));
+
+    // 5. Esc turns off changed filter; Settings stays open.
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(!is_changed_only(cx, &rig));
+    assert!(is_open(cx, &rig));
+
+    // 6. Esc closes Settings.
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(!is_open(cx, &rig));
+}
+
+#[gpui_kit::test]
+fn ctrl_comma_closes_from_find_typed_editor_and_shortcuts_but_recorded_key_captures_it(
+    cx: &mut TestAppContext,
+) {
+    // 1. Ctrl+, closes Settings from Find.
+    let rig = open_resized(cx, 1040., 760.);
+    rig.press_in(cx, Target::Settings, "ctrl-f");
+    assert!(is_focused(cx, &rig, "settings-find"));
+    rig.press_in(cx, Target::Settings, "ctrl-,");
+    assert!(!is_open(cx, &rig), "Ctrl+, must close Settings from Find");
+
+    // 2. Typed editor keeps Tab (no stop walk), and Ctrl+, closes Settings from typed editor.
+    rig.press_in(cx, Target::Navo, "ctrl-,");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    go_to(cx, &rig, Field::FontSize);
+    rig.press_in(cx, Target::Settings, "enter");
+    assert!(rig.view.read_with(cx, |v, _| v.settings.is_editing()));
+    rig.press_in(cx, Target::Settings, "tab");
+    assert!(
+        rig.view.read_with(cx, |v, _| v.settings.is_editing()),
+        "Tab must stay in typed editor"
+    );
+    assert_eq!(
+        crate::settings::section_of(current_row(cx, &rig)),
+        Section::Appearance
+    );
+    rig.press_in(cx, Target::Settings, "ctrl-,");
+    assert!(
+        !is_open(cx, &rig),
+        "Ctrl+, must close Settings from typed editor"
+    );
+
+    // 3. Ctrl+, closes Settings from Shortcuts.
+    rig.press_in(cx, Target::Navo, "ctrl-,");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    rig.press_in(cx, Target::Settings, "ctrl-9");
+    rig.press_in(cx, Target::Settings, "down");
+    rig.press_in(cx, Target::Settings, "down");
+    assert!(rig.view.read_with(cx, |v, _| v.is_showing_shortcuts()));
+    rig.press_in(cx, Target::Settings, "ctrl-,");
+    assert!(
+        !is_open(cx, &rig),
+        "Ctrl+, must close Settings from Shortcuts"
+    );
+
+    // 4. Recorded-key entry captures Ctrl+, (does not close Settings), Delete clears, Esc cancels.
+    rig.press_in(cx, Target::Navo, "ctrl-,");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    let view = rig.view.clone();
+    cx.update_window(rig.window, |_, window, cx| {
+        view.update(cx, |view, cx| view.start_edit(Field::SummonKey, window, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(shows(cx, &rig, "settings-record"));
+    rig.press_in(cx, Target::Settings, "ctrl-,");
+    assert!(
+        is_open(cx, &rig),
+        "recorded-key entry must capture Ctrl+, without closing Settings"
+    );
+    assert!(shows(cx, &rig, "settings-record"));
+    rig.press_in(cx, Target::Settings, "escape");
+    assert!(!shows(cx, &rig, "settings-record"));
+    assert!(is_open(cx, &rig));
 }

@@ -930,11 +930,39 @@ keys = ["space"]
 
 [[bind]]
 command = "settings.next_section"
-keys = ["tab", "ctrl-tab", "ctrl-pagedown"]
+keys = ["ctrl-tab", "ctrl-pagedown"]
 
 [[bind]]
 command = "settings.previous_section"
-keys = ["shift-tab", "ctrl-shift-tab", "ctrl-pageup"]
+keys = ["ctrl-shift-tab", "ctrl-pageup"]
+
+[[bind]]
+command = "settings.next_stop"
+keys = ["tab"]
+
+[[bind]]
+command = "settings.next_stop"
+keys = ["tab"]
+context = "SettingsFind"
+
+[[bind]]
+command = "settings.next_stop"
+keys = ["tab"]
+context = "SettingsFind > Input"
+
+[[bind]]
+command = "settings.previous_stop"
+keys = ["shift-tab"]
+
+[[bind]]
+command = "settings.previous_stop"
+keys = ["shift-tab"]
+context = "SettingsFind"
+
+[[bind]]
+command = "settings.previous_stop"
+keys = ["shift-tab"]
+context = "SettingsFind > Input"
 
 [[bind]]
 command = "settings.page_appearance"

@@ -52,7 +52,7 @@ pub(super) fn reset(
     field: Field,
     send: Option<&Handler>,
     is_changed: bool,
-) -> impl IntoElement {
+) -> Button {
     let send = send.cloned().filter(|_| is_changed);
     Button::new(
         ("settings-reset", index),

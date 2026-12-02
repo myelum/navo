@@ -220,6 +220,16 @@ pub(super) const GROUPS: [Group; 13] = [
                 "cmd-settings-previous-section",
             ),
             (
+                "settings_sheet::NextStop",
+                "settings.next_stop",
+                "cmd-settings-next-stop",
+            ),
+            (
+                "settings_sheet::PreviousStop",
+                "settings.previous_stop",
+                "cmd-settings-previous-stop",
+            ),
+            (
                 "settings_sheet::EditValue",
                 "settings.edit_value",
                 "cmd-settings-edit-value",

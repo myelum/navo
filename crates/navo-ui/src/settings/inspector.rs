@@ -10,10 +10,12 @@ use super::fields::{Control, Field, FieldSpec, Look as ChoiceLook};
 use super::fold;
 use super::git_page;
 use super::row_state;
+use super::stops;
 use super::terminal_preview::{self, TerminalPreview};
-use super::values::{Value, Values};
+use super::values::{Change, Value, Values};
 use super::view::{Look, section_label, send_on_click, spoken};
-use super::{HELP_ROW, SheetEvent};
+use super::{CONTEXT, EditValue, HELP_ROW, SheetEvent, ValueFlip};
+use crate::dialog_focus::{Stop, focus_ring};
 use crate::prelude::*;
 use crate::primitives::{Button, ButtonVariant, IconName, Kbd};
 use crate::tokens::{self, Theme};
@@ -58,14 +60,17 @@ impl Layout {
 
 /// The inspector body for the focused row: the selected storage store, the setting's
 /// details, the settings inside a fold row (Find empty), or `None` for a row the filter hides.
-pub(super) fn details(look: &Look) -> Option<AnyElement> {
+pub(super) fn details(look: &Look, window: &Window) -> Option<AnyElement> {
     if let Some(item) = selected_diagnostic(look) {
         return Some(super::diagnostics_page::inspector(look, item));
     }
     if fold::group_of_fold(look.row).is_some() {
-        return look.filter.is_empty().then(|| fold_details(look, look.row));
+        return look
+            .filter
+            .is_empty()
+            .then(|| fold_details(look, look.row, window));
     }
-    focused(look).map(|(index, spec)| inspector(look, index, spec))
+    focused(look).map(|(index, spec)| inspector(look, index, spec, window))
 }
 
 fn selected_diagnostic<'a>(look: &Look<'a>) -> Option<&'a super::DiagnosticRow> {
@@ -160,10 +165,46 @@ fn frame(t: &Theme, is_stacked: bool, inner: AnyElement) -> impl IntoElement + u
     frame.child(inner)
 }
 
+/// Wraps a `Button` stop in `dialog_focus::focus_ring` and wires Enter/Space to send `event`.
+fn button_stop(look: &Look, stop: Stop<'_>, event: SheetEvent, window: &Window) -> AnyElement {
+    let edit_send = look.send.clone();
+    let flip_send = look.send.clone();
+    let edit_event = event.clone();
+    div()
+        .on_action(move |_: &EditValue, window, cx| {
+            if let Some(send) = &edit_send {
+                send(&edit_event, window, cx);
+            }
+        })
+        .on_action(move |_: &ValueFlip, window, cx| {
+            if let Some(send) = &flip_send {
+                send(&event, window, cx);
+            }
+        })
+        .child(focus_ring(look.theme, stop, window))
+        .into_any_element()
+}
+
 /// The inspector body for the focused row `index` with `spec`.
-fn inspector(look: &Look, index: usize, spec: &'static FieldSpec) -> AnyElement {
+fn inspector(look: &Look, index: usize, spec: &'static FieldSpec, window: &Window) -> AnyElement {
     let t = look.theme;
     let is_changed = look.values.is_changed(spec.field);
+    let reset_button = row_state::reset(index, spec.field, look.send.as_ref(), is_changed);
+    let reset = if is_changed {
+        button_stop(
+            look,
+            Stop {
+                id: "settings-stop-reset",
+                context: CONTEXT,
+                handle: &look.stops.reset,
+                button: reset_button,
+            },
+            SheetEvent::Set(Change::reset(spec.field)),
+            window,
+        )
+    } else {
+        reset_button.into_any_element()
+    };
     div()
         .flex()
         .flex_col()
@@ -181,12 +222,8 @@ fn inspector(look: &Look, index: usize, spec: &'static FieldSpec) -> AnyElement 
         )
         .child(state(look, spec, is_changed))
         .child(div().text_color(t.colors.text).child(spec.help()))
-        .child(with_key(
-            row_state::reset(index, spec.field, look.send.as_ref(), is_changed),
-            "settings-reset-key",
-            "f8",
-        ))
-        .child(toml(look, spec))
+        .child(with_key(reset, "settings-reset-key", "f8"))
+        .child(toml(look, spec, window))
         // Pictures and live previews go last, so Reset and the key stay in view on a short dialog.
         .children(pictures(look, spec))
         .children(terminal_live_preview(look, spec))
@@ -194,12 +231,12 @@ fn inspector(look: &Look, index: usize, spec: &'static FieldSpec) -> AnyElement 
 }
 
 /// The inspector on fold row `fold`: the group, how many settings it holds, and each one with
-/// its value; a click opens the fold and selects that setting.
-fn fold_details(look: &Look, fold: usize) -> AnyElement {
+/// its value; a click or Enter/Space opens the fold and selects that setting.
+fn fold_details(look: &Look, fold: usize, window: &Window) -> AnyElement {
     let t = look.theme;
     let fields = fold::fold_fields(look.filter, fold);
     let heading = fold::count_text(fields.len());
-    let items = fields.iter().map(|field| fold_item(look, *field));
+    let items = fields.iter().map(|field| fold_item(look, *field, window));
     div()
         .id("settings-inspector-fold")
         .role(Role::Group)
@@ -228,11 +265,12 @@ fn fold_details(look: &Look, fold: usize) -> AnyElement {
         .into_any_element()
 }
 
-/// One setting in the fold inspector: its label and current value on one line.
-fn fold_item(look: &Look, field: Field) -> AnyElement {
+/// One setting in the fold inspector: its label and current value on one line, with a focus ring.
+fn fold_item(look: &Look, field: Field, window: &Window) -> AnyElement {
     let t = look.theme;
     let spec = field.spec();
     let value = shown_value(value_text(look, spec, look.values.get(field)));
+    let event = SheetEvent::Select(field.index());
     let item = div()
         .id(("settings-inspector-advanced", field.index()))
         .role(Role::Button)
@@ -257,7 +295,31 @@ fn fold_item(look: &Look, field: Field) -> AnyElement {
                 .text_color(t.colors.muted)
                 .child(value),
         );
-    send_on_click(item, look.send.as_ref(), SheetEvent::Select(field.index())).into_any_element()
+    let item = send_on_click(item, look.send.as_ref(), event.clone());
+    let Some(handle) = look.stops.fold_handle(field) else {
+        return item.into_any_element();
+    };
+    let edit_send = look.send.clone();
+    let flip_send = look.send.clone();
+    let edit_event = event.clone();
+    stops::ring(
+        t,
+        ("settings-stop-fold", field.index()),
+        handle.is_focused(window),
+        item,
+    )
+    .track_focus(handle)
+    .on_action(move |_: &EditValue, window, cx| {
+        if let Some(send) = &edit_send {
+            send(&edit_event, window, cx);
+        }
+    })
+    .on_action(move |_: &ValueFlip, window, cx| {
+        if let Some(send) = &flip_send {
+            send(&event, window, cx);
+        }
+    })
+    .into_any_element()
 }
 
 fn eyebrow(t: &Theme, spec: &FieldSpec) -> impl IntoElement + use<> {
@@ -435,7 +497,7 @@ fn with_key(button: impl IntoElement, id: &'static str, key: &str) -> impl IntoE
         .children(Kbd::new(id, key))
 }
 
-fn toml(look: &Look, spec: &FieldSpec) -> impl IntoElement + use<> {
+fn toml(look: &Look, spec: &FieldSpec, window: &Window) -> impl IntoElement + use<> {
     let t = look.theme;
     let locate = Button::new("settings-locate", navo_l10n::tr("settings-open-line"))
         .variant(ButtonVariant::Ghost)
@@ -448,6 +510,17 @@ fn toml(look: &Look, spec: &FieldSpec) -> impl IntoElement + use<> {
         }
         None => locate,
     };
+    let locate = button_stop(
+        look,
+        Stop {
+            id: "settings-stop-locate",
+            context: CONTEXT,
+            handle: &look.stops.locate,
+            button: locate,
+        },
+        SheetEvent::Locate(spec.field),
+        window,
+    );
     div()
         .flex()
         .flex_col()

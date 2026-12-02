@@ -1,14 +1,16 @@
 //! Standalone Settings content: title row, body and page-specific key-hint footer.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{RenderOnce, Role, Toggled};
+use gpui_kit::{FocusHandle, RenderOnce, Role, Toggled};
 
+use super::stops::{self, BackStep};
 use super::{
-    CONTEXT, CloseSettings, FindSetting, Handler, SettingsBody, SheetEvent, UndoChange, row_state,
-    send,
+    CONTEXT, CloseSettings, EditValue, FindSetting, Handler, NextStop, PreviousStop, SettingsBody,
+    SheetEvent, UndoChange, ValueFlip, dismiss_menus, dropdown, row_state, section_of, send,
 };
 use crate::prelude::*;
 use crate::primitives::Kbd;
+use crate::primitives::popup_menu::{self, PopupMenu};
 use crate::side_sheet::SideSheet;
 use crate::tokens;
 
@@ -31,6 +33,7 @@ pub fn content(body: SettingsBody) -> SettingsContent {
         changed_count: body.values.changed_count(),
         is_changed_only: body.filter.is_changed_only(),
         on_event: body.on_event.clone(),
+        changed_focus: None,
     };
     let hints = hints_for(&body);
     SettingsContent { title, body, hints }
@@ -75,8 +78,31 @@ fn hints_for(body: &SettingsBody) -> Vec<ContentHint> {
 }
 
 impl RenderOnce for SettingsContent {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = tokens::current(cx);
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = tokens::current(cx).clone();
+        let layout = stops::layout_for(window);
+        let handles = stops::Handles::collect(&self.body, window, cx);
+        let all_stops = stops::Stops::collect(&self.body, layout, &handles, cx);
+        let picker_menu = handles.picker.clone();
+        self.title.changed_focus = Some(handles.changed.clone());
+        self.body.handles = Some(handles);
+        let section = section_of(self.body.row);
+        let filter = self.body.effective_filter();
+        let menus: Vec<gpui_kit::Entity<PopupMenu>> =
+            dropdown::visible_menus(&filter, section, self.body.shortcuts.is_some(), window, cx)
+                .into_iter()
+                .map(|(_, menu)| menu)
+                .chain(std::iter::once(picker_menu.clone()))
+                .collect();
+        let next_stops = all_stops.clone();
+        let prev_stops = all_stops;
+        let next_event = self.body.section_event(true);
+        let prev_event = self.body.section_event(false);
+        let next_send = self.body.on_event.clone();
+        let prev_send = self.body.on_event.clone();
+        let next_menus = menus.clone();
+        let prev_menus = menus;
+
         let header = div()
             .flex()
             .flex_none()
@@ -101,6 +127,19 @@ impl RenderOnce for SettingsContent {
             .role(Role::Group)
             .aria_label(navo_l10n::tr("settings-title"))
             .test_support()
+            .on_action(move |_: &NextStop, window, cx| {
+                let _ = popup_menu::dismiss(&picker_menu, cx);
+                if !next_stops.step_forward(window, cx) {
+                    dismiss_menus(&next_menus, cx);
+                    send(next_send.as_ref(), next_event.clone(), window, cx);
+                }
+            })
+            .on_action(move |_: &PreviousStop, window, cx| {
+                if matches!(prev_stops.step_backward(window, cx), BackStep::PreviousPage) {
+                    dismiss_menus(&prev_menus, cx);
+                    send(prev_send.as_ref(), prev_event.clone(), window, cx);
+                }
+            })
             .flex()
             .flex_col()
             .flex_1()
@@ -109,7 +148,7 @@ impl RenderOnce for SettingsContent {
             .text_color(t.colors.text)
             .child(header)
             .child(body)
-            .child(footer_strip(t, self.hints))
+            .child(footer_strip(&t, self.hints))
     }
 }
 
@@ -155,6 +194,7 @@ struct SheetTitle {
     changed_count: usize,
     is_changed_only: bool,
     on_event: Option<Handler>,
+    changed_focus: Option<FocusHandle>,
 }
 
 fn changed_chip(
@@ -162,18 +202,13 @@ fn changed_chip(
     count: usize,
     is_active: bool,
     handler: Option<&Handler>,
-    window: &mut Window,
-    cx: &mut App,
+    focus: FocusHandle,
+    window: &Window,
 ) -> AnyElement {
     let mut args = navo_l10n::FluentArgs::new();
     args.set("count", count as i64);
     let label: SharedString = navo_l10n::tr_args("settings-changed-chip", &args).into();
-    let focus = window
-        .use_keyed_state("settings-changed-chip-focus", cx, |_, cx| {
-            cx.focus_handle().tab_stop(true).tab_index(1)
-        })
-        .read(cx)
-        .clone();
+    let is_focused = focus.is_focused(window);
     let theme = t.selected_content(is_active);
     let (bg, edge, text_color) = if is_active {
         (
@@ -185,7 +220,9 @@ fn changed_chip(
         (t.surfaces.field, t.surfaces.card_edge, t.colors.text)
     };
     let click_send = handler.cloned();
-    div()
+    let edit_send = handler.cloned();
+    let flip_send = handler.cloned();
+    let chip = div()
         .id("settings-changed-chip")
         .role(Role::Button)
         .aria_label(label.clone())
@@ -211,7 +248,6 @@ fn changed_chip(
         .when(is_active, |chip| chip.font_weight(FontWeight::MEDIUM))
         .cursor_pointer()
         .track_focus(&focus)
-        .focus_visible(|chip| chip.border_color(t.colors.accent))
         .when(!is_active, |chip| {
             chip.hover(|chip| chip.bg(t.colors.hover))
         })
@@ -223,22 +259,41 @@ fn changed_chip(
                 cx,
             );
         })
+        .on_action(move |_: &EditValue, window, cx| {
+            send(
+                edit_send.as_ref(),
+                Some(SheetEvent::ToggleChangedFilter),
+                window,
+                cx,
+            );
+        })
+        .on_action(move |_: &ValueFlip, window, cx| {
+            send(
+                flip_send.as_ref(),
+                Some(SheetEvent::ToggleChangedFilter),
+                window,
+                cx,
+            );
+        })
         .child(row_state::dot(&theme))
-        .child(label)
-        .into_any_element()
+        .child(label);
+    stops::ring(t, "settings-stop-changed", is_focused, chip).into_any_element()
 }
 
 impl RenderOnce for SheetTitle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = tokens::current(cx).clone();
+        let focus = self
+            .changed_focus
+            .unwrap_or_else(|| stops::changed_chip(window, cx));
         let changed = (self.changed_count > 0).then(|| {
             changed_chip(
                 &t,
                 self.changed_count,
                 self.is_changed_only,
                 self.on_event.as_ref(),
+                focus,
                 window,
-                cx,
             )
         });
         let close_send = self.on_event.clone();
