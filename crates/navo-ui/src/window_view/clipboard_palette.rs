@@ -169,7 +169,6 @@ impl NavoWindow {
         let is_busy = self.prompt.is_some()
             || self.browser.pending().is_some()
             || self.is_multi_rename_open()
-            || self.settings.is_open()
             || self.recent.is_open()
             || self.clip.ask.is_some();
         if is_busy {

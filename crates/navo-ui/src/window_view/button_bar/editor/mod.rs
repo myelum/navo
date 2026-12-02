@@ -59,9 +59,6 @@ impl NavoWindow {
         if self.viewer.is_some() || self.restart_applying() {
             return;
         }
-        if self.settings.is_open() {
-            self.toggle_settings(window, cx);
-        }
         self.close_popups(window, cx);
         self.close_command_center(window, cx);
         if self.app_menu.is_some() {

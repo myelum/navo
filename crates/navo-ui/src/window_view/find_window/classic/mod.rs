@@ -202,7 +202,6 @@ impl NavoWindow {
             || self.prompt.is_some()
             || self.own_pending_op().is_some()
             || self.is_multi_rename_open()
-            || self.settings.is_open()
             || self.command_center.is_open();
         if blocked {
             return;

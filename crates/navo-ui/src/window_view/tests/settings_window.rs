@@ -1265,3 +1265,246 @@ fn navo_keys_fkeys_hints_and_workspaces_work_while_settings_window_is_open(
         "workspace keys must switch to workspace 2 while Settings is open"
     );
 }
+
+struct TestDropPlatform {
+    fs: Arc<navo_fs::FakeFs>,
+}
+
+impl super::super::DropPlatform for TestDropPlatform {
+    fn keys(&self, _: Option<isize>) -> Option<navo_core::DropKeys> {
+        Some(navo_core::DropKeys {
+            ctrl: true,
+            ..navo_core::DropKeys::default()
+        })
+    }
+    fn right_button(&self, _: Option<isize>) -> bool {
+        false
+    }
+    fn allows(&self, _: Option<isize>, _: navo_core::DropOp) -> bool {
+        true
+    }
+    fn set_effect(&self, _: Option<isize>, _: Option<navo_core::DropOp>) {}
+    fn locations(&self, paths: &[std::path::PathBuf]) -> Result<Vec<navo_core::Location>, String> {
+        Ok(paths
+            .iter()
+            .map(|path| self.fs.location(&path.to_string_lossy()))
+            .collect())
+    }
+    fn paths(&self, _: &[(navo_core::Location, bool)]) -> Option<Vec<(std::path::PathBuf, bool)>> {
+        None
+    }
+}
+
+struct TestClipHooks;
+
+impl crate::clip_palette::ClipboardHooks for TestClipHooks {
+    fn counts(&self) -> Option<crate::clip_palette::ClipCounts> {
+        Some(crate::clip_palette::ClipCounts {
+            history: 1,
+            saved: 0,
+            notes: 0,
+        })
+    }
+    fn modes(&self) -> Vec<crate::clip_palette::ClipMode> {
+        vec![crate::clip_palette::ClipMode::All]
+    }
+    fn search(
+        &self,
+        q: &str,
+        m: crate::clip_palette::ClipMode,
+        f: Option<&navo_core::Location>,
+    ) -> crate::clip_palette::ClipResults {
+        crate::clip_palette::NoClipboard.search(q, m, f)
+    }
+    fn copy(
+        &self,
+        id: crate::clip_palette::ClipId,
+        h: crate::clip_palette::How,
+    ) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.copy(id, h)
+    }
+    fn delete(&self, id: crate::clip_palette::ClipId) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.delete(id)
+    }
+    fn clear_history(&self) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.clear_history()
+    }
+    fn delete_all(&self) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.delete_all()
+    }
+    fn set_recording(&self, on: bool) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.set_recording(on)
+    }
+    fn subscribe(&self, f: Box<dyn Fn() + Send + Sync>) {
+        crate::clip_palette::NoClipboard.subscribe(f)
+    }
+    fn save_from_history(
+        &self,
+        id: crate::clip_palette::ClipId,
+    ) -> Result<crate::clip_palette::ClipId, String> {
+        crate::clip_palette::NoClipboard.save_from_history(id)
+    }
+    fn save(
+        &self,
+        d: crate::clip_palette::SavedDraft,
+    ) -> Result<crate::clip_palette::ClipId, String> {
+        crate::clip_palette::NoClipboard.save(d)
+    }
+    fn saved_for_edit(
+        &self,
+        id: crate::clip_palette::ClipId,
+    ) -> Result<crate::clip_palette::SavedEdit, String> {
+        crate::clip_palette::NoClipboard.saved_for_edit(id)
+    }
+    fn update_saved(
+        &self,
+        id: crate::clip_palette::ClipId,
+        d: crate::clip_palette::SavedDraft,
+    ) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.update_saved(id, d)
+    }
+    fn rename_note(
+        &self,
+        from: crate::clip_palette::Scope,
+        to: crate::clip_palette::Scope,
+    ) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.rename_note(from, to)
+    }
+    fn note_for(&self, folder: &navo_core::Location) -> Option<String> {
+        crate::clip_palette::NoClipboard.note_for(folder)
+    }
+    fn global_note(&self) -> Option<String> {
+        crate::clip_palette::NoClipboard.global_note()
+    }
+    fn set_note(&self, scope: crate::clip_palette::Scope, text: String) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.set_note(scope, text)
+    }
+    fn reveal(
+        &self,
+        id: crate::clip_palette::ClipId,
+    ) -> Result<crate::clip_palette::SecretText, String> {
+        crate::clip_palette::NoClipboard.reveal(id)
+    }
+    fn copy_user(&self, id: crate::clip_palette::ClipId) -> Result<(), String> {
+        crate::clip_palette::NoClipboard.copy_user(id)
+    }
+}
+
+#[gpui_kit::test]
+fn recent_sheet_clipboard_palette_classic_find_and_external_drop_work_while_settings_is_open(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{ExternalPaths, FileDropEvent, InputEvent as _};
+    use navo_fs::Provider as _;
+
+    let fs = fake();
+    fs.add_folder("outside");
+    fs.add_file("outside/dropped.txt", 5);
+    let state = two_panes(&fs);
+    let mut options = options_for(fs.clone(), state);
+    options.clipboard = Some(Arc::new(TestClipHooks));
+    let (window, view) = open_options(cx, options);
+    settle(cx, &view);
+    view.update(cx, |view, _| {
+        view.drag.platform = Some(Rc::new(TestDropPlatform { fs: fs.clone() }));
+    });
+
+    // Open floating Settings and confirm it stays open throughout.
+    super::press(cx, window, &view, "ctrl-,");
+    assert!(view.read_with(cx, |view, _| view.settings.is_open()));
+
+    // 1. Recent sheet opens while Settings is open.
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.open_recently_deleted(window, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.recent.is_open()),
+        "recent sheet must open while floating Settings is open"
+    );
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.close_recently_deleted(window, cx));
+    })
+    .expect("navo window");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    cx.run_until_parked();
+
+    // 2. Clipboard palette opens while Settings is open.
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.open_clipboard(window, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.clip.is_open()),
+        "clipboard palette must open while floating Settings is open"
+    );
+    super::press(cx, window, &view, "escape");
+    assert!(!view.read_with(cx, |view, _| view.clip.is_open()));
+
+    // 3. Classic Find opens while Settings is open.
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.open_classic_find(window, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.is_classic_find_open()),
+        "classic Find must open while floating Settings is open"
+    );
+    super::press(cx, window, &view, "escape");
+    assert!(!view.read_with(cx, |view, _| view.is_classic_find_open()));
+
+    // 4. External file drop lands in the active pane while Settings is open.
+    assert!(
+        !view.read_with(cx, |view, _| view.drops_blocked()),
+        "drops must not be blocked while floating Settings is open"
+    );
+    let pane = view.read_with(cx, |view, _| view.browser.state().focused_pane());
+    let drop_at = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let bounds = window.find(("list", pane.get())).bounds();
+            point(bounds.center().x, bounds.bottom() - px(24.))
+        })
+        .expect("navo window");
+    crate::test_pointer::dispatch(
+        cx,
+        window,
+        crate::test_pointer::moved(None, drop_at, gpui_kit::Modifiers::default()),
+    );
+    crate::test_pointer::dispatch(
+        cx,
+        window,
+        FileDropEvent::Entered {
+            position: drop_at,
+            paths: ExternalPaths(
+                [std::path::PathBuf::from("outside/dropped.txt")]
+                    .into_iter()
+                    .collect(),
+            ),
+        }
+        .to_platform_input(),
+    );
+    crate::test_pointer::dispatch(
+        cx,
+        window,
+        FileDropEvent::Pending { position: drop_at }.to_platform_input(),
+    );
+    crate::test_pointer::dispatch(
+        cx,
+        window,
+        FileDropEvent::Submit { position: drop_at }.to_platform_input(),
+    );
+    settle(cx, &view);
+    assert!(
+        fs.metadata(&fs.location("home/dropped.txt")).is_ok(),
+        "external file drop must land in the active pane while floating Settings is open"
+    );
+    assert!(
+        view.read_with(cx, |view, _| view.settings.is_open()),
+        "floating Settings must remain open"
+    );
+}
