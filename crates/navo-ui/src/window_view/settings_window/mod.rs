@@ -4,7 +4,6 @@ mod place;
 mod view;
 
 use std::rc::Rc;
-use std::sync::OnceLock;
 
 use gpui_kit::{DisplayId, Entity, WeakEntity, WindowHandle, WindowKind};
 
@@ -220,12 +219,9 @@ impl SettingsHost {
     }
 }
 
-/// Whether the Settings window replaces the overlay: always in tests, else `NAVO_SETTINGS_WINDOW=1`.
+/// Whether the Settings window replaces the overlay (always on; kept until overlay removal).
 pub(in crate::window_view) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        cfg!(test) || std::env::var_os("NAVO_SETTINGS_WINDOW").is_some_and(|v| v == "1")
-    })
+    true
 }
 
 /// Runs `f` on Navo's view inside Navo's own window. `gpui_kit::open_window` wraps the root

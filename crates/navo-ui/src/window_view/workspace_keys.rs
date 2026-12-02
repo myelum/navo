@@ -161,8 +161,7 @@ impl NavoWindow {
     }
 
     fn overlay_owns_focus(&self) -> bool {
-        self.settings.is_open()
-            || self.recent.is_open()
+        self.recent.is_open()
             || self.command_center.is_open()
             || self.viewer.is_some()
             || self.prompt.is_some()

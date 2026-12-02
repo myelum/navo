@@ -1085,7 +1085,7 @@ fn showing_hidden_settings_while_offscreen_closes_and_reopens_on_screen(cx: &mut
 }
 
 #[gpui_kit::test]
-fn minimising_settings_window_restores_main_window_f_key_bar(cx: &mut TestAppContext) {
+fn floating_settings_open_and_minimise_keep_main_window_f_key_bar(cx: &mut TestAppContext) {
     let rig = rig_with(cx, false, Some(true), false);
     // Enable the main window F-key bar.
     rig.view.update(cx, |view, cx| {
@@ -1101,28 +1101,21 @@ fn minimising_settings_window_restores_main_window_f_key_bar(cx: &mut TestAppCon
     super::press(cx, rig.window, &rig.view, "ctrl-,");
     let handle = settings_window(&rig, cx).expect("settings window handle");
     assert_eq!(
-        super::fkeys::key_labels(cx, rig.window).0[1],
-        "F2 Edit value"
+        super::fkeys::key_labels(cx, rig.window).0,
+        base,
+        "opening floating Settings must keep file-list F-keys in the main window"
     );
 
     click_settings(cx, handle, "title-bar-minimize");
+    assert_eq!(super::fkeys::key_labels(cx, rig.window).0, base);
 
-    let (after_hide, _) = super::fkeys::key_labels(cx, rig.window);
-    assert_eq!(
-        after_hide, base,
-        "hiding Settings via minimise must restore the main window file-list F-key bar"
-    );
-
-    // Restoring Settings via Ctrl+, updates the main window cleanly.
+    // Restoring Settings via Ctrl+, also keeps file-list F-keys in the main window.
     super::press(cx, rig.window, &rig.view, "ctrl-,");
-    assert_eq!(
-        super::fkeys::key_labels(cx, rig.window).0[1],
-        "F2 Edit value"
-    );
+    assert_eq!(super::fkeys::key_labels(cx, rig.window).0, base);
 }
 
 #[gpui_kit::test]
-fn minimising_settings_window_hides_temporary_f_key_bar_when_setting_is_off(
+fn floating_settings_keeps_main_window_f_key_bar_hidden_when_setting_is_off(
     cx: &mut TestAppContext,
 ) {
     let rig = rig_with(cx, false, Some(true), false);
@@ -1145,11 +1138,130 @@ fn minimising_settings_window_hides_temporary_f_key_bar_when_setting_is_off(
 
     super::press(cx, rig.window, &rig.view, "ctrl-,");
     let handle = settings_window(&rig, cx).expect("settings window handle");
-    assert!(has_fkeys(cx));
-
-    click_settings(cx, handle, "title-bar-minimize");
     assert!(
         !has_fkeys(cx),
-        "hiding Settings must hide the temporary F-key bar when fkey-bar is off"
+        "opening floating Settings must not force a temporary F-key bar when fkey-bar is off"
+    );
+
+    click_settings(cx, handle, "title-bar-minimize");
+    assert!(!has_fkeys(cx));
+}
+
+#[gpui_kit::test]
+fn navo_keys_fkeys_hints_and_workspaces_work_while_settings_window_is_open(
+    cx: &mut TestAppContext,
+) {
+    let fs = fake();
+    let mut state = two_panes(&fs);
+    navo_core::apply(&mut state, &navo_core::Command::WorkspaceSave).expect("save layout");
+    navo_core::apply(&mut state, &navo_core::Command::WorkspaceNew { name: None })
+        .expect("new workspace");
+    navo_core::apply(&mut state, &navo_core::Command::WorkspaceSwitch { n: 1 })
+        .expect("first workspace");
+    let mut options = options_for(fs, state);
+    options.settings.values = super::with_fkey_bar(options.settings.values)
+        .with(&Change::modifier_hints(
+            crate::modifier_hints::HintsMode::All,
+        ))
+        .with(&Change {
+            field: Field::WindowButtonBar,
+            value: Value::Flag(true),
+        });
+    let (window, view) = open_options(cx, options);
+    settle(cx, &view);
+
+    super::press(cx, window, &view, "ctrl-,");
+    let handle = view
+        .read_with(cx, |view, _| view.settings.host.window_handle())
+        .expect("settings window open");
+    assert!(
+        !view.read_with(cx, |view, _| view.settings.host.is_hidden()),
+        "Settings window must be open and visible"
+    );
+    assert!(
+        cx.update_window(handle, |_, _, _| ()).is_ok(),
+        "Settings window must be live"
+    );
+
+    // 1. Main F-key bar stays on file-list keys while floating Settings is open.
+    let (labels, _) = super::fkeys::key_labels(cx, window);
+    assert_eq!(labels[1], "F2 Rename");
+    assert_eq!(labels[2], "F3 View");
+    assert_eq!(labels[4], "F5 Copy");
+
+    // 2. Button bar stays shown in Navo while floating Settings is open.
+    let shows_button_bar = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("button-bar").is_some()
+        })
+        .expect("navo window");
+    assert!(
+        shows_button_bar,
+        "button bar must stay visible while floating Settings is open"
+    );
+
+    // 3. Pinned modifier card shows in Navo while floating Settings is open.
+    view.update(cx, |view, cx| {
+        view.pin_hints(crate::fkey_bar::KeyLayer::Shift, cx);
+    });
+    cx.run_until_parked();
+    let shows_card = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.try_find("modifier-hints").is_some()
+        })
+        .expect("navo window");
+    assert!(
+        shows_card,
+        "pinned modifier card must show while floating Settings is open"
+    );
+    super::press(cx, window, &view, "escape");
+
+    // 4. Down in Navo moves the file-list cursor while Settings is open.
+    let before = view.read_with(cx, |view, _| {
+        view.browser.state().active_tab().view().cursor
+    });
+    super::press(cx, window, &view, "down");
+    let after = view.read_with(cx, |view, _| {
+        view.browser.state().active_tab().view().cursor
+    });
+    assert_eq!(
+        after,
+        before + 1,
+        "Down in Navo must move cursor while Settings is open"
+    );
+
+    // 5. Workspace pin and Alt+2 switch work in Navo while Settings is open.
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| view.pin_workspaces(window, cx));
+    })
+    .expect("navo window");
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.workspace_keys.pinned),
+        "pin_workspaces must work while Settings is open"
+    );
+    super::fkeys::hold(
+        cx,
+        window,
+        gpui_kit::Modifiers {
+            alt: true,
+            ..gpui_kit::Modifiers::default()
+        },
+    );
+    super::press(cx, window, &view, "alt-2");
+    super::fkeys::hold(cx, window, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    let active_ws = view.read_with(cx, |view, _| {
+        let state = view.browser.state();
+        state
+            .window(state.focused_window())
+            .expect("core window")
+            .active_workspace()
+    });
+    assert_eq!(
+        active_ws, 1,
+        "workspace keys must switch to workspace 2 while Settings is open"
     );
 }

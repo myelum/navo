@@ -41,10 +41,7 @@ impl NavoWindow {
     /// Returns whether the button bar strip is currently visible in this window.
     pub(super) fn button_bar_shown(&self, cx: &App) -> bool {
         let parts = WindowParts::of(&self.values);
-        parts.button_bar
-            && self.viewer.is_none()
-            && !self.settings.is_shown()
-            && !self.host_screen_open(cx)
+        parts.button_bar && self.viewer.is_none() && !self.host_screen_open(cx)
     }
 
     /// Attaches focus tracking, the `ButtonBar` key context, and navigation handlers to `bar`.

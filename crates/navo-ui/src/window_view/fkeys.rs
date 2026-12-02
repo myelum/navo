@@ -134,9 +134,7 @@ pub fn delete_warning_in(keymap: &Keymap) -> Option<(Option<KeyLayer>, usize)> {
 
 impl NavoWindow {
     fn hides_fkeys(&self) -> bool {
-        self.viewer.is_none()
-            && !self.settings.is_shown()
-            && !WindowParts::of(&self.values).fkey_bar
+        self.viewer.is_none() && !WindowParts::of(&self.values).fkey_bar
     }
 
     pub(super) fn fkey_strip_height(&self, t: &Theme) -> Pixels {
@@ -184,10 +182,6 @@ impl NavoWindow {
         };
         match &self.viewer {
             Some(viewer) => FKeyBar::new("fkeys", viewer.keys(cx)),
-            None if self.settings.is_shown() => {
-                let labels = settings_labels_in(crate::commands::active(cx));
-                pins(FKeyBar::new("fkeys", keys_in_layer(&labels, held)).layers(held, labels))
-            }
             None => {
                 let keymap = crate::commands::active(cx);
                 let bar = FKeyBar::new("fkeys", layer_keys_in(keymap, held))

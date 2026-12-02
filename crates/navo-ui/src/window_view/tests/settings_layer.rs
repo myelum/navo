@@ -7,7 +7,6 @@ use navo_fs::{CancelToken, Progress};
 
 use super::app_menu::{Rig, Target, rig, rig_on};
 use super::fkeys::key_labels;
-use super::settings_sheet::sheet_has_focus;
 use super::with_fkey_bar;
 use crate::browser::{JobStatus, JobView, RenameReport};
 use crate::settings::Values;
@@ -20,14 +19,14 @@ fn open_settings(cx: &mut TestAppContext, rig: &Rig) {
 }
 
 #[gpui_kit::test]
-fn the_workspaces_menu_entry_leaves_focus_alone_while_settings_is_open(cx: &mut TestAppContext) {
+fn the_workspaces_menu_entry_pins_workspaces_while_settings_is_open(cx: &mut TestAppContext) {
     let rig = rig(cx, ThemeChoice::System);
     open_settings(cx, &rig);
     rig.press(cx, "f10");
     rig.press(cx, "w");
     rig.press(cx, "enter");
-    assert!(sheet_has_focus(cx, &rig));
-    assert!(!rig.view.read_with(cx, |view, _| view.workspace_keys.pinned));
+    assert!(rig.view.read_with(cx, |view, _| view.settings.is_open()));
+    assert!(rig.view.read_with(cx, |view, _| view.workspace_keys.pinned));
 }
 
 fn add_running_copy(cx: &mut TestAppContext, rig: &Rig) {
@@ -82,27 +81,12 @@ fn the_job_card_stays_in_navo_while_settings_rows_live_in_the_settings_window(
 }
 
 #[gpui_kit::test]
-fn open_settings_switch_the_f_keys_to_the_settings_layer(cx: &mut TestAppContext) {
+fn open_settings_keeps_the_main_window_f_keys_on_file_actions(cx: &mut TestAppContext) {
     let rig = rig_on(cx, with_fkey_bar(Values::default()), None);
     let (base, _) = key_labels(cx, rig.window);
     assert_eq!(base[1], "F2 Rename");
     open_settings(cx, &rig);
-    let (settings, _) = key_labels(cx, rig.window);
-    assert_eq!(
-        settings,
-        [
-            "F1",
-            "F2 Edit value",
-            "F3 TOML line",
-            "F4",
-            "F5",
-            "F6",
-            "F7",
-            "F8",
-            "F9",
-            "F10 Menu"
-        ]
-    );
+    assert_eq!(key_labels(cx, rig.window).0, base);
     rig.press_in(cx, Target::Settings, "escape");
     assert_eq!(key_labels(cx, rig.window).0, base);
 }

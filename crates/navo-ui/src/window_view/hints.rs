@@ -202,11 +202,11 @@ impl NavoWindow {
         cx.notify();
     }
 
-    /// The pinned layer's combo while a card may show: hints on, no viewer, settings closed.
+    /// The pinned layer's combo while a card may show: hints on and no viewer open.
     /// Unlike a held modifier, it ignores list focus and held mouse buttons.
     fn pinned_combo(&self) -> Option<Combo> {
         let is_on = self.values.modifier_hints() == HintsMode::All;
-        let is_free = self.viewer.is_none() && !self.settings.is_shown();
+        let is_free = self.viewer.is_none();
         let combo = match self.hints.pinned? {
             KeyLayer::Shift => Combo::SHIFT,
             KeyLayer::Ctrl => Combo::CTRL,
