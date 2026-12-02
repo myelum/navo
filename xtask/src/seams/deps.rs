@@ -6,8 +6,8 @@ use std::process::Command;
 
 use serde_json::Value;
 
-/// Edges that break rule 2 but are allowed for now; the P plan removes this one.
-pub const ALLOWED: [(&str, &str); 1] = [("navo-ui", "navo-automotive")];
+/// Edges that break rule 2 but are temporarily allowed; empty now that automotive extraction is done.
+pub const ALLOWED: [(&str, &str); 0] = [];
 
 const SIDEWISE_RULE: &str = "no sidewise crate may depend on navo-app or navo-ui";
 const ALLOWLIST_RULE: &str = "edge not in the allowlist";
@@ -34,8 +34,9 @@ pub fn check(root: &Path) -> Result<Vec<String>, String> {
 /// Return one sorted `crate -> dependency: rule` line per forbidden direct edge in `json`.
 ///
 /// Rule 1: no `sidewise-*` crate depends on `navo-app` or `navo-ui`. Rule 2:
-/// `navo-ui -> navo-automotive` only while it is in `allowed`. Each edge is
-/// reported once, whatever its kind (normal, dev, build). Fails on malformed JSON.
+/// `navo-ui` may not depend on `navo-automotive` or `navo-ui-automotive` unless
+/// listed in `allowed`. Each edge is reported once, whatever its kind (normal,
+/// dev, build). Fails on malformed JSON.
 pub fn violations(json: &str, allowed: &[(&str, &str)]) -> Result<Vec<String>, String> {
     let metadata: Value =
         serde_json::from_str(json).map_err(|error| format!("bad metadata JSON: {error}"))?;
@@ -67,6 +68,6 @@ fn broken_rule(from: &str, to: &str, allowed: &[(&str, &str)]) -> Option<&'stati
     if from.starts_with("sidewise-") && (to == "navo-app" || to == "navo-ui") {
         return Some(SIDEWISE_RULE);
     }
-    let gated = from == "navo-ui" && to == "navo-automotive";
+    let gated = from == "navo-ui" && matches!(to, "navo-automotive" | "navo-ui-automotive");
     (gated && !allowed.contains(&(from, to))).then_some(ALLOWLIST_RULE)
 }

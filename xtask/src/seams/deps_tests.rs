@@ -1,6 +1,6 @@
 //! Unit tests for the dependency-graph guard (WS1), fed synthetic metadata.
 
-use super::deps::violations;
+use super::deps::{ALLOWED, violations};
 
 /// Build `cargo metadata` JSON from (crate, [dependencies]) pairs.
 fn metadata(packages: &[(&str, &[&str])]) -> String {
@@ -41,16 +41,28 @@ fn seams_deps_flag_sidewise_on_navo_app_and_ui() {
 }
 
 #[test]
-fn seams_deps_flag_automotive_edge_unless_allowlisted() {
-    let json = metadata(&[("navo-ui", &["navo-automotive"])]);
+fn seams_deps_allowlist_is_empty() {
+    assert!(ALLOWED.is_empty());
+}
+
+#[test]
+fn seams_deps_flag_automotive_edges_unless_allowlisted() {
+    let json = metadata(&[("navo-ui", &["navo-automotive", "navo-ui-automotive"])]);
     assert_eq!(
         violations(&json, &[]),
         Ok(vec![
-            "navo-ui -> navo-automotive: edge not in the allowlist".to_owned()
+            "navo-ui -> navo-automotive: edge not in the allowlist".to_owned(),
+            "navo-ui -> navo-ui-automotive: edge not in the allowlist".to_owned(),
         ])
     );
     assert_eq!(
-        violations(&json, &[("navo-ui", "navo-automotive")]),
+        violations(
+            &json,
+            &[
+                ("navo-ui", "navo-automotive"),
+                ("navo-ui", "navo-ui-automotive"),
+            ]
+        ),
         Ok(Vec::new())
     );
 }
