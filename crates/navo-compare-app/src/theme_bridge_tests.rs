@@ -62,7 +62,7 @@ fn assert_navo(navo: &tokens::Theme, m: &ModeTokens, mode: Mode) {
 }
 
 /// The kit colours, resolved tokens and radii carry the Sidewise palette of `m`.
-fn assert_kit(kit: &KitTheme, m: &ModeTokens, mode: ThemeMode) {
+fn assert_kit(kit: &KitTheme, m: &ModeTokens, mode: ThemeMode, is_contrast: bool) {
     assert_eq!(kit.mode, mode, "kit mode");
     assert_eq!(kit.colors.background, m.surface, "kit background");
     assert_eq!(kit.colors.foreground, m.text, "kit foreground");
@@ -72,6 +72,21 @@ fn assert_kit(kit: &KitTheme, m: &ModeTokens, mode: ThemeMode) {
         "kit token background"
     );
     assert_eq!(kit.tokens.foreground.color, m.text, "kit token foreground");
+    if is_contrast {
+        assert_eq!(
+            kit.colors.scrollbar, m.surface,
+            "contrast scrollbar track stays opaque on window surface"
+        );
+    } else {
+        assert_eq!(
+            kit.colors.scrollbar.a, 0.0,
+            "overlay scrollbar track must be transparent"
+        );
+        assert_eq!(
+            kit.tokens.scrollbar.color.a, 0.0,
+            "kit token scrollbar track must be transparent"
+        );
+    }
     assert_eq!(
         kit.tokens.scrollbar_thumb.color, m.sep_strong,
         "kit token scrollbar thumb"
@@ -120,7 +135,7 @@ fn violet_light_projects_onto_every_theme_global(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let m = spec(PaletteId::Violet).light;
         assert_navo(tokens::current(cx), &m, Mode::Light);
-        assert_kit(KitTheme::global(cx), &m, ThemeMode::Light);
+        assert_kit(KitTheme::global(cx), &m, ThemeMode::Light, false);
         assert_base_and_highlight(cx, &m, ThemeMode::Light);
         assert!(
             !tokens::current(cx).is_contrast,
@@ -150,7 +165,7 @@ fn ember_dark_replaces_every_light_projection(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let m = spec(PaletteId::Ember).dark;
         assert_navo(tokens::current(cx), &m, Mode::Dark);
-        assert_kit(KitTheme::global(cx), &m, ThemeMode::Dark);
+        assert_kit(KitTheme::global(cx), &m, ThemeMode::Dark, false);
         assert_base_and_highlight(cx, &m, ThemeMode::Dark);
         let navo = tokens::current(cx);
         let kit = KitTheme::global(cx);
@@ -185,7 +200,7 @@ fn contrast_light_flags_contrast_and_clears_the_dark_tokens(cx: &mut TestAppCont
     cx.update(|cx| {
         let m = spec(PaletteId::Contrast).light;
         assert_navo(tokens::current(cx), &m, Mode::Light);
-        assert_kit(KitTheme::global(cx), &m, ThemeMode::Light);
+        assert_kit(KitTheme::global(cx), &m, ThemeMode::Light, true);
         assert_base_and_highlight(cx, &m, ThemeMode::Light);
         assert!(
             tokens::current(cx).is_contrast,

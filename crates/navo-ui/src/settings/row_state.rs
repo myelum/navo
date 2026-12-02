@@ -152,19 +152,13 @@ pub(super) struct ModuleNoteState {
     pub confirming_terminal_off: bool,
 }
 
-/// One-line module description, automotive restart notice, or inline terminal-off confirmation.
-pub(super) fn module_notes(
-    t: &Theme,
-    index: usize,
-    spec: &FieldSpec,
-    state: ModuleNoteState,
-    send: Option<&Handler>,
-) -> Vec<AnyElement> {
+/// One-line module subtitle shown inside the row's label column on Settings → Modules.
+pub(super) fn module_desc(t: &Theme, index: usize, spec: &FieldSpec) -> Option<AnyElement> {
     if spec.section != Section::Modules {
-        return Vec::new();
+        return None;
     }
     let desc = spec.help();
-    let mut lines = vec![
+    Some(
         div()
             .id(("settings-module-desc", index))
             .role(Role::Note)
@@ -174,7 +168,20 @@ pub(super) fn module_notes(
             .text_color(t.colors.muted)
             .child(desc)
             .into_any_element(),
-    ];
+    )
+}
+
+/// Dynamic module notices under the row: automotive restart notice or terminal-off confirmation.
+pub(super) fn module_notes(
+    t: &Theme,
+    spec: &FieldSpec,
+    state: ModuleNoteState,
+    send: Option<&Handler>,
+) -> Vec<AnyElement> {
+    if spec.section != Section::Modules {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
     if spec.field == Field::ModuleAutomotive && state.automotive_restart_needed {
         let restart: SharedString = navo_l10n::tr("settings-module-restart-note").into();
         lines.push(

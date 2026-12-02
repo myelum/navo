@@ -665,3 +665,55 @@ fn reopening_settings_after_external_terminal_disable_clamps_stale_terminal_row(
     );
     let _ = reopened;
 }
+
+#[gpui_kit::test]
+fn module_toggle_switches_vertically_center_and_align_horizontally(cx: &mut TestAppContext) {
+    use gpui_kit::px;
+
+    let rig = open_modules_rig(cx, Values::default());
+    let settings = open_settings(cx, &rig);
+    let modules_idx = modules_section_index(cx, settings)
+        .expect("Modules must be a live section tab in Settings nav");
+    let automotive_row = Field::ModuleAutomotive.index();
+    let terminal_row = Field::ModuleTerminal.index();
+    click_in(cx, settings, ("settings-section", modules_idx));
+
+    cx.update_window(settings, |_, window, cx| {
+        window.render_frame(cx);
+        let auto_row = window.find(("settings-row", automotive_row)).bounds();
+        let auto_ctrl = window.find(("settings-control", automotive_row)).bounds();
+        let auto_switch = window
+            .within(("settings-row", automotive_row))
+            .find("settings-toggle")
+            .bounds();
+        let term_row = window.find(("settings-row", terminal_row)).bounds();
+        let term_ctrl = window.find(("settings-control", terminal_row)).bounds();
+        let term_switch = window
+            .within(("settings-row", terminal_row))
+            .find("settings-toggle")
+            .bounds();
+
+        let auto_dy = (auto_ctrl.center().y - auto_row.center().y).abs();
+        assert!(
+            auto_dy <= px(1.),
+            "Automotive control must be vertically centered in its two-line row: ctrl={auto_ctrl:?} row={auto_row:?} dy={auto_dy:?}"
+        );
+        let term_dy = (term_ctrl.center().y - term_row.center().y).abs();
+        assert!(
+            term_dy <= px(1.),
+            "Terminal control must be vertically centered in its two-line row: ctrl={term_ctrl:?} row={term_row:?} dy={term_dy:?}"
+        );
+        let top_gap = auto_switch.top() - auto_row.top();
+        let bottom_gap = auto_row.bottom() - auto_switch.bottom();
+        assert!(
+            (top_gap - bottom_gap).abs() <= px(1.),
+            "Automotive switch vertical margins must be symmetric: top={top_gap:?} bottom={bottom_gap:?}"
+        );
+        assert!(
+            (auto_switch.right() - term_switch.right()).abs() <= px(0.5)
+                && (auto_switch.left() - term_switch.left()).abs() <= px(0.5),
+            "Focused On switch and unfocused Off switch must align horizontally: auto={auto_switch:?} term={term_switch:?}"
+        );
+    })
+    .expect("settings window");
+}

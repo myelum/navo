@@ -55,7 +55,8 @@ pub(super) fn columns(t: &Theme) -> Div {
         .items_center()
         .gap(t.spacing.md)
         .mx(t.spacing.xs)
-        .px(t.rows.inset)
+        .pl(t.rows.inset)
+        .pr(t.spacing.xxl)
 }
 
 fn check_cell(look: &RowLook) -> Div {

@@ -47,7 +47,7 @@ fn map_colors(c: &Colors, k: &mut ThemeColor) {
     k.secondary_active = c.selection;
     k.secondary_foreground = c.text;
     k.progress_bar = c.accent;
-    k.scrollbar = c.surface;
+    k.scrollbar = c.surface.opacity(0.0);
     k.scrollbar_thumb = c.line;
     k.scrollbar_thumb_hover = c.faint;
     k.popover = c.surface;

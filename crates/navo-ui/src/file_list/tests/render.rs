@@ -161,3 +161,33 @@ fn alt_gr_letters_reach_the_filter_but_shortcuts_do_not() {
     assert_eq!(typed_char(&keystroke(false, false, Some("ab"))), None);
     assert_eq!(typed_char(&keystroke(false, false, Some("\t"))), None);
 }
+
+#[gpui_kit::test]
+fn date_column_clears_the_overlay_scrollbar_track(cx: &mut TestAppContext) {
+    use crate::tokens::{Density, Mode, apply_with};
+    use gpui_kit::base::Scrollbar;
+
+    let (window, _) = open_list(cx, props(generated_rows(200)));
+    for density in [Density::Compact, Density::Normal, Density::Comfortable] {
+        cx.update(|cx| apply_with(Mode::Light, density, cx));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let mut left = window.within("left");
+            let list = left.find("list").bounds();
+            let safe_right = list.right() - Scrollbar::width();
+            let header = left.find(("sort", 3usize)).bounds();
+            assert!(
+                header.right() <= safe_right,
+                "{density:?}: date header right {:?} enters scrollbar track (safe_right={safe_right:?}, list={list:?})",
+                header.right()
+            );
+            let row = left.within(("row", 0usize)).find(("cell", 3usize)).bounds();
+            assert!(
+                row.right() <= safe_right,
+                "{density:?}: date cell right {:?} enters scrollbar track (safe_right={safe_right:?}, list={list:?})",
+                row.right()
+            );
+        })
+        .expect("window");
+    }
+}

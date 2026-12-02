@@ -156,21 +156,56 @@ fn control_slot(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> Option
     })
 }
 
+struct RowLine<'a> {
+    index: usize,
+    spec: &'a FieldSpec,
+    subtitle: Option<AnyElement>,
+    has_notes: bool,
+}
+
 /// Narrow row line: wraps the label cleanly and keeps the control at full size (`flex_none`),
 /// dropping the control onto a second line when both would exceed the narrow viewport.
-fn narrow_line(
-    look: &Look,
-    content_look: &Look,
-    (index, spec): (usize, &FieldSpec),
-    cx: &App,
-) -> Div {
+fn narrow_line(look: &Look, content_look: &Look, line: RowLine<'_>, cx: &App) -> Div {
     let t = look.theme;
+    let index = line.index;
+    let spec = line.spec;
     let label = div()
         .id(("settings-label", index))
         .test_support()
         .flex_1()
         .min_w_0()
         .child(row_label(content_look.theme, look.filter, spec.label()));
+    let tag = (!look.filter.is_empty() && spec.field.is_advanced())
+        .then(|| super::fold::advanced_tag(content_look.theme, index));
+    let has_subtitle = line.subtitle.is_some();
+    let heading_body = match line.subtitle {
+        Some(sub) => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(t.spacing.xxs)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_x(t.spacing.sm)
+                    .min_w_0()
+                    .child(label)
+                    .children(tag),
+            )
+            .child(sub)
+            .into_any_element(),
+        None => div()
+            .flex()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .gap_x(t.spacing.md)
+            .child(label)
+            .children(tag)
+            .into_any_element(),
+    };
     let heading = div()
         .flex()
         .items_center()
@@ -183,11 +218,7 @@ fn narrow_line(
             index,
             look.values.is_changed(spec.field),
         ))
-        .child(label)
-        .children(
-            (!look.filter.is_empty() && spec.field.is_advanced())
-                .then(|| super::fold::advanced_tag(content_look.theme, index)),
-        );
+        .child(heading_body);
     div()
         .flex()
         .flex_wrap()
@@ -195,28 +226,29 @@ fn narrow_line(
         .justify_between()
         .gap_x(t.spacing.md)
         .gap_y(t.spacing.xs)
-        .py(t.spacing.xs)
+        .py(if has_subtitle {
+            t.spacing.sm
+        } else {
+            t.spacing.xs
+        })
+        .when(line.has_notes && !has_subtitle, |d| d.pt(t.spacing.sm))
         .child(heading)
         .children(control_slot(content_look, index, spec, cx))
 }
 
-/// One line: the changed dot, the label and the control. In wide/stacked layouts the label
-/// shrinks with an ellipsis; in narrow layout the label wraps while the control stays full size.
-fn line(look: &Look, content_look: &Look, (index, spec): (usize, &FieldSpec), cx: &App) -> Div {
+/// One line: the changed dot, the label (with optional inline subtitle) and the control. In
+/// wide/stacked layouts the label shrinks with an ellipsis; in narrow layout it wraps while the
+/// control stays full size.
+fn line(look: &Look, content_look: &Look, row_line: RowLine<'_>, cx: &App) -> Div {
     if look.layout == Layout::Narrow {
-        return narrow_line(look, content_look, (index, spec), cx);
+        return narrow_line(look, content_look, row_line, cx);
     }
     let t = look.theme;
-    let label = div()
-        .id(("settings-label", index))
-        .test_support()
-        .flex_grow(1.)
-        .flex_shrink(1.)
-        .flex_basis(px(LABEL_BASIS))
-        .min_w(px(LABEL_MIN))
-        .truncate()
-        .child(row_label(content_look.theme, look.filter, spec.label()));
-    div()
+    let index = row_line.index;
+    let spec = row_line.spec;
+    let tag = (!look.filter.is_empty() && spec.field.is_advanced())
+        .then(|| super::fold::advanced_tag(content_look.theme, index));
+    let base = div()
         .flex()
         .items_center()
         .gap_x(t.spacing.xl)
@@ -224,16 +256,54 @@ fn line(look: &Look, content_look: &Look, (index, spec): (usize, &FieldSpec), cx
             t,
             index,
             look.values.is_changed(spec.field),
-        ))
-        .child(label)
-        .children(
-            (!look.filter.is_empty() && spec.field.is_advanced())
-                .then(|| super::fold::advanced_tag(content_look.theme, index)),
-        )
-        .children(control_slot(content_look, index, spec, cx))
+        ));
+    let with_text = match row_line.subtitle {
+        Some(sub) => {
+            let label = div()
+                .id(("settings-label", index))
+                .test_support()
+                .min_w_0()
+                .truncate()
+                .child(row_label(content_look.theme, look.filter, spec.label()));
+            let text_col = div()
+                .flex()
+                .flex_col()
+                .flex_grow(1.)
+                .flex_shrink(1.)
+                .flex_basis(px(LABEL_BASIS))
+                .min_w(px(LABEL_MIN))
+                .gap(t.spacing.xxs)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_x(t.spacing.sm)
+                        .min_w_0()
+                        .child(label)
+                        .children(tag),
+                )
+                .child(sub);
+            base.py(t.spacing.sm).child(text_col)
+        }
+        None => {
+            let label = div()
+                .id(("settings-label", index))
+                .test_support()
+                .flex_grow(1.)
+                .flex_shrink(1.)
+                .flex_basis(px(LABEL_BASIS))
+                .min_w(px(LABEL_MIN))
+                .truncate()
+                .child(row_label(content_look.theme, look.filter, spec.label()));
+            base.when(row_line.has_notes, |d| d.pt(t.spacing.sm))
+                .child(label)
+                .children(tag)
+        }
+    };
+    with_text.children(control_slot(content_look, index, spec, cx))
 }
 
-/// A setting row: one 36 px line (or wrapping in narrow mode), plus notes under it when active.
+/// A setting row: one 36 px line (or two-line subtitle row / narrow wrap), plus notes under it.
 pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyElement {
     let t = look.theme;
     let is_current = index == look.row;
@@ -244,6 +314,7 @@ pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyE
         ..*look
     };
     let value = look.values.get(spec.field);
+    let subtitle = row_state::module_desc(content_look.theme, index, spec);
     let notes: Vec<AnyElement> = row_state::notes(
         t,
         spec.field,
@@ -252,7 +323,6 @@ pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyE
     .chain(command_problem(look, spec.field))
     .chain(row_state::module_notes(
         content_look.theme,
-        index,
         spec,
         row_state::ModuleNoteState {
             automotive_restart_needed: look.automotive_restart_needed,
@@ -261,6 +331,12 @@ pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyE
         look.send.as_ref(),
     ))
     .collect();
+    let row_line = RowLine {
+        index,
+        spec,
+        subtitle,
+        has_notes: !notes.is_empty(),
+    };
     let row = row_frame(t, is_current)
         .id(("settings-row", index))
         .role(Role::ListItem)
@@ -272,7 +348,7 @@ pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyE
         .flex_col()
         .justify_center()
         .when(!look.is_enabled(spec.field), |row| row.opacity(DIMMED))
-        .child(line(look, &content_look, (index, spec), cx))
+        .child(line(look, &content_look, row_line, cx))
         .children(under_line(t, notes));
     let is_nested = spec.field.is_nested() && look.filter.is_empty();
     let row = nested::indented(t, row, is_nested);

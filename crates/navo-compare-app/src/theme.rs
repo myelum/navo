@@ -66,8 +66,9 @@ pub fn apply_sidewise(palette: PaletteId, mode: Mode, cx: &mut App) {
         syntax: syntax_set,
     });
     KitTheme::change(kit_mode(mode), None, cx);
+    let is_contrast = palette == PaletteId::Contrast;
     KitTheme::update(cx, move |kit| {
-        kit_colors(&tones, &mut kit.colors);
+        kit_colors(&tones, is_contrast, &mut kit.colors);
         kit.tokens = ThemeTokens::from(kit.colors);
         kit.radius = DIMS.btn_r;
         kit.radius_lg = DIMS.card_r;
@@ -160,7 +161,7 @@ fn surfaces(m: &ModeTokens) -> Surfaces {
 /// The kit colour roles the Sidewise palette drives; `tokens` is rebuilt from these, so the
 /// renderable backgrounds and the Base scrollbar follow the same colours.
 #[rustfmt::skip]
-fn kit_colors(m: &ModeTokens, k: &mut ThemeColor) {
+fn kit_colors(m: &ModeTokens, is_contrast: bool, k: &mut ThemeColor) {
     k.background = m.surface; k.foreground = m.text; k.border = m.sep; k.input = m.sep;
     k.ring = m.accent; k.muted = m.layer2; k.muted_foreground = m.muted;
     k.accent = m.accent_tint; k.accent_foreground = m.text; k.selection = m.selected;
@@ -171,7 +172,8 @@ fn kit_colors(m: &ModeTokens, k: &mut ThemeColor) {
     k.button = m.card; k.button_hover = m.accent_tint; k.button_active = m.selected;
     k.button_foreground = m.text; k.secondary = m.card; k.secondary_hover = m.accent_tint;
     k.secondary_active = m.selected; k.secondary_foreground = m.text; k.progress_bar = m.accent;
-    k.scrollbar = m.surface2; k.scrollbar_thumb = m.sep_strong; k.scrollbar_thumb_hover = m.faint;
+    k.scrollbar = if is_contrast { m.surface } else { m.surface2.opacity(0.0) };
+    k.scrollbar_thumb = m.sep_strong; k.scrollbar_thumb_hover = m.faint;
     k.popover = m.card; k.popover_foreground = m.text; k.tab_bar = m.surface2; k.tab = m.surface2;
     k.tab_active = m.card; k.tab_foreground = m.muted; k.tab_active_foreground = m.text;
     k.list = m.card; k.list_hover = m.accent_tint; k.list_active = m.selected;
