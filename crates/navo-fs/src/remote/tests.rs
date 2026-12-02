@@ -7,8 +7,8 @@ use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::net::SocketAddr;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use navo_core::{FsErrorKind, Location, OpKind, OperationPlan, ProviderPath, Step, Totals};
@@ -24,6 +24,7 @@ use russh_sftp::protocol::{
 };
 use tempfile::TempDir;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -311,12 +312,56 @@ fn jail_containment_handles_exact_child_and_prefix_collisions() {
 // In-process loopback russh + russh-sftp server for deterministic E2E proofs
 // ============================================================================
 
-#[derive(Default)]
 struct ServerKnobs {
     inject_hostile_names: Mutex<Vec<String>>,
-    stall_ms: AtomicU64,
-    close_count: AtomicUsize,
+    stall_tx: watch::Sender<bool>,
+    stall_entered: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
+    close_state: (Mutex<usize>, Condvar),
     realpath_overrides: Mutex<HashMap<String, String>>,
+}
+
+impl Default for ServerKnobs {
+    fn default() -> Self {
+        let (stall_tx, _) = watch::channel(false);
+        Self {
+            inject_hostile_names: Mutex::new(Vec::new()),
+            stall_tx,
+            stall_entered: Mutex::new(None),
+            close_state: (Mutex::new(0), Condvar::new()),
+            realpath_overrides: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+impl ServerKnobs {
+    fn enable_stall(&self, on_enter: Option<std::sync::mpsc::SyncSender<()>>) {
+        *self.stall_entered.lock().unwrap() = on_enter;
+        self.stall_tx.send_replace(true);
+    }
+
+    fn release_stall(&self) {
+        self.stall_tx.send_replace(false);
+        let _ = self.stall_entered.lock().unwrap().take();
+    }
+
+    fn close_count(&self) -> usize {
+        *self.close_state.0.lock().unwrap()
+    }
+
+    fn record_close(&self) {
+        let (lock, cv) = &self.close_state;
+        *lock.lock().unwrap() += 1;
+        cv.notify_all();
+    }
+
+    fn wait_for_close_above(&self, before: usize, timeout: Duration) -> bool {
+        let (lock, cv) = &self.close_state;
+        let guard = lock.lock().unwrap();
+        let (guard, _) = cv
+            .wait_timeout_while(guard, timeout, |count| *count <= before)
+            .unwrap();
+        *guard > before
+    }
 }
 
 struct TestSftpServer {
@@ -405,6 +450,12 @@ impl TestSftpServer {
             ..SftpConfig::default()
         })
         .unwrap()
+    }
+}
+
+impl Drop for TestSftpServer {
+    fn drop(&mut self) {
+        self.knobs.release_stall();
     }
 }
 
@@ -534,10 +585,14 @@ impl LocalDirSftp {
     }
 
     async fn maybe_stall(&self) {
-        let ms = self.knobs.stall_ms.load(Ordering::Relaxed);
-        if ms > 0 {
-            tokio::time::sleep(Duration::from_millis(ms)).await;
+        let mut rx = self.knobs.stall_tx.subscribe();
+        if !*rx.borrow_and_update() {
+            return;
         }
+        if let Some(tx) = self.knobs.stall_entered.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        let _ = rx.wait_for(|stalled| !*stalled).await;
     }
 }
 
@@ -636,7 +691,7 @@ impl russh_sftp::server::Handler for LocalDirSftp {
     async fn close(&mut self, id: u32, handle: SftpHandle) -> Result<Status, Self::Error> {
         self.files.remove(&handle);
         self.dirs.remove(&handle);
-        self.knobs.close_count.fetch_add(1, Ordering::Relaxed);
+        self.knobs.record_close();
         Ok(ok_status(id))
     }
 
@@ -1068,21 +1123,19 @@ fn e2e_streaming_source_ops_copy_out_and_reader_drop_cancel() {
     assert_eq!(fs::read(&target_path).unwrap(), payload);
 
     // Drop reader mid-stream and confirm remote SFTP handle closes promptly.
-    let closes_before = server.knobs.close_count.load(Ordering::Relaxed);
+    let closes_before = server.knobs.close_count();
     let mut reader = sftp.open_read(&source).unwrap();
     let mut head = [0u8; 4096];
     reader.read_exact(&mut head).unwrap();
     assert_eq!(&head[..], &payload[..4096]);
     drop(reader);
 
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while server.knobs.close_count.load(Ordering::Relaxed) <= closes_before {
-        assert!(
-            Instant::now() < deadline,
-            "dropping SftpReader did not close the remote SFTP handle in time"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    assert!(
+        server
+            .knobs
+            .wait_for_close_above(closes_before, Duration::from_secs(2)),
+        "dropping SftpReader did not close the remote SFTP handle in time"
+    );
 }
 
 #[test]
@@ -1216,20 +1269,24 @@ fn e2e_cancel_token_and_short_op_timeout_abort_stalled_handler() {
         EntryKind::Folder
     );
 
-    server.knobs.stall_ms.store(5_000, Ordering::Relaxed);
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    server.knobs.enable_stall(Some(entered_tx));
 
-    // 1. CancelToken aborts within < 250 ms.
+    // 1. CancelToken aborts within < 250 ms once the RPC enters the stalled handler.
     let cancel = CancelToken::new();
     let cancel_bg = cancel.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(30));
-        cancel_bg.cancel();
+    let cancel_thread = std::thread::spawn(move || {
+        if entered_rx.recv_timeout(Duration::from_secs(5)).is_ok() {
+            cancel_bg.cancel();
+        }
     });
     let start = Instant::now();
     let err = sftp
         .list(&root, &mut |_| ControlFlow::Continue(()), &cancel)
         .unwrap_err();
     let elapsed = start.elapsed();
+    let _ = server.knobs.stall_entered.lock().unwrap().take();
+    cancel_thread.join().unwrap();
     assert_eq!(err.kind, FsErrorKind::Cancelled);
     assert!(
         elapsed < Duration::from_millis(250),
@@ -1241,6 +1298,8 @@ fn e2e_cancel_token_and_short_op_timeout_abort_stalled_handler() {
     let err = Provider::metadata(&sftp, &root).unwrap_err();
     assert_eq!(err.kind, FsErrorKind::Timeout);
     assert!(start.elapsed() < Duration::from_secs(2));
+
+    server.knobs.release_stall();
 }
 
 #[test]
