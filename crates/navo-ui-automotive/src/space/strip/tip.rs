@@ -3,10 +3,10 @@ use navo_l10n::{t, tr};
 
 use super::StripData;
 use super::cache::{Item, Over};
-use crate::format;
-use crate::prelude::SharedString;
+use navo_ui::format;
+use navo_ui::prelude::SharedString;
 
-pub fn kind_name(kind: Kind) -> String {
+pub(in crate::space) fn kind_name(kind: Kind) -> String {
     tr(match kind {
         Kind::Code => "space-kind-code",
         Kind::Rodata => "space-kind-rodata",

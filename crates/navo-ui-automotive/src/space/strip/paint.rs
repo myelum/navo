@@ -5,7 +5,7 @@ use gpui_kit::{Bounds, Hsla, Window, fill, point, px, size};
 use navo_automotive::space::{Cell, Kind};
 
 use super::cache::{Layout, is_dim};
-use crate::tokens::{MemColors, MemKind, Theme};
+use navo_ui::tokens::{MemColors, MemKind, Theme};
 
 const CARET_MIN_PX: f32 = 6.;
 

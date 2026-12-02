@@ -12,7 +12,7 @@ pub mod kinds;
 mod map;
 mod mdf;
 mod memory;
-mod space;
+pub mod space;
 mod trace;
 
 #[cfg(test)]

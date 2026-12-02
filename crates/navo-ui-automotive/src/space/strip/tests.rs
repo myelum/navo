@@ -11,9 +11,9 @@ use navo_automotive::space::{
 
 use super::cache::{Item, Key, Layout, Over, Step, is_dim};
 use super::{Label, MemoryStrip, StripData, StripEvent};
-use crate::prelude::*;
-use crate::test_pointer::{dispatch, down, moved, up};
-use crate::test_window::open;
+use navo_ui::prelude::*;
+use navo_ui::test_support::open_window;
+use navo_ui::test_support::pointer::{dispatch, down, moved, up};
 
 const BASE: u64 = 0x8000_0000;
 const TINY: usize = 40;
@@ -216,7 +216,7 @@ fn data() -> StripData {
 }
 
 fn host(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Host>) {
-    let (window, host) = open(cx, |_, cx| {
+    let (window, host) = open_window(cx, |_, cx| {
         let strip = cx.new(|cx| {
             let mut strip = MemoryStrip::new(data(), px(28.), cx);
             strip.mode = ScaleMode::True;

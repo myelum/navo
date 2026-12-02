@@ -8,7 +8,7 @@ use navo_core::Location;
 use super::{
     ELF_LIMIT, MAP_LIMIT, MDF_LIMIT, SiblingProblem, Siblings, Stem, load_siblings, stem_of,
 };
-use crate::window_view::viewer::{FileHooks, Head};
+use navo_ui::window_view::{FileHooks, Head};
 
 const SAMPLE: &str = "\
 TASKING VX-toolset for TriCore linker map file

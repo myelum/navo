@@ -27,7 +27,6 @@ mod pdf;
 pub(in crate::window_view) mod rich_header;
 mod save_as;
 pub(in crate::window_view) mod search;
-pub(in crate::window_view) mod space;
 mod status_line;
 mod swap;
 mod syntax;
@@ -80,11 +79,6 @@ pub use save_as::{LineEnding, SaveAs};
 pub use search::memory::MemoryLink;
 pub use shared_actions::*;
 use sidewise_ui::window_view::viewer::shared_actions;
-pub use space::{FileBytes, FileBytesBar, FilePart, Legend, RegionHead, UsageBar, UsageLine};
-pub use space::{
-    Item as StripItem, Label as StripLabel, MemoryStrip, Step as StripStep, StripData, StripEvent,
-};
-pub use space::{Treemap, TreemapEvent, TreemapGroup, TreemapPart};
 pub(in crate::window_view) use tree::FilterBack;
 pub use view_menu::view_menu;
 

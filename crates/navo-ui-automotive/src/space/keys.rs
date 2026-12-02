@@ -4,15 +4,17 @@ use gpui_kit::{Focusable, KeyContext, Stateful};
 use navo_automotive::space::{ScaleMode, Target, Tile};
 use navo_l10n::tr;
 
-use super::Step;
 use super::layout::GROUPINGS;
 use super::rich::{Pick, RichHost, RichSpace};
+use super::strip::Step;
 use navo_ui::prelude::*;
 use navo_ui::viewer_sdk::keys_bar::hint;
 use navo_ui::viewer_sdk::parts::LayoutParts;
 use navo_ui::window_view::Key;
 
 pub(crate) const CONTEXT: &str = "Space";
+pub(super) const STRIP_CONTEXT: &str = "SpaceStrip";
+pub(super) const TREEMAP_CONTEXT: &str = "SpaceTreemap";
 static OPEN_MODULE: LazyLock<String> = LazyLock::new(|| tr("space-open-module"));
 static ALL_MODULES: LazyLock<String> = LazyLock::new(|| tr("space-all-modules"));
 

@@ -2,7 +2,7 @@ use navo_core::{Location, ProviderPath};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{FileHooks, Partner, SiblingProblem, Stem};
-use crate::window_view::viewer::Head;
+use navo_ui::window_view::Head;
 
 pub(super) struct Found {
     pub name: String,

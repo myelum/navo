@@ -4,9 +4,9 @@ use navo_automotive::Section;
 use navo_l10n::{t, tr};
 
 use super::{percent_text, segment, swatch};
-use crate::format;
-use crate::prelude::*;
-use crate::tokens::{self, Theme};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::tokens::{self, Theme};
 
 const SHT_NULL: u32 = 0;
 const SHT_SYMTAB: u32 = 2;

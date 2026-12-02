@@ -3,17 +3,17 @@ use std::rc::Rc;
 use gpui_kit::Role;
 use gpui_kit::base::TestSupportExt;
 
-use crate::prelude::*;
-use crate::primitives::Tooltip;
-use crate::tokens::Theme;
+use navo_ui::prelude::*;
+use navo_ui::primitives::Tooltip;
+use navo_ui::tokens::Theme;
 
-pub struct Choice {
+pub(super) struct Choice {
     pub label: String,
     pub is_on: bool,
     pub blocked: Option<String>,
 }
 
-pub fn switch<F: Fn(usize, &mut Window, &mut App) + 'static>(
+pub(super) fn switch<F: Fn(usize, &mut Window, &mut App) + 'static>(
     t: &Theme,
     id: &'static str,
     choices: Vec<Choice>,

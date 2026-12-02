@@ -1,5 +1,5 @@
 use super::{look, palette};
-use crate::tokens::Mode;
+use navo_ui::tokens::Mode;
 
 fn gap(a: f32, b: f32) -> f32 {
     let d = (a - b).abs();

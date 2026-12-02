@@ -6,10 +6,12 @@ use gpui_kit::{Role, Stateful, WeakEntity, canvas, relative};
 use navo_automotive::space::{Grouping, Kind, Region, ScaleMode};
 use navo_l10n::{t, tr};
 
+use super::bars::{Legend, RegionHead, UsageBar, UsageLine};
 use super::keys::Part;
 use super::model::RichModel;
 use super::rich::{Pick, RichHost, RichSpace};
-use super::{Choice, Legend, RegionHead, Treemap, TreemapEvent, UsageBar, UsageLine, switch};
+use super::switch::{Choice, switch};
+use super::treemap::{Treemap, TreemapEvent};
 use navo_ui::format;
 use navo_ui::prelude::*;
 use navo_ui::tokens::Theme;

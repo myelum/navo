@@ -6,7 +6,8 @@ use navo_automotive::space::{Grouping, Item, Rect, Region, ScaleMode, TOP_GROUPS
 
 use super::keys::Part;
 use super::model::RichModel;
-use super::{MemoryStrip, StripData, StripEvent, TreemapGroup};
+use super::strip::{MemoryStrip, StripData, StripEvent};
+use super::treemap::TreemapGroup;
 use navo_ui::prelude::*;
 use navo_ui::viewer_sdk::parts::LayoutParts;
 

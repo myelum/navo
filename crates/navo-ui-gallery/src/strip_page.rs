@@ -6,7 +6,7 @@ use navo_automotive::space::{
 };
 use navo_ui::prelude::*;
 use navo_ui::tokens;
-use navo_ui::window_view::{MemoryStrip, StripData, StripItem, StripLabel};
+use navo_ui_automotive::space::{MemoryStrip, StripData, StripItem, StripLabel};
 
 const FLASH: u64 = 0x8000_0000;
 const KINDS: [Kind; 4] = [Kind::Code, Kind::Rodata, Kind::Data, Kind::Bss];

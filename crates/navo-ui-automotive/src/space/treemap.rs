@@ -7,16 +7,15 @@ use navo_automotive::space::{KIND_BAR_PX, Kind, Rect, Target, Tile};
 use navo_l10n::t;
 
 use self::palette::{GroupColours, Shade, palette};
-use crate::format;
-use crate::prelude::*;
-use crate::tokens::{self, Theme};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::tokens::{self, Theme};
 
 mod palette;
 
 const GAP: f32 = 1.;
 const SELECTED_WIDTH: f32 = 2.;
 const CURSOR_INSET: f64 = 3.;
-const TREEMAP_CONTEXT: &str = "SpaceTreemap";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreemapPart {
@@ -355,7 +354,8 @@ impl RenderOnce for Treemap {
             .size_full()
             .overflow_hidden()
             .when_some(self.focus.clone(), |root, focus| {
-                root.track_focus(&focus).key_context(TREEMAP_CONTEXT)
+                root.track_focus(&focus)
+                    .key_context(super::keys::TREEMAP_CONTEXT)
             });
         if self.stripped {
             return root

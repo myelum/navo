@@ -8,20 +8,19 @@ use navo_automotive::{
 };
 use navo_core::Location;
 
-use crate::prelude::*;
-use crate::window_view::viewer::FileHooks;
-use crate::window_view::viewer::background::{Job, spawn_job};
-use crate::window_view::viewer::body::Host;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, spawn_job};
+use navo_ui::window_view::{FileHooks, Host};
 
 mod finder;
 use finder::Finder;
 
-pub(in crate::window_view::viewer) const MDF_LIMIT: u64 = 1024 * 1024;
-pub(in crate::window_view::viewer) const MAP_LIMIT: u64 = 64 * 1024 * 1024;
-pub(in crate::window_view::viewer) const ELF_LIMIT: u64 = 64 * 1024 * 1024;
+pub(super) const MDF_LIMIT: u64 = 1024 * 1024;
+pub(super) const MAP_LIMIT: u64 = 64 * 1024 * 1024;
+pub(super) const ELF_LIMIT: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::window_view::viewer) enum Partner {
+pub(super) enum Partner {
     Mdf,
     Map,
     Elf,
@@ -136,7 +135,7 @@ pub fn start_siblings<V: 'static>(
     )
 }
 
-pub(in crate::window_view::viewer) fn load_siblings(
+pub(super) fn load_siblings(
     hooks: &FileHooks,
     stem: Option<&Stem>,
     cancel: &AtomicBool,

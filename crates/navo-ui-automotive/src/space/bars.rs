@@ -7,9 +7,9 @@ use navo_l10n::{t, tr};
 
 pub use file::{FileBytes, FileBytesBar, FilePart};
 
-use crate::format;
-use crate::prelude::*;
-use crate::tokens::{self, MemKind, Theme};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::tokens::{self, MemKind, Theme};
 
 const BAR_HEIGHT: f32 = 14.;
 const THIN_BAR_HEIGHT: f32 = 6.;

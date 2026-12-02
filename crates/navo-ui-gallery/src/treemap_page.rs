@@ -3,7 +3,7 @@ use std::rc::Rc;
 use navo_automotive::space::{Item, Part, Rect, layout};
 use navo_ui::prelude::*;
 use navo_ui::tokens;
-use navo_ui::window_view::{Treemap, TreemapEvent, TreemapGroup, TreemapPart};
+use navo_ui_automotive::space::{Treemap, TreemapEvent, TreemapGroup, TreemapPart};
 
 const MODULES: [(&str, u64, [u64; 6]); 25] = [
     ("Com", 182_000, [150, 20, 8, 0, 4, 0]),

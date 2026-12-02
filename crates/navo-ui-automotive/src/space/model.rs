@@ -9,7 +9,8 @@ use navo_automotive::space::{
 use navo_automotive::{Boundaries, Elf, Lines, MapModel, Mdf, RegionTable};
 use navo_l10n::{t, tr};
 
-use super::{SiblingProblem, Siblings, TreemapGroup, TreemapPart};
+use super::sibling::{SiblingProblem, Siblings};
+use super::treemap::{TreemapGroup, TreemapPart};
 
 const SHOWN_PARTS: usize = 14;
 

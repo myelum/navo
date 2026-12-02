@@ -2,7 +2,7 @@ use navo_automotive::space::{Item, Part, Rect, Target, Tile, layout};
 
 use super::palette::palette;
 use super::{caption, inner_name, pick_of, shade_of};
-use crate::tokens::{Mode, Theme};
+use navo_ui::tokens::{Mode, Theme};
 
 fn tile(target: Target, text: bool) -> Tile {
     Tile {
@@ -96,7 +96,7 @@ fn inner_captions_appear_only_on_tiles_above_the_text_threshold() {
 #[test]
 fn a_picked_tile_keeps_its_group_background() {
     use super::{Treemap, TreemapGroup};
-    use crate::prelude::*;
+    use navo_ui::prelude::*;
 
     for mode in [Mode::Light, Mode::Dark] {
         let theme = Theme::new(mode);
@@ -124,7 +124,7 @@ fn a_picked_tile_keeps_its_group_background() {
 #[test]
 fn the_selection_outline_sits_outside_the_tile() {
     use super::{SELECTED_WIDTH, place, selection_outline};
-    use crate::prelude::*;
+    use navo_ui::prelude::*;
 
     for mode in [Mode::Light, Mode::Dark] {
         let theme = Theme::new(mode);
@@ -159,7 +159,7 @@ fn the_selection_outline_sits_outside_the_tile() {
 #[gpui_kit::test]
 fn a_focused_module_outline_never_paints_over_its_children(cx: &mut gpui_kit::TestAppContext) {
     use super::{Treemap, TreemapGroup};
-    use crate::prelude::*;
+    use navo_ui::prelude::*;
 
     struct Empty;
     impl Render for Empty {
@@ -167,7 +167,7 @@ fn a_focused_module_outline_never_paints_over_its_children(cx: &mut gpui_kit::Te
             div()
         }
     }
-    let (window, _) = crate::test_window::open(cx, |_, _| Empty);
+    let (window, _) = navo_ui::test_support::open_window(cx, |_, _| Empty);
     for mode in [Mode::Light, Mode::Dark] {
         cx.update_window(window, |_, window, cx| {
             let focus = cx.focus_handle();

@@ -1,7 +1,7 @@
 use gpui_kit::Hsla;
 
-use crate::tokens::Mode;
-use crate::tokens::treemap_look as look;
+use navo_ui::tokens::Mode;
+use navo_ui::tokens::treemap_look as look;
 
 const START_HUE: f32 = 40.;
 const GOLDEN_ANGLE: f32 = 137.508;

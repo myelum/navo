@@ -9,7 +9,7 @@ use navo_automotive::Section;
 use navo_automotive::space::{Kind, Region, RegionSource};
 use navo_ui::prelude::*;
 use navo_ui::tokens;
-use navo_ui::window_view::{FileBytesBar, Legend, RegionHead, UsageBar, UsageLine};
+use navo_ui_automotive::space::{FileBytesBar, Legend, RegionHead, UsageBar, UsageLine};
 
 const MIB: u64 = 1 << 20;
 const FLASH: u64 = 0x8000_0000;

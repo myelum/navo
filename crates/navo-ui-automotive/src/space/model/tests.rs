@@ -5,7 +5,7 @@ use navo_automotive::space::{Grouping, Kind};
 use navo_automotive::{Elf, ElfReader, Watch, index_map, parse_mdf};
 
 use super::{GroupingOptions, build_model};
-use crate::space::{SiblingNames, SiblingProblem, Siblings};
+use crate::space::sibling::{SiblingNames, SiblingProblem, Siblings};
 
 pub(crate) const DEMO_MDF: &str = "\
 space linear 1 8
