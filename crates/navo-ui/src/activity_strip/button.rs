@@ -149,7 +149,7 @@ pub(super) fn render(
     face: Face,
     stop: Stop,
     on_stop: Option<&StopHandler>,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement + Styled + use<> {
     let kbd = face
         .key
         .as_ref()
@@ -160,6 +160,15 @@ pub(super) fn render(
     };
     let colors = palette(t, &face);
     let handler = on_stop.map(Rc::clone);
+    let label: AnyElement = if face.is_chip {
+        div()
+            .min_w_0()
+            .truncate()
+            .child(face.label)
+            .into_any_element()
+    } else {
+        face.label.into_any_element()
+    };
     let button = div()
         .id(face.id)
         .role(Role::Button)
@@ -183,7 +192,7 @@ pub(super) fn render(
         })
         .whitespace_nowrap()
         .when(face.is_chip, |chip| {
-            chip.flex_shrink(1.).min_w_0().truncate()
+            chip.flex_initial().min_w_0().max_w_full().overflow_hidden()
         })
         .cursor_pointer()
         .hover(move |button| {
@@ -196,7 +205,7 @@ pub(super) fn render(
             face.glyph
                 .map(|glyph| icon(glyph, t.spacing.icon - px(2.), colors.text)),
         )
-        .child(face.label)
+        .child(label)
         .children(kbd)
         .when_some(handler, |button, handler| {
             button.on_click(move |_, window, cx| handler(stop, window, cx))

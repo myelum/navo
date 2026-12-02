@@ -1,6 +1,8 @@
+use gpui_kit::base::TestSupportExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Div, FontWeight, ParentElement, Pixels, SharedString, Styled, div, pattern_slash, px,
+    Div, FontWeight, InteractiveElement, ParentElement, Pixels, SharedString, Styled, div,
+    pattern_slash, px,
 };
 use navo_core::EntryKind;
 
@@ -12,15 +14,17 @@ use crate::row_look::{cursor_bar, inset_ring};
 use crate::tokens::Theme;
 
 const STATUS_MAX: Pixels = px(340.);
-const NAME_MIN: Pixels = px(110.);
-const SIZE_WIDTH: Pixels = px(72.);
-const DATE_WIDTH: Pixels = px(124.);
+const NAME_MIN: Pixels = px(56.);
+const SIZE_WIDTH: Pixels = px(64.);
+const DATE_WIDTH: Pixels = px(116.);
 
 pub(super) struct RowLook<'a> {
     pub theme: &'a Theme,
     pub row: &'a RowView,
+    pub index: usize,
     pub is_selected: bool,
     pub is_active: bool,
+    pub has_gutter: bool,
 }
 
 fn frame(t: &Theme) -> Div {
@@ -102,7 +106,7 @@ fn numbers(t: &Theme, side: &SideView) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(t.spacing.md)
+        .gap(t.spacing.sm)
         .flex_none()
         .font_family(t.typography.numbers_font.clone())
         .font_features(t.typography.numbers_font_features.clone())
@@ -138,9 +142,13 @@ pub(super) fn row_element(look: &RowLook) -> Div {
     let (glyph, glyph_color) = kind::icon(entry_kind(side.kind), extension, &t.colors);
     let loud = !matches!(row.tone, crate::browser::Tone::Muted);
     frame(t)
-        .gap(t.spacing.md)
+        .gap(t.spacing.sm)
         .pl(t.rows.inset)
-        .pr(t.spacing.xxl)
+        .pr(if look.has_gutter {
+            t.spacing.md
+        } else {
+            t.spacing.xxl
+        })
         .when(look.is_selected && look.is_active, |d| {
             d.bg(t.surfaces.current).child(cursor_bar(t))
         })
@@ -160,6 +168,8 @@ pub(super) fn row_element(look: &RowLook) -> Div {
         .when(!row.status.is_empty(), |d| {
             d.child(
                 div()
+                    .id(("compare-status", look.index))
+                    .test_support()
                     .min_w_0()
                     .max_w(STATUS_MAX)
                     .truncate()

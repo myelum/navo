@@ -30,14 +30,29 @@ pub(super) fn panel(
         Stage::Conflict(_, conflict) => Some(conflict),
         _ => None,
     };
-    let inner = div()
+    let body = div()
+        .id("shortcuts-inspector-body")
         .flex()
         .flex_col()
-        .gap(t.spacing.lg)
-        .p(t.spacing.xl)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .gap(t.spacing.md)
+        .px(t.spacing.xl)
+        .py(t.spacing.lg)
         .child(header(t, row))
         .child(metadata(t, row, active_conflict.is_some()))
-        .children(active_conflict.map(|conflict| conflict_box(t, conflict, cx)))
+        .children(active_conflict.map(|conflict| conflict_box(t, conflict, cx)));
+    let footer = div()
+        .id("shortcuts-inspector-actions")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .px(t.spacing.xl)
+        .py(t.spacing.md)
+        .border_t_1()
+        .border_color(t.colors.line)
+        .bg(t.surfaces.sheet)
         .child(actions(t, page, row, cx));
     let frame = div()
         .id("shortcuts-inspector")
@@ -48,15 +63,15 @@ pub(super) fn panel(
         .flex_col()
         .flex_none()
         .min_h_0()
-        .overflow_y_scroll()
+        .overflow_hidden()
         .bg(t.surfaces.sheet)
         .border_color(t.colors.line);
     let frame = if is_stacked {
         frame.w_full().max_h(relative(0.38)).border_t_1()
     } else {
-        frame.w(px(WIDTH)).border_l_1()
+        frame.w(px(WIDTH)).h_full().border_l_1()
     };
-    Some(frame.child(inner).into_any_element())
+    Some(frame.child(body).child(footer).into_any_element())
 }
 
 fn header(t: &Theme, row: &Row) -> Div {
@@ -121,8 +136,8 @@ fn metadata(t: &Theme, row: &Row, has_conflict: bool) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(t.spacing.sm)
-        .py(t.spacing.md)
+        .gap(t.spacing.xs)
+        .py(t.spacing.sm)
         .border_t_1()
         .border_b_1()
         .border_color(t.colors.line)
@@ -289,5 +304,12 @@ fn actions(t: &Theme, page: &ShortcutsPage, row: &Row, cx: &Context<ShortcutsPag
         .flex_col()
         .gap(t.spacing.sm)
         .child(record)
-        .child(div().flex().gap(t.spacing.sm).child(clear).child(reset))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(t.spacing.sm)
+                .child(clear)
+                .child(reset),
+        )
 }

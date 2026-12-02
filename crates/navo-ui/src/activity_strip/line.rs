@@ -13,7 +13,6 @@ use crate::prelude::*;
 use crate::primitives::Kbd;
 use crate::tokens::{self, Theme};
 
-const DETAIL_SHRINK: f32 = 100.;
 const CHIPS_SHRINK: f32 = 1000.;
 const CHIPS_SHARE: f32 = 0.45;
 const MIN_CHIP: f32 = 40.;
@@ -165,65 +164,76 @@ fn hides_undo_hint(item: &ActivityItem, undo_key: Option<&SharedString>) -> bool
 }
 
 impl ActivityStrip {
-    fn content(&self, t: &Theme, item: &ActivityItem) -> Div {
+    fn primary_children(&self, t: &Theme, item: &ActivityItem) -> Vec<AnyElement> {
         let key = key_of(item.id);
-        let percent = item
-            .progress
-            .filter(|_| item.kind != ActivityKind::Failure)
-            .map(|progress| {
-                label(("activity-percent", key), percent(progress).into())
-                    .flex_none()
-                    .font_family(t.typography.numbers_font.clone())
-                    .font_features(t.typography.numbers_font_features.clone())
-                    .font_weight(FontWeight::SEMIBOLD)
-            });
-        let detail = item
+        let mut children = Vec::with_capacity(8);
+        children.push(fade_in(badge(t, item), ("activity-line-badge", key), t));
+        children.push(fade_in(
+            label(("activity-title", key), item.title.clone()).font_weight(FontWeight::MEDIUM),
+            ("activity-line-title", key),
+            t,
+        ));
+        if let Some(progress) = item.progress.filter(|_| item.kind != ActivityKind::Failure) {
+            let pct = label(("activity-percent", key), percent(progress).into())
+                .flex_none()
+                .font_family(t.typography.numbers_font.clone())
+                .font_features(t.typography.numbers_font_features.clone())
+                .font_weight(FontWeight::SEMIBOLD);
+            children.push(fade_in(pct, ("activity-line-percent", key), t));
+        }
+        if let Some(detail) = item
             .detail
             .clone()
             .filter(|_| !hides_undo_hint(item, self.undo_key.as_ref()))
-            .map(|detail| {
-                label(("activity-detail", key), detail)
-                    .flex_shrink(DETAIL_SHRINK)
-                    .font_features(t.typography.numbers_font_features.clone())
-                    .text_size(t.typography.small)
-                    .text_color(t.colors.muted)
-            });
-        let buttons = acts_of(item).into_iter().map(|act| {
-            let face = button::act_button(
-                item,
-                act,
-                (self.selected, self.is_focused),
-                self.undo_key.as_ref(),
-            );
-            button::render(t, face, Stop::Button(item.id, act), self.on_stop.as_ref())
-        });
-        div()
-            .relative()
-            .flex()
-            .flex_grow(1.)
-            .flex_shrink(1.)
-            .min_w_0()
-            .items_center()
-            .gap(t.spacing.md)
-            .child(badge(t, item))
-            .child(
-                label(("activity-title", key), item.title.clone()).font_weight(FontWeight::MEDIUM),
-            )
-            .children(percent)
-            .children(detail)
-            .child(div().flex_1().min_w_0())
-            .children(buttons)
+        {
+            let detail = label(("activity-detail", key), detail)
+                .flex_1()
+                .font_features(t.typography.numbers_font_features.clone())
+                .text_size(t.typography.small)
+                .text_color(t.colors.muted);
+            children.push(fade_in(detail, ("activity-line-detail", key), t));
+        } else {
+            children.push(div().flex_1().min_w_0().into_any_element());
+        }
+        let buttons: Vec<_> = acts_of(item)
+            .into_iter()
+            .map(|act| {
+                let face = button::act_button(
+                    item,
+                    act,
+                    (self.selected, self.is_focused),
+                    self.undo_key.as_ref(),
+                );
+                button::render(t, face, Stop::Button(item.id, act), self.on_stop.as_ref())
+            })
+            .collect();
+        if !buttons.is_empty() {
+            let group = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(t.spacing.md)
+                .children(buttons);
+            children.push(fade_in(group, ("activity-line-actions", key), t));
+        }
+        children
     }
 
     fn chips(&self, t: &Theme) -> Div {
         let chips = self.items.iter().skip(1).map(|item| {
             let face = button::chip(item, self.selected);
-            let chip = div().relative().min_w_0().child(button::render(
-                t,
-                face,
-                Stop::Chip(item.id),
-                self.on_stop.as_ref(),
-            ));
+            let chip = div()
+                .relative()
+                .flex()
+                .flex_initial()
+                .min_w_0()
+                .max_w_full()
+                .child(button::render(
+                    t,
+                    face,
+                    Stop::Chip(item.id),
+                    self.on_stop.as_ref(),
+                ));
             fade_in(chip, ("activity-chip-enter", key_of(item.id)), t)
         });
         let shown = self.chips_shown.clone();
@@ -276,7 +286,15 @@ fn fitting(bounds: &[Bounds<Pixels>]) -> usize {
 
 impl ActivityStrip {
     fn band(&self, t: &Theme, primary: &ActivityItem) -> impl IntoElement + use<> {
-        let content = self.content(t, primary);
+        let primary_children = self.primary_children(t, primary);
+        let chips = if self.items.len() > 1 {
+            Some(self.chips(t))
+        } else {
+            if let Some(shown) = &self.chips_shown {
+                shown.set(Some(0));
+            }
+            None
+        };
         let is_ringed = self.is_focused && self.selected.is_none();
         let band = div()
             .id("activity-band")
@@ -297,8 +315,8 @@ impl ActivityStrip {
             .overflow_hidden()
             .children(fill(t, primary))
             .children(progress_bar(t, primary))
-            .child(fade_in(content, ("activity-line", key_of(primary.id)), t))
-            .child(self.chips(t))
+            .children(primary_children)
+            .children(chips)
             .children(self.all_button(t));
         button::ring(t, band, is_ringed)
     }

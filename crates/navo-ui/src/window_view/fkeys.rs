@@ -181,7 +181,7 @@ impl NavoWindow {
             }
         };
         match &self.viewer {
-            Some(viewer) => FKeyBar::new("fkeys", viewer.keys(cx)),
+            Some(viewer) => FKeyBar::new("fkeys", viewer.keys(cx)).wrap(),
             None => {
                 let keymap = crate::commands::active(cx);
                 let bar = FKeyBar::new("fkeys", layer_keys_in(keymap, held))

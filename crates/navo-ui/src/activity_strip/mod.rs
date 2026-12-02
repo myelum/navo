@@ -75,7 +75,7 @@ fn glyph(t: &Theme, item: &ActivityItem) -> (IconName, Hsla) {
     }
 }
 
-fn badge(t: &Theme, item: &ActivityItem) -> impl IntoElement + use<> {
+fn badge(t: &Theme, item: &ActivityItem) -> impl IntoElement + Styled + use<> {
     let (name, color) = glyph(t, item);
     let fill = match item.kind {
         ActivityKind::Failure => t.colors.warn.opacity(FILL_ALPHA),

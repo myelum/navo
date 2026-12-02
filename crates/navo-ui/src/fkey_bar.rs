@@ -99,6 +99,7 @@ pub struct FKeyBar {
     pins: Pins,
     left: Option<AnyElement>,
     right: Option<AnyElement>,
+    wrap: bool,
 }
 
 struct Layers {
@@ -130,6 +131,7 @@ impl FKeyBar {
             pins: Pins::default(),
             left: None,
             right: None,
+            wrap: false,
         }
     }
 
@@ -185,6 +187,13 @@ impl FKeyBar {
     #[must_use]
     pub fn right_slot(mut self, content: impl IntoElement) -> Self {
         self.right = Some(content.into_any_element());
+        self
+    }
+
+    /// Keeps every key pill at its full readable width and wraps onto centred rows when narrow.
+    #[must_use]
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
         self
     }
 }
@@ -331,7 +340,7 @@ fn label_area(t: &Theme, cell: &Cell, shown: Div) -> AnyElement {
         .into_any_element()
 }
 
-fn cell(t: &Theme, cell: Cell) -> impl IntoElement {
+fn cell(t: &Theme, cell: Cell, keep_whole: bool) -> impl IntoElement {
     let is_dimmed = cell.label.is_empty();
     let is_danger = cell.warning.is_some();
     let key = cell.key.clone();
@@ -352,8 +361,8 @@ fn cell(t: &Theme, cell: Cell) -> impl IntoElement {
         .role(Role::Label)
         .aria_label(spoken)
         .test_support()
-        .flex_initial()
-        .min_w_0()
+        .when(keep_whole, |pill| pill.flex_none().max_w_full())
+        .when(!keep_whole, |pill| pill.flex_initial().min_w_0())
         .gap(t.spacing.sm)
         .pl(t.spacing.xxs)
         .pr(t.spacing.sm)
@@ -447,22 +456,31 @@ impl RenderOnce for FKeyBar {
             labels: self.layers.map(|layers| layers.labels),
             warning: self.warning,
         };
+        let is_wrapped = self.wrap;
+        let has_sides = self.left.is_some() || self.right.is_some() || self.pill_width.is_some();
         let cells = self
             .keys
             .into_iter()
             .enumerate()
-            .map(|(index, (key, label))| cell(t, frame.cell(index, key, label)));
+            .map(|(index, (key, label))| cell(t, frame.cell(index, key, label), is_wrapped));
         let group = div()
             .flex()
-            .flex_shrink(1.)
             .min_w_0()
             .items_center()
             .gap(t.spacing.xs)
+            .when(is_wrapped, |group| {
+                group
+                    .flex_wrap()
+                    .justify_center()
+                    .when(!has_sides, Styled::w_full)
+                    .when(has_sides, |group| group.flex_shrink(1.))
+            })
+            .when(!is_wrapped, |group| group.flex_shrink(1.))
             .when(is_layered, |group| {
                 group.children(modifier_pills(t, held, &self.pins))
             })
             .children(cells);
-        div()
+        let bar = div()
             .id(self.id)
             .role(Role::Group)
             .aria_label("Function keys")
@@ -471,13 +489,20 @@ impl RenderOnce for FKeyBar {
             .flex_none()
             .items_center()
             .overflow_hidden()
-            .h(t.spacing.fkey_height)
+            .when(is_wrapped, |bar| {
+                bar.min_h(t.spacing.fkey_height).py(t.spacing.xs)
+            })
+            .when(!is_wrapped, |bar| bar.h(t.spacing.fkey_height))
             .px(t.spacing.md)
             .text_size(t.typography.body)
-            .text_color(t.colors.text)
-            .child(side_slot("fkey-slot-left", self.left, None))
-            .child(group)
-            .child(side_slot("fkey-slot-right", self.right, self.pill_width))
+            .text_color(t.colors.text);
+        if is_wrapped && !has_sides {
+            bar.child(group)
+        } else {
+            bar.child(side_slot("fkey-slot-left", self.left, None))
+                .child(group)
+                .child(side_slot("fkey-slot-right", self.right, self.pill_width))
+        }
     }
 }
 

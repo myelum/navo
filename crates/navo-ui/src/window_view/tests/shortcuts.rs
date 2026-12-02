@@ -743,3 +743,37 @@ fn conflict_shows_inline_and_inspector_banners_and_inspector_resolves(cx: &mut T
     assert!(!rig.shows(cx, "shortcuts-prompt"));
     assert!(!rig.shows(cx, "shortcuts-inspector-conflict"));
 }
+
+#[gpui_kit::test]
+fn conflict_inspector_keeps_clear_and_reset_visible_inside_the_frame(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.open_page(cx);
+    rig.record_on(cx, "files.sort_by_size", "ctrl-f5");
+    assert!(rig.shows(cx, "shortcuts-inspector-conflict"));
+
+    let target = rig.active_window(cx);
+    for height in [580., 460.] {
+        VisualTestContext::from_window(target, cx)
+            .simulate_resize(gpui_kit::size(gpui_kit::px(1040.), gpui_kit::px(height)));
+        cx.update_window(target, |_, window, cx| {
+            window.render_frame(cx);
+            let frame = window.find("shortcuts-inspector").bounds();
+            for id in [
+                "shortcuts-inspector-record",
+                "shortcuts-inspector-clear",
+                "shortcuts-inspector-reset",
+            ] {
+                let btn = window.find(id).bounds();
+                assert!(
+                    btn.top() >= frame.top() && btn.bottom() <= frame.bottom(),
+                    "height={height} {id}: {btn:?} clipped by {frame:?}"
+                );
+                assert!(
+                    btn.left() >= frame.left() && btn.right() <= frame.right(),
+                    "height={height} {id}: {btn:?} clipped horizontally by {frame:?}"
+                );
+            }
+        })
+        .expect("window");
+    }
+}

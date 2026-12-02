@@ -17,6 +17,8 @@ use crate::window_view::NavoWindow;
 
 const MINI_HEIGHT: f32 = 22.;
 const SIZE_LABEL: &str = "Total size";
+const COUNT_CARD_MIN: f32 = 96.;
+const DATE_CARD_MIN: f32 = 148.;
 
 pub(super) struct StatsLook {
     pub is_row: bool,
@@ -120,8 +122,10 @@ fn live_marks(t: &Theme, scan: &Scan) -> Option<Div> {
     });
     let line = div()
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(t.spacing.md)
+        .gap_x(t.spacing.md)
+        .gap_y(t.spacing.xxs)
         .min_h(px(MINI_HEIGHT))
         .text_size(t.typography.small)
         .text_color(t.colors.muted)
@@ -250,18 +254,33 @@ impl NavoWindow {
         let files = card(t, "Files", format::bytes(totals.files)).child(sub(t, level.to_owned()));
         let folders = card(t, "Folders", format::bytes(totals.folders)).child(sub(t, folders_sub));
         let changed = Self::changed_card(folder, profile, is_done, t);
-        let rest = [files, folders, changed].map(|card| card.flex_1().flex_basis(px(0.)));
-        let row = div().flex().gap(t.spacing.md);
         if is_row {
-            row.child(size.flex_grow(1.6).flex_basis(px(0.)).min_w_0())
-                .children(rest)
+            div()
+                .flex()
+                .gap(t.spacing.md)
+                .child(size.flex_grow(1.6).flex_basis(px(0.)).min_w_0())
+                .child(files.flex_1().flex_basis(px(0.)))
+                .child(folders.flex_1().flex_basis(px(0.)))
+                .child(changed.flex_1().flex_basis(px(0.)))
         } else {
+            let rest = div()
+                .flex()
+                .flex_wrap()
+                .gap(t.spacing.md)
+                .child(files.flex_1().min_w(px(COUNT_CARD_MIN)))
+                .child(folders.flex_1().min_w(px(COUNT_CARD_MIN)))
+                .child(
+                    changed
+                        .flex_grow(1.4)
+                        .flex_shrink(1.)
+                        .min_w(px(DATE_CARD_MIN)),
+                );
             div()
                 .flex()
                 .flex_col()
                 .gap(t.spacing.md)
                 .child(size)
-                .child(row.children(rest))
+                .child(rest)
         }
     }
 
@@ -270,7 +289,7 @@ impl NavoWindow {
         profile: Option<&FolderProfile>,
         is_done: bool,
         t: &Theme,
-    ) -> Div {
+    ) -> ObservedElement<Stateful<Div>> {
         let newest = profile.and_then(|profile| profile.newest_ms);
         let (moment, source) = match (newest, is_done) {
             (Some(newest), true) => (Some(newest), "newest file"),
@@ -283,7 +302,10 @@ impl NavoWindow {
         } else {
             format!("{time} · {source}")
         };
-        card(t, "Last change", day.to_owned()).child(sub(t, detail))
+        card(t, "Last change", day.to_owned())
+            .id("preview-last-change")
+            .test_support()
+            .child(sub(t, detail))
     }
 }
 

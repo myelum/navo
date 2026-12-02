@@ -592,6 +592,59 @@ fn down_in_a_long_drawer_keeps_the_selected_row_in_view(cx: &mut TestAppContext)
     assert!(row.top() >= drawer.top(), "{row:?} {drawer:?}");
 }
 
+#[gpui_kit::test]
+fn long_failure_detail_keeps_secondary_chip_whole_and_clear_of_all_at_1040(
+    cx: &mut TestAppContext,
+) {
+    let make_items = |cx: &mut TestAppContext, view: &Entity<NavoWindow>| {
+        add(
+            cx,
+            view,
+            Fake {
+                kind: OpKind::Rename,
+                status: JobStatus::Done,
+                ..running(1, 0)
+            },
+        );
+        add(
+            cx,
+            view,
+            Fake {
+                kind: OpKind::Recycle,
+                status: JobStatus::Failed(
+                    "Something went wrong with \"C:\\navo-test\\qa-edge\\locked.txt\".".to_owned(),
+                ),
+                ..running(2, 0)
+            },
+        );
+        advance(cx, Duration::from_secs(1));
+    };
+
+    let (wide_window, wide_view) = open_wide(cx, 2560.);
+    make_items(cx, &wide_view);
+    let natural_chip = bounds(cx, wide_window, ("activity-chip", 1u64)).expect("natural chip");
+
+    let (window, view) = open_wide(cx, 1040.);
+    make_items(cx, &view);
+    let band = bounds(cx, window, "activity-band").expect("band");
+    let show = bounds(cx, window, ("activity-show", 2u64)).expect("show");
+    let dismiss = bounds(cx, window, ("activity-dismiss", 2u64)).expect("dismiss");
+    let chip = bounds(cx, window, ("activity-chip", 1u64)).expect("chip");
+    let all = bounds(cx, window, "activity-all").expect("all");
+
+    assert_eq!(
+        chip.size.width, natural_chip.size.width,
+        "secondary Rename chip must stay whole at 1040 px: {chip:?} vs {natural_chip:?}"
+    );
+    assert!(show.right() < dismiss.left(), "{show:?} {dismiss:?}");
+    assert!(dismiss.right() < chip.left(), "{dismiss:?} {chip:?}");
+    assert!(
+        chip.right() < all.left(),
+        "secondary chip must leave a clear gap before All: {chip:?} {all:?}"
+    );
+    assert!(all.right() <= band.right(), "{all:?} {band:?}");
+}
+
 #[derive(Default)]
 struct IndexStatus {
     value: Mutex<Option<Indexing>>,

@@ -22,7 +22,7 @@ struct BodyLook {
     frame: SheetFrame,
     is_browsing: bool,
 }
-const ROW_STATS: f32 = 500.;
+const ROW_STATS: f32 = 720.;
 const SUMMARY_SHARE: f32 = 0.42;
 
 fn note(t: &Theme, id: &'static str, text: SharedString) -> impl IntoElement + use<> {

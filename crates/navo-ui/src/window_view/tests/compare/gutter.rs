@@ -230,3 +230,65 @@ fn the_left_side_row_carries_the_gutter_label_and_the_right_side_row_does_not(
         "the pane that shows the right side carries no gutter label"
     );
 }
+
+#[gpui_kit::test]
+fn left_pane_status_labels_stay_untruncated_at_1040_px(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.press(cx, "ctrl-shift-d");
+    rig.send_statuses(
+        cx,
+        &[
+            ("diff.txt", RowStatus::Different),
+            ("only_a.txt", RowStatus::OnlyLeft),
+            ("only_b.txt", RowStatus::OnlyRight),
+        ],
+    );
+    let (diff_wide, only_wide) = {
+        gpui_kit::VisualTestContext::from_window(rig.window, cx)
+            .simulate_resize(gpui_kit::size(gpui_kit::px(2560.), gpui_kit::px(610.)));
+        frames(cx, rig.window);
+        let left = side_bounds(cx, rig.window, &tr("compare-list-left"));
+        cx.update_window(rig.window, |_, window, _| {
+            let in_left = |index: usize| {
+                window
+                    .find_all(("compare-status", index))
+                    .into_iter()
+                    .map(|cell| cell.bounds())
+                    .find(|cell| inside(*cell, left))
+                    .expect("left status cell")
+            };
+            (in_left(0), in_left(1))
+        })
+        .expect("window")
+    };
+    gpui_kit::VisualTestContext::from_window(rig.window, cx)
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1040.), gpui_kit::px(610.)));
+    frames(cx, rig.window);
+    let left = side_bounds(cx, rig.window, &tr("compare-list-left"));
+    let (diff_narrow, only_narrow, gutter_0) = cx
+        .update_window(rig.window, |_, window, _| {
+            let in_left = |index: usize| {
+                window
+                    .find_all(("compare-status", index))
+                    .into_iter()
+                    .map(|cell| cell.bounds())
+                    .find(|cell| inside(*cell, left))
+                    .expect("left status cell")
+            };
+            let gutter_0 = window.find(("gutter", 0usize)).bounds();
+            (in_left(0), in_left(1), gutter_0)
+        })
+        .expect("window");
+    assert_eq!(
+        diff_narrow.size.width, diff_wide.size.width,
+        "left-pane 'different' must not truncate at 1040 px: {diff_narrow:?} vs {diff_wide:?}"
+    );
+    assert_eq!(
+        only_narrow.size.width, only_wide.size.width,
+        "left-pane 'only left' must not truncate at 1040 px: {only_narrow:?} vs {only_wide:?}"
+    );
+    assert!(
+        diff_narrow.right() < gutter_0.left(),
+        "status must clear the centre gutter: {diff_narrow:?} vs {gutter_0:?}"
+    );
+}

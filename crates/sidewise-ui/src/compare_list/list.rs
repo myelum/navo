@@ -145,8 +145,10 @@ impl Rows {
         let look = RowLook {
             theme: t,
             row,
+            index,
             is_selected: self.selected == Some(index),
             is_active: self.is_active,
+            has_gutter: self.gutter.is_some(),
         };
         let on_event = self.on_event.clone();
         let path = row.path.clone();

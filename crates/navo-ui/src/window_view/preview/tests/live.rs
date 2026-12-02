@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{AppContext as _, TestAppContext};
 use navo_fs::{FakeFs, FakeOp, ProfileState};
 
 use super::{Rig, open_fake};
@@ -107,4 +108,32 @@ fn moving_to_another_row_stops_the_watch(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(fs.watchers("home/proj"), 0);
+}
+
+#[gpui_kit::test]
+fn folder_quick_view_stats_stack_and_stay_readable_at_1040_px(cx: &mut TestAppContext) {
+    let (rig, _fs) = opened_live(cx);
+    gpui_kit::VisualTestContext::from_window(rig.window, cx)
+        .simulate_resize(gpui_kit::size(gpui_kit::px(1040.), gpui_kit::px(610.)));
+    rig.rest(cx);
+    cx.update_window(rig.window, |_, window, cx| {
+        window.render_frame(cx);
+        let total = window.find("preview-total").bounds();
+        let counted = window.find("preview-counted").bounds();
+        let live = window.find("preview-live").bounds();
+        let changed = window.find("preview-last-change").bounds();
+        assert!(
+            changed.top() >= total.bottom(),
+            "at 1040 px (~510 px sheet), Total size stacks above the other stat cards: total={total:?} changed={changed:?}"
+        );
+        assert!(
+            counted.right() <= live.left() && live.right() <= total.right(),
+            "Counted at + Live fit cleanly inside Total size: counted={counted:?} live={live:?} total={total:?}"
+        );
+        assert!(
+            changed.size.width >= gpui_kit::px(148.),
+            "Last change card keeps enough width for dates and timestamps: {changed:?}"
+        );
+    })
+    .expect("window");
 }
