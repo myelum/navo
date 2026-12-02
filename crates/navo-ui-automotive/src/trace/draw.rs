@@ -1,14 +1,14 @@
 use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::{ClickEvent, Role, Stateful, WeakEntity};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::primitives::VirtualList;
+use navo_ui::tokens::{self, Theme};
+use navo_ui::viewer_sdk::rich_header::{HeaderParts, header};
 
 use super::keys::CONTEXT;
 use super::text::{Check, Tone, column_titles, row, status, trace_label};
 use super::{Focus, TraceView};
-use crate::format;
-use crate::prelude::*;
-use crate::primitives::VirtualList;
-use crate::tokens::{self, Theme};
-use crate::window_view::viewer::rich_header::{HeaderParts, header};
 
 fn mono(t: &Theme) -> Div {
     div()

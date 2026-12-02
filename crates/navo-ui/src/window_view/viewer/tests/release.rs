@@ -11,16 +11,10 @@ use crate::window_view::tests::held::{
 use crate::window_view::tests::{press, settle};
 use crate::window_view::viewer::{Kinds, VIEWER_DOCUMENTS};
 
-const ASC: &[u8] = b"date Mon Oct 27 10:00:00.000 am 2026\nbase hex  timestamps absolute\n   0.010000 1  123             Rx   d 2 01 02\n";
-
 type Rig = (AnyWindowHandle, Entity<NavoWindow>, Disk);
 
 fn every_kind() -> Vec<(&'static str, Vec<u8>)> {
-    let mut files = samples();
-    files.extend([
-        ("bus.asc", ASC.to_vec()),
-    ]);
-    files
+    samples()
 }
 
 fn rig(cx: &mut TestAppContext, files: &[(&str, Vec<u8>)]) -> Rig {
@@ -96,7 +90,6 @@ fn every_kind_closed_in_the_viewer_holds_no_view_file_or_gpu_image(cx: &mut Test
         "table",
         "tree",
         "image",
-        "can-trace",
     ];
     assert_eq!(shown_kinds, expected);
 }

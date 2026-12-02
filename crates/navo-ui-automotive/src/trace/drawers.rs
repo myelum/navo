@@ -1,14 +1,14 @@
 use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::{ClickEvent, Role, Stateful, WeakEntity};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::primitives::VirtualList;
+use navo_ui::side_sheet::{SheetFrame, Side, SideSheet};
+use navo_ui::tokens::{self, Theme};
 
 use super::inspect::inspector_body;
 use super::text::{span, stat_name};
 use super::{Focus, TraceView};
-use crate::format;
-use crate::prelude::*;
-use crate::primitives::VirtualList;
-use crate::side_sheet::{SheetFrame, Side, SideSheet};
-use crate::tokens::{self, Theme};
 
 const NAVIGATOR_WIDTH: f32 = 360.;
 const INSPECTOR_WIDTH: f32 = 380.;

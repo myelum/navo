@@ -261,3 +261,92 @@ fn rich_then_custom_in_the_menu_keeps_every_automotive_part_shown(cx: &mut TestA
         ]
     );
 }
+
+fn trace_rig(cx: &mut TestAppContext) -> Rig {
+    let rig = rig(cx, ("a.asc", "b.asc"), super::can_trace::LOG.as_bytes());
+    rig.settle(cx);
+    rig.settle(cx);
+    rig
+}
+
+fn click(rig: &Rig, cx: &mut TestAppContext, id: (&'static str, usize)) {
+    cx.update_window(rig.window, |_, window, cx| window.click(id, cx))
+        .expect("window");
+    rig.settle(cx);
+}
+
+fn choose_rich(rig: &Rig, cx: &mut TestAppContext) {
+    rig.press(cx, "alt-v");
+    run_item(cx, rig.window, "Rich");
+    press_key(cx, rig.window, "escape");
+    press_key(cx, rig.window, "escape");
+    rig.settle(cx);
+    assert!(rig.menu_labels(cx).is_empty());
+    assert!(viewer_open(cx, &rig.view));
+}
+
+fn bottom_keys(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    (0usize..16)
+        .filter_map(|index| {
+            cx.update_window(window, |_, window, _| {
+                window
+                    .try_find(("fkey", index))
+                    .and_then(|found| found.label().map(str::to_owned))
+            })
+            .ok()
+            .flatten()
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn alt_v_opens_the_view_menu_in_the_can_trace_view(cx: &mut TestAppContext) {
+    let rig = trace_rig(cx);
+    rig.press(cx, "alt-v");
+    assert_eq!(
+        rig.menu_labels(cx),
+        [
+            "Simple",
+            "Rich",
+            "Custom",
+            "-",
+            "Open the inspector",
+            "-",
+            "Keep as default",
+            "Reset to defaults",
+        ]
+    );
+    run_item(cx, rig.window, "Open the inspector");
+    press_key(cx, rig.window, "escape");
+    run_item(cx, rig.window, "Keep as default");
+    rig.settle(cx);
+    assert_eq!(
+        rig.saved(),
+        [
+            Change {
+                field: Field::AutomotivePreset,
+                value: Value::Pick(2),
+            },
+            Change {
+                field: Field::AutomotiveInspector,
+                value: Value::Flag(true),
+            },
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn the_inspector_opens_by_itself_in_rich_when_a_trace_frame_is_picked(cx: &mut TestAppContext) {
+    let rig = trace_rig(cx);
+    click(&rig, cx, ("trace-row", 1));
+    assert!(!visible(cx, rig.window, "trace-inspector"));
+    choose_rich(&rig, cx);
+    click(&rig, cx, ("trace-row", 2));
+    assert!(visible(cx, rig.window, "trace-inspector"));
+}
+
+#[gpui_kit::test]
+fn the_trace_bar_lists_the_view_key(cx: &mut TestAppContext) {
+    let trace = trace_rig(cx);
+    assert!(bottom_keys(cx, trace.window).contains(&"Alt+V View".to_owned()));
+}

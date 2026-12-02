@@ -1,8 +1,8 @@
 use navo_automotive::{Base, IdStat};
+use navo_ui::prelude::*;
 
 use super::text::matches;
 use super::{Filter, TraceView};
-use crate::prelude::*;
 
 #[derive(Default)]
 pub(super) struct Nav {

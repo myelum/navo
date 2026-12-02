@@ -1,3 +1,5 @@
+//! CAN bus trace viewer for Vector ASC, PEAK TRC, and Vector BLF files.
+
 mod draw;
 mod drawers;
 mod follow;
@@ -15,18 +17,17 @@ use std::ops::Range;
 
 use gpui_kit::{AnyView, FocusHandle};
 use navo_automotive::{Entry, Trace, sniff_blf};
+use navo_ui::prelude::*;
+use navo_ui::primitives::ListScroll;
+use navo_ui::settings::Values;
+use navo_ui::side_sheet::SheetState;
+use navo_ui::viewer_sdk::background::Job;
+use navo_ui::viewer_sdk::parts::{AUTOMOTIVE_TABLE, PartSet};
+use navo_ui::window_view::{BodyAct, BodyKeys, Host, ViewerBody};
 
-pub(super) use keys::bind_keys;
+pub(crate) use keys::bind_keys;
 
-use super::background::Job;
-use super::body::{BodyAct, BodyKeys, Host, ViewerBody};
-use super::parts::{AUTOMOTIVE_TABLE, PartSet};
-use crate::prelude::*;
-use crate::primitives::ListScroll;
-use crate::settings::Values;
-use crate::side_sheet::SheetState;
-
-pub(in crate::window_view::viewer) struct TraceFile {
+pub(crate) struct TraceFile {
     pub len: u64,
     pub head: Vec<u8>,
 }
@@ -60,7 +61,7 @@ enum Focus {
     Navigator,
 }
 
-pub(in crate::window_view::viewer) struct TraceView {
+pub(crate) struct TraceView {
     title: SharedString,
     len: u64,
     host: Host,
@@ -172,10 +173,10 @@ impl TraceView {
     }
 }
 
-pub(in crate::window_view::viewer) struct TraceBody(pub Entity<TraceView>);
+pub(crate) struct TraceBody(pub Entity<TraceView>);
 
 impl TraceBody {
-    pub(in crate::window_view::viewer) fn new(file: &TraceFile, host: Host, cx: &mut App) -> Self {
+    pub(crate) fn new(file: &TraceFile, host: Host, cx: &mut App) -> Self {
         Self(cx.new(|cx| TraceView::new(file, host, cx)))
     }
 }

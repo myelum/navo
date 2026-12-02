@@ -6,3 +6,4 @@ pub mod map;
 pub mod mdf;
 pub mod memory;
 pub mod toggles;
+pub mod trace;

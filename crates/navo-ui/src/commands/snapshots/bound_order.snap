@@ -368,15 +368,6 @@ space.next_item | right | SpaceTreemap
 space.next_item | down | SpaceTreemap
 space.pick_group | enter | SpaceTreemap
 space.zoom_out | backspace | SpaceTreemap
-[can_trace]
-trace.filter_by_id | enter | CanTrace
-trace.sort_ids | alt-s | CanTrace
-trace.type_one | 1 | CanTrace
-trace.type_three | 3 | CanTrace
-trace.type_five | 5 | CanTrace
-trace.type_n | n | CanTrace
-trace.type_p | p | CanTrace
-trace.filter_backspace | backspace | CanTrace
 [viewer_pdf]
 pdf.fit | ctrl-0 | Pdf
 pdf.actual_size | ctrl-1 | Pdf

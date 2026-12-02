@@ -1,13 +1,18 @@
-use navo_automotive::{Evidence, TRACE_EXTENSIONS, sniff_blf, sniff_trace};
+//! Viewer kind for CAN trace files (`TraceKind`).
 
-use super::{Load, Loaded, Slot, Sniff, ViewerKind, named, toggles};
-use crate::prelude::*;
-use crate::window_view::viewer::body::{Attach, ViewerBody};
-use crate::window_view::viewer::trace::{TraceBody, TraceFile};
+use navo_automotive::{Evidence, TRACE_EXTENSIONS, sniff_blf, sniff_trace};
+use navo_ui::commands::CommandSpec;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::named;
+use navo_ui::window_view::{Attach, Load, Loaded, Slot, Sniff, ViewerBody, ViewerKind};
+
+use super::toggles;
+use crate::trace::{TraceBody, TraceFile};
 
 const CAN_TRACE: u8 = 70;
 
-pub(super) struct TraceKind;
+/// Viewer kind for Vector ASC, PEAK TRC, and Vector BLF CAN traces.
+pub struct TraceKind;
 
 fn is_trace(sniff: &Sniff<'_>) -> bool {
     if sniff_blf(sniff.head) {
@@ -63,7 +68,11 @@ impl ViewerKind for TraceKind {
         Ok(Box::new(TraceBody::new(&file, attach.host, cx)))
     }
 
-    fn commands(&self) -> &'static [crate::commands::CommandSpec] {
+    fn commands(&self) -> &'static [CommandSpec] {
         toggles::INSPECTOR_ONLY
+    }
+
+    fn bind_keys(&self, cx: &mut App) {
+        crate::trace::bind_keys(cx);
     }
 }

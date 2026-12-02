@@ -1,11 +1,11 @@
 use gpui_kit::{KeyDownEvent, Stateful};
-
-use super::{Drawer, Focus, TraceView};
-use crate::file_list::typed_char;
-use crate::prelude::*;
-use crate::window_view::viewer::{
+use navo_ui::file_list::typed_char;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::actions::{
     Back, GoEnd, GoStart, LeftDrawer, PageDown, PageUp, RightDrawer, RowDown, RowUp,
 };
+
+use super::{Drawer, Focus, TraceView};
 
 pub(super) const CONTEXT: &str = "CanTrace";
 
@@ -16,8 +16,8 @@ gpui_kit::actions!(
     ]
 );
 
-pub(in crate::window_view::viewer) fn bind_keys(cx: &mut App) {
-    crate::commands::bind_namespace(cx, "can_trace");
+pub(crate) fn bind_keys(cx: &mut App) {
+    navo_ui::commands::bind_namespace(cx, "can_trace");
 }
 
 fn step(at: u64, by: i64, len: u64) -> u64 {

@@ -32,7 +32,6 @@ mod status_line;
 mod swap;
 mod syntax;
 mod table;
-mod trace;
 mod tree;
 mod view;
 pub(in crate::window_view) mod view_menu;

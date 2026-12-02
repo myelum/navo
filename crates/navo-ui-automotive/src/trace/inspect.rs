@@ -1,12 +1,12 @@
 use gpui_kit::Stateful;
 use gpui_kit::base::TestSupportExt;
 use navo_automotive::{Body, Entry, Frame, FrameKind};
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::tokens::Theme;
 
 use super::text::{binary, direction, kind, period, span, time};
 use super::{Inspected, TraceView};
-use crate::format;
-use crate::prelude::*;
-use crate::tokens::Theme;
 
 fn caption(t: &Theme, text: &'static str) -> Div {
     div()

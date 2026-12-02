@@ -379,13 +379,6 @@ fn listed(kind: &dyn ViewerKind) -> Vec<&'static str> {
 }
 
 #[test]
-fn a_table_or_outline_viewer_owns_the_inspector_toggle_only() {
-    for kind in [&super::trace::TraceKind as &dyn ViewerKind] {
-        assert_eq!(listed(kind), ["view.opens_inspector"]);
-    }
-}
-
-#[test]
 fn a_plain_text_or_hex_viewer_owns_no_view_toggles() {
     assert_eq!(listed(&super::text::Text), Vec::<&str>::new());
     assert_eq!(listed(&super::hex::Hex), Vec::<&str>::new());

@@ -7,9 +7,10 @@ use navo_ui::window_view::{Kinds, ViewerKind};
 use crate::kinds::description::{A2lKind, DbcKind};
 use crate::kinds::mdf::MdfKind;
 use crate::kinds::memory::MemoryKind;
+use crate::kinds::trace::TraceKind;
 use crate::{bind_keys, register};
 
-const BCDE_NAMESPACES: &[&str] = &["memory_image"];
+const BCDE_NAMESPACES: &[&str] = &["can_trace", "memory_image"];
 
 fn in_bcde(action: &str) -> bool {
     action
@@ -36,7 +37,7 @@ fn a_memory_image_owns_the_inspector_strip_charts_and_row_bars() {
 
 #[test]
 fn table_and_outline_kinds_own_the_inspector_toggle_only() {
-    for kind in [&MdfKind as &dyn ViewerKind, &DbcKind, &A2lKind] {
+    for kind in [&MdfKind as &dyn ViewerKind, &TraceKind, &DbcKind, &A2lKind] {
         assert_eq!(listed(kind), ["view.opens_inspector"]);
     }
 }

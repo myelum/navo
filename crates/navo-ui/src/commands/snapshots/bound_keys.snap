@@ -561,14 +561,6 @@ terminal.previous_command | ctrl-up | Terminal
 terminal.previous_session | ctrl-shift-tab | Terminal
 terminal.sync | ctrl-shift-h | global
 terminal.toggle | ctrl-` | global
-trace.filter_backspace | backspace | CanTrace
-trace.filter_by_id | enter | CanTrace
-trace.sort_ids | alt-s | CanTrace
-trace.type_five | 5 | CanTrace
-trace.type_n | n | CanTrace
-trace.type_one | 1 | CanTrace
-trace.type_p | p | CanTrace
-trace.type_three | 3 | CanTrace
 tree.collapse_all | ctrl-shift-left | Tree
 tree.collapse_all_or_type | - | Tree
 tree.collapse_branch | alt-left | Tree

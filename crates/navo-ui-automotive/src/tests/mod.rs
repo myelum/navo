@@ -1,5 +1,7 @@
 //! Integration and command-parity test harness for `navo-ui-automotive`.
 
+mod can_trace;
+mod can_trace_blf;
 mod commands;
 mod commands_bcde;
 mod elf_rich;

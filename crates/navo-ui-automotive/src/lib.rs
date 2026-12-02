@@ -12,6 +12,7 @@ pub mod kinds;
 mod map;
 mod mdf;
 mod memory;
+mod trace;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ pub fn register(kinds: Kinds, enabled: bool) -> Kinds {
         .with(kinds::mdf::MdfKind)
         .with(kinds::description::DbcKind)
         .with(kinds::description::A2lKind)
+        .with(kinds::trace::TraceKind)
 }
 
 /// Binds the automotive viewer action namespaces for standalone widget tests and `navo-ui-gallery`.
@@ -42,4 +44,5 @@ pub fn bind_keys(cx: &mut App) {
     memory::bind_keys(cx);
     elf::bind_keys(cx);
     map::bind_keys(cx);
+    trace::bind_keys(cx);
 }

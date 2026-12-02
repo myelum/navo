@@ -3,11 +3,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use navo_automotive::{Entry, IndexError, Trace, Watch, index_blf};
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, Ranged, Throttle, ranged, spawn_job};
+use navo_ui::window_view::Host;
 
 use super::{Fetched, Inspected, TraceView};
-use crate::prelude::*;
-use crate::window_view::viewer::background::{Job, Ranged, Throttle, ranged, spawn_job};
-use crate::window_view::viewer::body::Host;
 
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 const BLF_BUFFER: usize = 256 * 1024;

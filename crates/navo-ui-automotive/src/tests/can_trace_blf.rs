@@ -1,9 +1,8 @@
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use navo_ui::test_support::{Setup, label, press, redraw, settle, text_of, viewer_open, visible};
+use navo_ui::window_view::NavoWindow;
 
-use super::structured::open_named;
-use super::{Setup, has_editor, label, redraw, text_of, visible};
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle};
+use super::helpers_bcde::open_named;
 
 const CAN_MESSAGE: u32 = 1;
 const LOG_CONTAINER: u32 = 10;
@@ -65,7 +64,7 @@ fn open(
     name: &str,
     bytes: Vec<u8>,
 ) -> (AnyWindowHandle, Entity<NavoWindow>) {
-    let (window, view, _) = open_named(cx, name, Setup::new(bytes));
+    let (window, view) = open_named(cx, name, Setup::new(bytes));
     for _ in 0..3 {
         settle(cx, &view);
         redraw(cx, window);
@@ -75,9 +74,9 @@ fn open(
 
 #[gpui_kit::test]
 fn a_blf_opens_in_the_trace_view_whatever_its_extension(cx: &mut TestAppContext) {
-    let (window, view) = open(cx, "capture.dat", blf());
+    let (window, _) = open(cx, "capture.dat", blf());
     assert_eq!(text_of(cx, window, "viewer-mode"), "Vector BLF");
-    assert!(!has_editor(cx, &view));
+    assert!(visible(cx, window, "trace-status"));
 }
 
 #[gpui_kit::test]
@@ -109,7 +108,8 @@ fn follow_is_unavailable_for_a_blf(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_text_file_starting_with_logging_is_not_a_trace(cx: &mut TestAppContext) {
     let (window, view) = open(cx, "notes.log", b"LOGGING started\nall fine\n".to_vec());
-    assert!(has_editor(cx, &view));
+    assert!(viewer_open(cx, &view));
+    assert!(visible(cx, window, "viewer-title"));
     assert!(!visible(cx, window, "trace-status"));
     assert_eq!(text_of(cx, window, "viewer-mode"), "");
 }

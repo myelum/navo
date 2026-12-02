@@ -7,7 +7,6 @@ mod pdf;
 mod table;
 mod text;
 mod toggles;
-mod trace;
 mod tree;
 
 use super::syntax::LanguageChoice;
@@ -179,7 +178,6 @@ impl Kinds {
             Arc::new(markdown::MarkdownKind),
             Arc::new(archive::Archive),
             Arc::new(font::Font),
-            Arc::new(trace::TraceKind),
             Arc::new(pdf::Pdf),
         ])
     }

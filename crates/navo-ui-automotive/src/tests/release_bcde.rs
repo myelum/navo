@@ -17,9 +17,11 @@ use super::helpers_bcde::rest;
 use crate::kinds::description::{A2lKind, DbcKind};
 use crate::kinds::mdf::MdfKind;
 use crate::kinds::memory::MemoryKind;
+use crate::kinds::trace::TraceKind;
 use crate::mdf::tests::DEMO as MDF;
 use crate::register;
 
+const ASC: &[u8] = b"date Mon Oct 27 10:00:00.000 am 2026\nbase hex  timestamps absolute\n   0.010000 1  123             Rx   d 2 01 02\n";
 const INTEL_HEX: &[u8] = b":0400000001020304F2\n:00000001FF\n";
 const DBC: &[u8] = b"BO_ 42 Frame: 8 Sender\n SG_ Speed : 0|8@1+ (1,0) [0|255] \"rpm\" Receiver\n";
 const A2L: &[u8] = br#"ASAP2_VERSION 1 71
@@ -133,7 +135,7 @@ fn assert_kind_releases(
 
     let open = Arc::new(AtomicUsize::new(0));
     let hooks = tracked_hooks(bytes.to_vec(), &open);
-    let location = Location::new(&format!("/home/{name}")).expect("location");
+    let location = Location::new(format!("/home/{name}")).expect("location");
     let cancel = AtomicBool::new(false);
     let loaded = kind
         .load(Load::new(&hooks, &location, &sniff, &cancel))
@@ -200,6 +202,7 @@ fn assert_kind_releases(
 #[gpui_kit::test]
 fn bcde_kinds_closed_in_the_viewer_hold_no_view_file_or_gpu_image(cx: &mut TestAppContext) {
     assert_kind_releases(cx, &MemoryKind, "app.hex", INTEL_HEX, "memory-status");
+    assert_kind_releases(cx, &TraceKind, "bus.asc", ASC, "trace-status");
     assert_kind_releases(cx, &MdfKind, "chips.mdf", MDF.as_bytes(), "mdf-status");
     assert_kind_releases(cx, &A2lKind, "sample.a2l", A2L, "description-outline");
     assert_kind_releases(cx, &DbcKind, "sample.dbc", DBC, "description-outline");

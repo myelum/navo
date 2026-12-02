@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
-
-use super::structured::{fake_with, open_named};
-use super::{
-    Log, Setup, has_editor, hooks, kind, label, press_only, redraw, text_of, visible, window_with,
+use navo_ui::test_support::{
+    Log, Setup, fake_with, hooks, label, press, press_only, redraw, settle, text_of, viewer_open,
+    visible, window_with,
 };
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle};
-use crate::window_view::viewer::{FileHooks, Head, Kinds, PagedKind};
+use navo_ui::window_view::{FileHooks, Head, Kinds, NavoWindow};
+
+use super::helpers_bcde::open_named;
+use crate::register;
 
 pub(super) const LOG: &str = "\
 date Mon Oct 19 09:41:07.000 am 2026
@@ -27,7 +27,7 @@ End TriggerBlock
 ";
 
 fn open(cx: &mut TestAppContext, name: &str, text: &str) -> (AnyWindowHandle, Entity<NavoWindow>) {
-    let (window, view, _) = open_named(cx, name, Setup::new(text.as_bytes().to_vec()));
+    let (window, view) = open_named(cx, name, Setup::new(text.as_bytes().to_vec()));
     settle_all(cx, window, &view);
     (window, view)
 }
@@ -76,8 +76,11 @@ fn an_asc_file_that_is_not_a_trace_opens_as_text(cx: &mut TestAppContext) {
     let armoured =
         "-----BEGIN PGP SIGNATURE-----\n\niQEzBAEBCAAdFiEE\n-----END PGP SIGNATURE-----\n";
     let (window, view) = open(cx, "release.asc", armoured);
-    assert!(has_editor(cx, &view));
-    assert!(!visible(cx, window, "can-trace"));
+    assert!(viewer_open(cx, &view));
+    assert!(visible(cx, window, "viewer-title"));
+    assert_eq!(text_of(cx, window, "viewer-mode"), "");
+    assert!(!visible(cx, window, "trace-status"));
+    assert!(!visible(cx, window, "paged-body"));
 }
 
 #[gpui_kit::test]
@@ -101,7 +104,7 @@ fn picking_an_id_filters_the_table_and_esc_closes_the_drawer_then_the_filter(
     assert!(text_of(cx, window, "trace-status").starts_with("ID 123"));
     keys(cx, window, &view, &["escape"]);
     assert!(text_of(cx, window, "trace-status").starts_with("5 frames"));
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
 }
 
 #[gpui_kit::test]
@@ -123,7 +126,7 @@ fn typing_in_the_navigator_filters_the_id_list(cx: &mut TestAppContext) {
         &["backspace", "backspace", "1", "2", "enter"],
     );
     assert!(text_of(cx, window, "trace-status").starts_with("ID 123 · ch 1: 3 frames"));
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
 }
 
 #[gpui_kit::test]
@@ -172,7 +175,7 @@ fn open_growing(
     let bytes = Arc::new(Mutex::new(first.as_bytes().to_vec()));
     let files = growing_hooks(first, &bytes);
     let fake = fake_with("live.asc", first.len() as u64);
-    let (window, view) = window_with(cx, fake, files, Kinds::builtin());
+    let (window, view) = window_with(cx, fake, files, register(Kinds::builtin(), true));
     press(cx, window, &view, "down");
     press_only(cx, window, "f3");
     settle_all(cx, window, &view);
@@ -288,7 +291,7 @@ fn a_row_read_that_fails_is_not_asked_again_on_every_frame(cx: &mut TestAppConte
         cx,
         fake_with("bus.asc", LOG.len() as u64),
         files,
-        Kinds::builtin(),
+        register(Kinds::builtin(), true),
     );
     press(cx, window, &view, "down");
     press_only(cx, window, "f3");
@@ -317,22 +320,30 @@ fn n_and_p_type_into_the_id_filter_instead_of_leaving_the_file(cx: &mut TestAppC
     let (window, view) = open(cx, "bus.asc", LOG);
     keys(cx, window, &view, &["ctrl-b", "n", "p"]);
     assert_eq!(text_of(cx, window, "trace-id-filter"), "filter: np");
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
 }
 
 #[gpui_kit::test]
 fn three_still_switches_to_hex_when_the_table_has_focus(cx: &mut TestAppContext) {
     let (window, view) = open(cx, "bus.asc", LOG);
     keys(cx, window, &view, &["3"]);
-    assert_eq!(kind(cx, &view), Some(PagedKind::Hex));
+    assert!(visible(cx, window, "paged-body"));
+    assert!(!visible(cx, window, "trace-status"));
+    assert!(
+        label(cx, window, ("paged-row", 0)).starts_with("00000000  "),
+        "{}",
+        label(cx, window, ("paged-row", 0))
+    );
 }
 
 #[gpui_kit::test]
 fn one_still_switches_to_text_when_the_table_has_focus(cx: &mut TestAppContext) {
     let (window, view) = open(cx, "bus.asc", LOG);
     keys(cx, window, &view, &["backspace", "1"]);
-    assert!(has_editor(cx, &view));
-    assert!(!visible(cx, window, "can-trace"));
+    assert!(viewer_open(cx, &view));
+    assert!(visible(cx, window, "viewer-title"));
+    assert!(!visible(cx, window, "trace-status"));
+    assert!(!visible(cx, window, "paged-body"));
 }
 
 #[gpui_kit::test]

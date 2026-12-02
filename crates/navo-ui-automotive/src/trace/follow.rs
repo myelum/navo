@@ -4,10 +4,10 @@ use std::time::Duration;
 use gpui_kit::{AsyncApp, Task, WeakEntity};
 use navo_automotive::{IndexError, Trace, Watch};
 use navo_l10n::tr;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Ranged, ranged, spawn_job};
 
 use super::TraceView;
-use crate::prelude::*;
-use crate::window_view::viewer::background::{Ranged, ranged, spawn_job};
 
 const POLL_EVERY: Duration = Duration::from_secs(1);
 pub(super) const PREFIX: usize = 64;

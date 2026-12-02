@@ -2,8 +2,7 @@ use navo_automotive::{
     Base, Body, CanId, Direction, Entry, Frame, FrameKind, IdStat, MAX_IDS, Trace, TraceFormat,
 };
 use navo_l10n::{t, tr};
-
-use crate::format;
+use navo_ui::format;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tone {

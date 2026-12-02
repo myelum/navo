@@ -1,7 +1,5 @@
 mod archive;
 mod at_line;
-mod can_trace;
-mod can_trace_blf;
 mod content;
 mod editor_cursors;
 mod editor_diagnostics;
