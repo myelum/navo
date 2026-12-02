@@ -2,6 +2,7 @@
 //! Secrets are zeroized on drop, redacted in `Debug`, and never logged.
 
 use std::fmt;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(windows)]
@@ -10,7 +11,7 @@ use std::time::Duration;
 use russh::client::Handle;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::agent::client::{AgentClient, AgentStream};
-use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, load_secret_key};
+use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, decode_secret_key};
 use zeroize::Zeroizing;
 
 use super::uri::SftpEndpoint;
@@ -166,23 +167,13 @@ pub fn resolve_username(endpoint: &SftpEndpoint, config: &AuthConfig) -> Result<
     current_os_username().ok_or(AuthError::MissingUser)
 }
 
-/// Loads a private key from `path`, enforcing Unix `0o077` mode checks and size caps.
+/// Loads a private key from `path`, enforcing regular-file checks, Unix `0o077` mode, and size caps.
 pub fn load_private_key(
     path: &Path,
     passphrase: Option<&Zeroizing<String>>,
 ) -> Result<PrivateKey, AuthError> {
-    let meta = std::fs::metadata(path).map_err(|err| AuthError::KeyReadFailed {
-        path: path.to_path_buf(),
-        detail: err.to_string(),
-    })?;
-    check_unix_key_mode(path, &meta)?;
-    if meta.len() > MAX_KEY_FILE_BYTES {
-        return Err(AuthError::KeyReadFailed {
-            path: path.to_path_buf(),
-            detail: format!("key exceeds {MAX_KEY_FILE_BYTES} bytes"),
-        });
-    }
-    load_secret_key(path, passphrase.map(|p| p.as_str())).map_err(|err| match err {
+    let text = read_bounded_key_text(path)?;
+    decode_secret_key(text.as_str(), passphrase.map(|p| p.as_str())).map_err(|err| match err {
         russh::keys::Error::KeyIsEncrypted => AuthError::KeyEncrypted {
             path: path.to_path_buf(),
         },
@@ -191,6 +182,46 @@ pub fn load_private_key(
             detail: other.to_string(),
         },
     })
+}
+
+fn read_bounded_key_text(path: &Path) -> Result<Zeroizing<String>, AuthError> {
+    let key_err = |detail: String| AuthError::KeyReadFailed {
+        path: path.to_path_buf(),
+        detail,
+    };
+    let file = open_key_file(path).map_err(|err| key_err(err.to_string()))?;
+    let meta = file.metadata().map_err(|err| key_err(err.to_string()))?;
+    if !meta.is_file() {
+        return Err(key_err("key path is not a regular file".to_owned()));
+    }
+    check_unix_key_mode(path, &meta)?;
+    if meta.len() > MAX_KEY_FILE_BYTES {
+        return Err(key_err(format!("key exceeds {MAX_KEY_FILE_BYTES} bytes")));
+    }
+    let mut raw = Zeroizing::new(Vec::new());
+    file.take(MAX_KEY_FILE_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|err| key_err(err.to_string()))?;
+    if raw.len() as u64 > MAX_KEY_FILE_BYTES {
+        return Err(key_err(format!("key exceeds {MAX_KEY_FILE_BYTES} bytes")));
+    }
+    let text =
+        String::from_utf8(std::mem::take(&mut *raw)).map_err(|err| key_err(err.to_string()))?;
+    Ok(Zeroizing::new(text))
+}
+
+#[cfg(target_os = "linux")]
+fn open_key_file(path: &Path) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed())
+        .open(path)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_key_file(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::open(path)
 }
 
 /// Authenticates an established SSH handle in strict order: agent -> key files -> password callback.

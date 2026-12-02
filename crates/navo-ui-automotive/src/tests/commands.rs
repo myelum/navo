@@ -3,10 +3,11 @@
 use gpui_kit::{App, TestAppContext};
 use navo_ui::commands::{GLOBAL, Keymap, all, for_action, is_within};
 use navo_ui::test_support::{
-    Log, Setup, fake_with, hooks, press, redraw, text_of, viewer_open, visible, window_with,
+    Log, Setup, fake_with, hooks, open_options, options_with, press, redraw, text_of, viewer_open,
+    visible, window_with,
 };
 use navo_ui::viewer_sdk::CONTEXT;
-use navo_ui::window_view::{Kinds, Sniff, ViewerKind};
+use navo_ui::window_view::{KeymapHooks, KeymapNews, Kinds, Sniff, StartOptions, ViewerKind};
 
 use crate::kinds::{elf::ElfKind, map::MapKind, toggles};
 use crate::{bind_keys, register};
@@ -229,4 +230,98 @@ fn headless_window_opens_viewer_across_crate_boundary(cx: &mut TestAppContext) {
     assert_eq!(text_of(cx, window, "viewer-title"), "sample.json");
     press(cx, window, &view, "escape");
     assert!(!viewer_open(cx, &view));
+}
+
+fn space_bindings(cx: &mut TestAppContext) -> Vec<(&'static str, String)> {
+    cx.update(|cx: &mut App| {
+        let map = cx.key_bindings();
+        let map = map.borrow();
+        map.bindings()
+            .filter(|b| b.action().name().starts_with("space_view::"))
+            .map(|b| {
+                let keys = b
+                    .keystrokes()
+                    .iter()
+                    .map(|stroke| stroke.inner().unparse(gpui_kit::OperatingSystem::Linux))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                (b.action().name(), keys)
+            })
+            .collect()
+    })
+}
+
+fn assert_space_override_valid(bindings: &[(&'static str, String)], expected_zoom_key: &str) {
+    assert!(
+        bindings
+            .iter()
+            .any(|(act, key)| *act == "space_view::ZoomIn" && key == expected_zoom_key),
+        "user override space_view::ZoomIn={expected_zoom_key} missing: {bindings:?}"
+    );
+    for required in [
+        "space_view::NextPart",
+        "space_view::RegionAbove",
+        "space_view::RegionBelow",
+        "space_view::ToggleScale",
+    ] {
+        let count = bindings.iter().filter(|(act, _)| *act == required).count();
+        assert_eq!(
+            count, 1,
+            "expected exactly 1 default binding for {required}, got {count}: {bindings:?}"
+        );
+    }
+    let toggle_pos = bindings
+        .iter()
+        .position(|(act, key)| *act == "space_view::ToggleScale" && key == "alt-z")
+        .expect("default ToggleScale on alt-z");
+    let user_pos = bindings
+        .iter()
+        .rposition(|(act, key)| *act == "space_view::ZoomIn" && key == expected_zoom_key)
+        .expect("user ZoomIn override");
+    assert!(
+        user_pos > toggle_pos,
+        "user override ZoomIn (at {user_pos}) must come after default ToggleScale (at {toggle_pos})"
+    );
+}
+
+#[gpui_kit::test]
+fn user_override_on_one_space_key_keeps_other_defaults_and_wins_at_startup_and_reload(
+    cx: &mut TestAppContext,
+) {
+    // Override `space.zoom_in` (in `SpaceStrip`) onto `alt-z` (default key of `space.toggle_scale`
+    // in parent context `Space`). Exercises both the `space_view::` guard regression and
+    // user-override precedence over built-in viewer defaults.
+    let start_keymap = Keymap::builtin()
+        .overlay(
+            "[[bind]]\ncommand = \"space.zoom_in\"\nkeys = [\"alt-z\"]\ncontext = \"SpaceStrip\"\n",
+        )
+        .expect("valid user keymap")
+        .keymap;
+    let (keymap, sender) = KeymapHooks::channel(Some(KeymapNews::Applied {
+        keymap: start_keymap,
+        warnings: Vec::new(),
+    }));
+    let fs = fake_with("sample.txt", 4);
+    let log = Log::default();
+    let files = hooks(Setup::new(b"test".to_vec()), &log);
+    let options = StartOptions {
+        keymap,
+        ..options_with(fs, files, register(Kinds::builtin(), true))
+    };
+    let (_window, _view) = open_options(cx, options);
+
+    assert_space_override_valid(&space_bindings(cx), "alt-z");
+
+    let reloaded = Keymap::builtin()
+        .overlay(
+            "[[bind]]\ncommand = \"space.zoom_in\"\nkeys = [\"ctrl-shift-z\"]\ncontext = \"SpaceStrip\"\n",
+        )
+        .expect("valid reload keymap")
+        .keymap;
+    assert!(sender.send(KeymapNews::Applied {
+        keymap: reloaded,
+        warnings: Vec::new(),
+    }));
+    cx.run_until_parked();
+    assert_space_override_valid(&space_bindings(cx), "ctrl-shift-z");
 }

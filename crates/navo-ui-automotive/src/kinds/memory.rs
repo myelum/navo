@@ -60,7 +60,7 @@ impl ViewerKind for MemoryKind {
         toggles::MEMORY
     }
 
-    fn bind_keys(&self, cx: &mut App) {
-        crate::memory::bind_keys(cx);
+    fn key_namespaces(&self) -> &'static [&'static str] {
+        &["memory_image"]
     }
 }

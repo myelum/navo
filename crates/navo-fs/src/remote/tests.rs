@@ -1417,3 +1417,101 @@ fn e2e_write_new_cleans_up_temp_file_on_cancel() {
         .collect();
     assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
 }
+
+#[test]
+fn e2e_write_new_and_copy_file_refuse_existing_target() {
+    let server = TestSftpServer::start("alice", None);
+    let temp = TempDir::new().unwrap();
+    let sftp = server.make_client(temp.path(), "alice");
+    let ep = server.endpoint("alice");
+    let src = location(&ep, "/src.txt").unwrap();
+    let existing = location(&ep, "/existing.txt").unwrap();
+    fs::write(server.root_path.join("src.txt"), b"replacement").unwrap();
+    fs::write(server.root_path.join("existing.txt"), b"original").unwrap();
+
+    let mut data = Cursor::new(b"overwrite attempt".to_vec());
+    let write_res = sftp.write_new(
+        StreamWrite {
+            bytes: &mut data,
+            source: &src,
+            target: &existing,
+            created: None,
+            modified: None,
+        },
+        CopyControl {
+            progress: &mut |_| {},
+            cancel: &CancelToken::new(),
+        },
+    );
+    assert!(
+        write_res.is_err(),
+        "write_new must refuse to overwrite an existing target"
+    );
+    assert_eq!(
+        sftp.last_problem(&existing),
+        Some(SftpProblem::AlreadyExists)
+    );
+    assert_eq!(
+        fs::read(server.root_path.join("existing.txt")).unwrap(),
+        b"original"
+    );
+
+    let copy_res = sftp.copy_file(&src, &existing, &mut |_| {}, &CancelToken::new());
+    assert!(
+        copy_res.is_err(),
+        "copy_file must refuse to overwrite an existing target"
+    );
+    assert_eq!(
+        sftp.last_problem(&existing),
+        Some(SftpProblem::AlreadyExists)
+    );
+    assert_eq!(
+        fs::read(server.root_path.join("existing.txt")).unwrap(),
+        b"original"
+    );
+
+    for entry in fs::read_dir(&server.root_path).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.starts_with(".navo-part-"), "leftover temp: {name}");
+    }
+}
+
+#[test]
+fn auth_load_private_key_rejects_non_regular_files_without_blocking() {
+    let temp = TempDir::new().unwrap();
+    let dir_path = temp.path().join("key_dir");
+    fs::create_dir(&dir_path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&dir_path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let dir_err = load_private_key(&dir_path, None).unwrap_err();
+    assert!(
+        matches!(dir_err, AuthError::KeyReadFailed { .. }),
+        "expected KeyReadFailed for dir, got {dir_err:?}"
+    );
+    #[cfg(unix)]
+    assert!(
+        matches!(dir_err, AuthError::KeyReadFailed { ref detail, .. } if detail.contains("regular file")),
+        "expected regular-file error for dir on unix, got {dir_err:?}"
+    );
+
+    #[cfg(target_os = "linux")]
+    {
+        let fifo_path = temp.path().join("key.fifo");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &fifo_path,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+            0,
+        )
+        .unwrap();
+        let fifo_err = load_private_key(&fifo_path, None).unwrap_err();
+        assert!(
+            matches!(fifo_err, AuthError::KeyReadFailed { ref detail, .. } if detail.contains("regular file")),
+            "expected regular-file error for fifo, got {fifo_err:?}"
+        );
+    }
+}

@@ -3,7 +3,7 @@ use std::rc::Rc;
 use navo_core::AppState;
 
 use super::placement::{self, DisplayScale, DisplayScales};
-use super::{KeymapHooks, NavoWindow, OpenHooks, StartOptions, bind_app_keys, settings_save};
+use super::{KeymapHooks, NavoWindow, OpenHooks, StartOptions, bind_app_keys_with, settings_save};
 use crate::browser::{Browser, RenameHooks};
 use crate::prelude::*;
 
@@ -31,8 +31,7 @@ pub fn run(mut options: StartOptions, display_scale: DisplayScale, hooks: RunHoo
             watch.mark("app running");
         }
         let _ = crate::init(options.mode, cx);
-        bind_app_keys(cx);
-        options.kinds.bind_keys(cx);
+        bind_app_keys_with(Some(&options.kinds), cx);
         cx.set_global(DisplayScales(display_scale));
         let window_options = WindowOptions {
             app_id: Some(navo_core::brand::SLUG.into()),

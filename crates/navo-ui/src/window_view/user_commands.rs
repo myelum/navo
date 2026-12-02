@@ -6,7 +6,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use navo_core::{Location, Tab};
 use navo_l10n::t;
 
-use super::{NavoWindow, rebind_app_keys};
+use super::{Kinds, NavoWindow, rebind_app_keys_with};
 use crate::commands::focus_paths::screen_reach;
 use crate::commands::{
     Keymap, Reach, RunUserCommand, active, normal_key, set_user_keys, shown, user_keys,
@@ -146,7 +146,7 @@ impl NavoWindow {
                 let keys = keys_of(&list);
                 state.list = list;
                 state.notice = (!warnings.is_empty()).then(|| notice(warnings.join(" · "), false));
-                rebind_user_keys(keys, cx);
+                rebind_user_keys(&self.kinds, keys, cx);
                 self.refresh_user_command_source(window, cx);
             }
             UserCommandNews::Invalid(message) => state.notice = Some(notice(message, true)),
@@ -348,12 +348,12 @@ fn keys_of(list: &[UserCommandInfo]) -> Vec<(String, String)> {
 }
 
 /// Rebinds the app keys only when the user command keys changed.
-fn rebind_user_keys(keys: Vec<(String, String)>, cx: &mut App) {
+fn rebind_user_keys(kinds: &Kinds, keys: Vec<(String, String)>, cx: &mut App) {
     if user_keys(cx) == keys {
         return;
     }
     set_user_keys(cx, keys);
-    rebind_app_keys(active(cx).clone(), cx);
+    rebind_app_keys_with(active(cx).clone(), Some(kinds), cx);
 }
 
 fn cursor_name(tab: &Tab) -> Option<String> {

@@ -56,8 +56,7 @@ impl ViewerKind for ElfKind {
         toggles::LAYOUT
     }
 
-    fn bind_keys(&self, cx: &mut App) {
-        crate::elf::bind_keys(cx);
-        crate::space::bind_keys(cx);
+    fn key_namespaces(&self) -> &'static [&'static str] {
+        &["elf_view", "space_view"]
     }
 }

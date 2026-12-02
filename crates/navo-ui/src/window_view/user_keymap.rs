@@ -5,7 +5,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 use navo_core::Location;
 
-use super::{NavoWindow, rebind_app_keys};
+use super::{NavoWindow, rebind_app_keys_with};
 use crate::commands::{Keymap, active};
 use crate::prelude::*;
 use crate::shortcuts::SaveKeymap;
@@ -142,8 +142,7 @@ impl NavoWindow {
         if active(cx) == &keymap {
             return;
         }
-        rebind_app_keys(keymap, cx);
-        self.kinds.bind_keys(cx);
+        rebind_app_keys_with(keymap, Some(&self.kinds), cx);
         #[cfg(test)]
         {
             self.keymap.applies += 1;

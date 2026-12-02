@@ -55,6 +55,8 @@ pub enum SftpProblem {
     UnsafeEntrySkipped { name: String },
     /// Directory listing reached the maximum entry cap.
     Truncated { limit: usize },
+    /// Target path already exists (non-overwriting write or copy refused).
+    AlreadyExists,
     /// Server returned an SFTP status or transport error.
     RemoteError { code: u32, message: String },
 }
@@ -105,6 +107,7 @@ pub(super) enum OpError {
     HostKey(HostKeyError),
     Auth(AuthError),
     OutsideJail { path: String, jail: String },
+    AlreadyExists,
     Sftp(SftpError),
     Connect(String),
     Io(io::Error),
@@ -154,6 +157,10 @@ pub(super) fn map_op_error(problems: &Problems, location: &Location, err: OpErro
         OpError::OutsideJail { path, jail } => {
             problems.record(location, SftpProblem::OutsideRootJail { path, jail });
             fs_err(FsErrorKind::AccessDenied, location)
+        }
+        OpError::AlreadyExists => {
+            problems.record(location, SftpProblem::AlreadyExists);
+            fs_err(FsErrorKind::Unknown, location)
         }
         OpError::Timeout => fs_err(FsErrorKind::Timeout, location),
         OpError::Cancelled => fs_err(FsErrorKind::Cancelled, location),

@@ -72,7 +72,7 @@ impl ViewerKind for TraceKind {
         toggles::INSPECTOR_ONLY
     }
 
-    fn bind_keys(&self, cx: &mut App) {
-        crate::trace::bind_keys(cx);
+    fn key_namespaces(&self) -> &'static [&'static str] {
+        &["can_trace"]
     }
 }

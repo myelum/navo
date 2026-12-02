@@ -187,48 +187,27 @@ impl RichSpace {
         cx: &mut Context<V>,
     ) -> Option<u32> {
         let old = self.model.take();
+        let prev_drill = self.drill.take();
         self.sync_strips(&model, data, cx);
         self.treemap_focus.get_or_insert_with(|| cx.focus_handle());
         let kept = old.as_deref().and_then(|old| self.kept_pick(old, &model));
-        let kept_drill = old.as_deref().and_then(|old| self.kept_drill(old, &model));
-        let (groups, items) = kept_drill
-            .as_ref()
-            .and_then(|drill| model.treemap_children(drill.group_id))
-            .unwrap_or_else(|| model.treemap());
-        let tile = if kept_drill.is_some() {
-            (!items.is_empty()).then_some(0)
-        } else {
-            self.tile
-                .zip(old.as_deref())
-                .and_then(|(id, old)| same_group(old, &model, id))
-                .or_else(|| (self.part == Part::Treemap && !items.is_empty()).then_some(0))
-        };
+        let (groups, items) = model.treemap();
+        let tile = prev_drill
+            .map(|drill| drill.group_id)
+            .or(self.tile)
+            .zip(old.as_deref())
+            .and_then(|(id, old)| same_group(old, &model, id))
+            .or_else(|| (self.part == Part::Treemap && !items.is_empty()).then_some(0));
         self.tile = tile;
         self.tiles = self.tiles.take().map(|(key, _)| (key, place(&items, key)));
         self.groups = groups;
         self.items = items;
         self.pick = kept;
-        self.drill = kept_drill;
         self.model = Some(Arc::new(model));
         match kept {
             Some(Pick::Group(id)) => Some(id),
             _ => None,
         }
-    }
-
-    fn kept_drill(&self, old: &RichModel, new: &RichModel) -> Option<Drill> {
-        let drill = self.drill.as_ref()?;
-        let new_id = same_group(old, new, drill.group_id)?;
-        new.treemap_children(new_id)?;
-        Some(Drill {
-            group_id: new_id,
-            group_name: drill.group_name.clone(),
-            child: None,
-            hover_child: None,
-            pre_drill_pick: None,
-            pre_drill_lit: Vec::new(),
-            group_lit: Vec::new(),
-        })
     }
 
     pub fn wants_regroup(&self) -> Option<Grouping> {

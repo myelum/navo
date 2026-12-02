@@ -49,18 +49,18 @@ impl SftpRuntime {
         })
     }
 
-    pub(super) fn block_on<F: Future>(&self, future: F) -> F::Output {
-        match &self.runtime {
-            Some(rt) => rt.block_on(future),
-            None => unreachable!("SftpRuntime used after drop"),
-        }
+    fn runtime(&self) -> io::Result<&Runtime> {
+        self.runtime
+            .as_ref()
+            .ok_or_else(|| io::Error::other("SFTP runtime shut down"))
     }
 
-    pub(super) fn handle(&self) -> tokio::runtime::Handle {
-        match &self.runtime {
-            Some(rt) => rt.handle().clone(),
-            None => unreachable!("SftpRuntime used after drop"),
-        }
+    pub(super) fn block_on<F: Future>(&self, future: F) -> io::Result<F::Output> {
+        Ok(self.runtime()?.block_on(future))
+    }
+
+    pub(super) fn handle(&self) -> io::Result<tokio::runtime::Handle> {
+        Ok(self.runtime()?.handle().clone())
     }
 }
 
@@ -348,14 +348,18 @@ impl Engine {
         Fut: Future<Output = Result<T, OpError>>,
     {
         let timeout = self.config.op_timeout;
-        let outcome = self.runtime.block_on(async {
-            let (key, session, _permit) = self.acquire_session(endpoint, cancel).await?;
-            let result = run_bounded(op(Arc::clone(&session.sftp)), timeout, cancel).await;
-            if let Err(ref err) = result {
-                self.maybe_evict(&key, session.id, err);
-            }
-            result
-        });
+        let outcome = self
+            .runtime
+            .block_on(async {
+                let (key, session, _permit) = self.acquire_session(endpoint, cancel).await?;
+                let result = run_bounded(op(Arc::clone(&session.sftp)), timeout, cancel).await;
+                if let Err(ref err) = result {
+                    self.maybe_evict(&key, session.id, err);
+                }
+                result
+            })
+            .map_err(OpError::Io)
+            .and_then(|res| res);
         outcome.map_err(|err| self.map_error(at, err))
     }
 

@@ -61,8 +61,7 @@ impl ViewerKind for MapKind {
         toggles::LAYOUT
     }
 
-    fn bind_keys(&self, cx: &mut App) {
-        crate::map::bind_keys(cx);
-        crate::space::bind_keys(cx);
+    fn key_namespaces(&self) -> &'static [&'static str] {
+        &["map_view", "space_view"]
     }
 }

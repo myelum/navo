@@ -309,8 +309,7 @@ pub fn open_options(
 ) -> (AnyWindowHandle, Entity<NavoWindow>) {
     let (window, view) =
         sidewise_kit::test_window::open_entity_sized(cx, px(1000.), |window, cx| {
-            bind_app_keys(cx);
-            options.kinds.bind_keys(cx);
+            super::bind_app_keys_with(Some(&options.kinds), cx);
             cx.new(|cx| NavoWindow::new(options, window, cx))
         });
     settle(cx, &view);

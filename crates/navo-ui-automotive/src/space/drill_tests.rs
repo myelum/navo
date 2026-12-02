@@ -431,3 +431,83 @@ fn treemap_drill_down_syncs_memory_strip_lit_blocks_and_clears_on_zoom_out(
         "zooming out must clear MemoryStrip lit blocks back to root state"
     );
 }
+
+#[gpui_kit::test]
+fn reload_while_drilled_in_clears_drill_cleanly_and_keeps_strip_highlight_consistent(
+    cx: &mut TestAppContext,
+) {
+    let (window, host) = rig(cx);
+    focus_treemap(cx, window, &host);
+    press_key(cx, window, "enter");
+    assert!(has_element(cx, window, "treemap-breadcrumb"));
+    assert_eq!(strip_lit(cx, &host), Some(vec![true, true, false]));
+
+    // Simulate file reload while drilled in (same pattern as ElfView::model_ready).
+    let siblings = Siblings {
+        mdf: Some(parse_mdf(FLASH_MDF)),
+        ..Siblings::default()
+    };
+    host.update(cx, |host, cx| {
+        let model = build_model(
+            &host.elf,
+            None,
+            &siblings,
+            GroupingOptions {
+                grouping: Some(Grouping::Module),
+                modules: Arc::default(),
+            },
+        );
+        let elf = host.elf.clone();
+        let owners = model.owners.clone();
+        let relight = host.rich.install(
+            model,
+            move |region| {
+                let (elf, owners) = (elf.clone(), owners.clone());
+                StripData {
+                    region: region.clone(),
+                    owners: Some(owners.clone()),
+                    describe: Rc::new(move |item| describe_owner(&elf, &owners, item)),
+                }
+            },
+            cx,
+        );
+        if let Some(id) = relight {
+            let lit = host.lit_for(id);
+            host.rich.set_pick(Some(Pick::Group(id)), &lit, cx);
+        }
+    });
+    draw(cx, window);
+
+    assert!(
+        !host.read_with(cx, |host, _| host.rich.is_drilled()),
+        "reload while drilled in must exit drill so no stale pre_drill/group_lit masks remain"
+    );
+    assert!(!has_element(cx, window, "treemap-breadcrumb"));
+    assert!(tile_label(cx, window, 0).starts_with("can, "));
+    assert_eq!(
+        strip_lit(cx, &host),
+        Some(vec![true, true, false]),
+        "previously drilled group must stay cleanly highlighted on reload"
+    );
+
+    // Re-drilling after reload captures fresh masks and zooms out back to the reloaded pick.
+    focus_treemap(cx, window, &host);
+    press_key(cx, window, "enter");
+    assert!(has_element(cx, window, "treemap-breadcrumb"));
+    host.update(cx, |host, cx| host.rich.hover_drill_child(Some(0), cx));
+    draw(cx, window);
+    assert_eq!(strip_lit(cx, &host), Some(vec![true, false, false]));
+    host.update(cx, |host, cx| host.rich.hover_drill_child(None, cx));
+    draw(cx, window);
+    assert_eq!(
+        strip_lit(cx, &host),
+        Some(vec![true, true, false]),
+        "leaving hover after re-drill must restore full group mask"
+    );
+    press_key(cx, window, "escape");
+    assert_eq!(
+        strip_lit(cx, &host),
+        Some(vec![true, true, false]),
+        "zooming out after re-drill must restore the pre-drill group selection"
+    );
+}

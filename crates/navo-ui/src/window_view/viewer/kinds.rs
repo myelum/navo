@@ -156,6 +156,11 @@ pub trait ViewerKind: Send + Sync {
         &[]
     }
 
+    /// Action namespaces owned by this kind, bound once per keymap pass by [`Kinds::bind_keys`].
+    fn key_namespaces(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Binds this kind's action keybindings at start-up and whenever `keymap.toml` reloads.
     fn bind_keys(&self, _cx: &mut App) {}
 }
@@ -204,9 +209,13 @@ impl Kinds {
         self.0.iter().find_map(|kind| kind.declined(sniff))
     }
 
-    /// Binds keybindings for every registered viewer kind.
+    /// Binds keybindings for every registered viewer kind, binding each declared namespace once.
     pub fn bind_keys(&self, cx: &mut App) {
+        let mut bound = std::collections::HashSet::new();
         for kind in &self.0 {
+            for &namespace in kind.key_namespaces().iter().filter(|&&ns| bound.insert(ns)) {
+                crate::commands::bind_namespace(cx, namespace);
+            }
             kind.bind_keys(cx);
         }
     }

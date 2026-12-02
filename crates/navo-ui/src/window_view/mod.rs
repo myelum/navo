@@ -137,8 +137,12 @@ pub use hand_off::{
     ResidentHooks, WindowShown, open_requests,
 };
 pub use input_trace::InputTrace;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use keys::bind_app_keys;
 pub use keys::bind_keys;
-pub(crate) use keys::{bind_app_keys, rebind_app_keys};
+#[cfg(test)]
+pub(crate) use keys::rebind_app_keys;
+pub(crate) use keys::{bind_app_keys_with, rebind_app_keys_with};
 pub use layout_switcher::{
     LayoutSwitcher, LayoutSwitcherAction, builtin_layout_presets, layout_presets,
 };

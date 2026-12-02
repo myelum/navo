@@ -9,8 +9,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use navo_core::{FsError, FsErrorKind, Location, ProviderPath};
 use russh_sftp::client::SftpSession;
+use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::{File as SftpFile, ReadDir};
-use russh_sftp::protocol::{FileAttributes, FilePermissions, FileType, OpenFlags};
+use russh_sftp::protocol::{FileAttributes, FilePermissions, FileType, OpenFlags, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 
@@ -20,7 +21,7 @@ use crate::{
 };
 
 use super::diagnostics::{OpError, SftpProblem, fs_err};
-use super::sftp::{Engine, rename_posix_or_fallback, run_bounded, wait_for_cancel};
+use super::sftp::{Engine, run_bounded, wait_for_cancel};
 use super::uri::{SftpUri, is_safe_entry_name};
 
 const LIST_BATCH_SIZE: usize = 256;
@@ -112,16 +113,21 @@ impl Engine {
         let (session, permit, file) = self
             .runtime
             .block_on(self.open_remote_file(uri, cancel))
+            .map_err(OpError::Io)
+            .and_then(|res| res)
             .map_err(|err| self.map_error(location, err))?;
 
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
         let (abort_tx, abort_rx) = oneshot::channel();
         let cancel_bg = cancel.clone();
-        self.runtime.handle().spawn(async move {
-            let _keep_session = session;
-            let _keep_permit = permit;
-            stream_reader_loop(file, tx, abort_rx, cancel_bg, stream_timeout).await;
-        });
+        self.runtime
+            .handle()
+            .map_err(|err| self.map_error(location, OpError::Io(err)))?
+            .spawn(async move {
+                let _keep_session = session;
+                let _keep_permit = permit;
+                stream_reader_loop(file, tx, abort_rx, cancel_bg, stream_timeout).await;
+            });
         Ok(Box::new(SftpReader {
             rx,
             current: Vec::new(),
@@ -131,7 +137,7 @@ impl Engine {
         }))
     }
 
-    /// Streams `request.bytes` into a sibling `.navo-part-*` temp file and renames atomically.
+    /// Streams `request.bytes` into a sibling `.navo-part-*` temp file and renames if absent.
     pub(super) fn write_new(
         &self,
         uri: &SftpUri,
@@ -146,6 +152,8 @@ impl Engine {
         let (key, session, _permit, mut file) = self
             .runtime
             .block_on(self.open_temp_write(uri, &temp_path, control.cancel))
+            .map_err(OpError::Io)
+            .and_then(|res| res)
             .map_err(|err| self.map_error(target, err))?;
 
         let pumped =
@@ -153,19 +161,24 @@ impl Engine {
         let written = match pumped {
             Ok(total) => total,
             Err(err) => {
-                self.runtime
+                let _ = self
+                    .runtime
                     .block_on(cleanup_temp(&session.sftp, Some(file), &temp_path));
                 self.maybe_evict(&key, session.id, &err);
                 return Err(self.map_error(target, err));
             }
         };
-        let committed = self.runtime.block_on(self.finish_temp_write(
-            &session.sftp,
-            file,
-            (&temp_path, &uri.path),
-            request.modified,
-            control.cancel,
-        ));
+        let committed = self
+            .runtime
+            .block_on(self.finish_temp_write(
+                &session.sftp,
+                file,
+                (&temp_path, &uri.path),
+                request.modified,
+                control.cancel,
+            ))
+            .map_err(OpError::Io)
+            .and_then(|res| res);
         if let Err(err) = committed {
             self.maybe_evict(&key, session.id, &err);
             return Err(self.map_error(target, err));
@@ -192,11 +205,13 @@ impl Engine {
             if read == 0 {
                 return Ok(total);
             }
-            self.runtime.block_on(run_bounded(
-                async { file.write_all(&buf[..read]).await.map_err(OpError::Io) },
-                timeout,
-                cancel,
-            ))?;
+            self.runtime
+                .block_on(run_bounded(
+                    async { file.write_all(&buf[..read]).await.map_err(OpError::Io) },
+                    timeout,
+                    cancel,
+                ))
+                .map_err(OpError::Io)??;
             total = total.saturating_add(read as u64);
             progress(read as u64);
         }
@@ -237,7 +252,7 @@ impl Engine {
             .await;
         }
         let renamed = run_bounded(
-            rename_posix_or_fallback(sftp, temp_path, final_path),
+            rename_if_absent(sftp, temp_path, final_path),
             self.config.op_timeout,
             cancel,
         )
@@ -268,6 +283,7 @@ impl Engine {
         let opened = run_bounded(
             async {
                 self.check_jail(&session.sftp, &uri.path, false).await?;
+                ensure_target_absent(&session.sftp, &uri.path).await?;
                 session
                     .sftp
                     .open_with_flags(temp_path, flags)
@@ -305,6 +321,28 @@ fn flush_batch(sink: &mut dyn ListSink, batch: &mut Vec<FsEntry>) -> ControlFlow
         entries,
         last: false,
     })
+}
+
+async fn ensure_target_absent(sftp: &SftpSession, path: &str) -> Result<(), OpError> {
+    match sftp.symlink_metadata(path).await {
+        Ok(_) => Err(OpError::AlreadyExists),
+        Err(SftpError::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(()),
+        Err(err) => Err(OpError::Sftp(err)),
+    }
+}
+
+async fn rename_if_absent(sftp: &SftpSession, from: &str, to: &str) -> Result<(), OpError> {
+    match sftp.rename(from, to).await {
+        Ok(()) => Ok(()),
+        Err(SftpError::Status(status)) if status.status_code == StatusCode::Failure => {
+            if sftp.symlink_metadata(to).await.is_ok() {
+                Err(OpError::AlreadyExists)
+            } else {
+                Err(OpError::Sftp(SftpError::Status(status)))
+            }
+        }
+        Err(err) => Err(OpError::Sftp(err)),
+    }
 }
 
 async fn cleanup_temp(sftp: &SftpSession, file: Option<SftpFile>, temp_path: &str) {
