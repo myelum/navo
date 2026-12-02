@@ -134,7 +134,7 @@ The button bar adds one row of your own buttons under the title bar. It is off b
 
 - Turn it on in **Settings** → **Window** → **Button bar**, or from the View menu (`Alt+V`).
 - Turn on **Show names** (in Settings or the bar's right-click menu) to show labels beside icons.
-- Extra buttons fold into a `»` menu on narrow windows. The bar hides in the viewer and Settings.
+- Extra buttons fold into a `»` menu on narrow windows. The bar hides in the viewer.
 
 **Using the bar**
 
@@ -350,6 +350,14 @@ In large-file and log text views, open **Log tools** from the viewer bar:
 
 In the Image viewer, press `E` for the eyedropper (copy Hex, RGB or OKLCH). On `.svg` and `.svgz` files, press `S` (or click **SVG source**) to show syntax-highlighted XML beside the rendered picture.
 
+### Automotive and embedded viewers (optional module)
+
+Viewers for Linker Map (`.map`), ELF, Intel HEX and S-Record memory images, DBC, A2L, MDF and CAN traces live in an optional module.
+
+- Turn the module on or off in **Settings** → **Modules** → **Automotive** (`[modules] automotive` in `navo.toml`, on by default), then restart Navo. When it is off, those files open as plain text or hex.
+- In Linker Map and ELF views, usage bars show per-region headroom, the largest contiguous free gap when a region is fragmented, and a danger overflow indicator when used plus reserved space exceeds capacity.
+- Press `Enter` or click a treemap group to drill down into its child items with an `All > Group` breadcrumb. Press `Backspace` or `Esc` to zoom back out without closing the viewer. The memory strip highlights the active group and selected item in sync.
+
 ### The editor (F4)
 
 `F4` opens the file in the editor. `Ctrl+S` saves. `Ctrl+E` switches the viewer to the editor. `Shift+F4` lets you choose another program. On a folder, `F4` opens the folder in your editor.
@@ -507,22 +515,27 @@ With the module off, `Ctrl+\`` offers quick buttons to turn it on or launch your
 
 ## Settings and themes
 
-Press `Ctrl+,` to open Settings. Each change applies at once.
+Press `Ctrl+,` from Navo, Find Results or the viewer to open Settings. Settings opens in its own floating window above Navo, with no extra taskbar button. Navo stays usable while Settings is open, and each change applies at once.
 
+- Drag Settings by its title bar to move it. Click the minimise button to hide it; press `Ctrl+,` to bring it back at its saved place. Settings remembers its size and position per monitor setup.
+- Below 640 px wide, the sidebar becomes a page picker and the inspector appears inline under the focused row.
 - `Up` and `Down` move between rows. `Left` and `Right` change a value.
 - `Space` flips an on/off setting.
 - `Enter` or `F2` edits a text value.
-- `Tab` and `Shift+Tab` move between sections.
-- `Ctrl+F` searches the settings.
+- `Tab` and `Shift+Tab` move between focus stops (Find, changed chip, page picker when narrow, row and inspector actions).
+- `Ctrl+Tab` and `Ctrl+PgDn` / `Ctrl+PgUp` switch pages.
+- `Ctrl+F` searches settings and shortcuts.
 - `F8` resets a value to its default. `Ctrl+Z` undoes a change.
-- `F3` jumps to the setting in the settings file.
-- `Esc` closes Settings.
+- `F3` jumps to the setting in `navo.toml`.
+- `Esc` steps back one level at a time (close picker, cancel edit, return from inspector, clear Find, clear changed filter, then close Settings). `Ctrl+,` inside Settings closes it at once.
 
 Settings are stored in a plain text file, `navo.toml`. You can edit it by hand. Changes show at once.
 
 Under Colour theme you can choose Open sea, Red bill, Black cap, Fine mesh, Grain or Ink and amber. Each has a light and a dark version. You can follow the system, or keep light or dark. A separate Syntax theme sets the colours of code in the viewer and the editor.
 
 Other sections cover the file index for `Ctrl+K`, rename options, the clipboard, the safety net and diagnostics.
+
+In **Settings** → **Modules**, enable or disable optional first-party modules. **Terminal** applies immediately; **Automotive** applies after you restart Navo.
 
 In **Settings** → **Keyboard & Shortcuts**, filter commands by **All**, **Customised** or **Unbound**, inspect details in the side panel, and resolve shortcut conflicts directly with **Replace binding** or **Cancel**.
 

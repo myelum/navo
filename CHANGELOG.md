@@ -1,6 +1,34 @@
 # Changelog
 
-Each entry is a pre-release build for Windows. Downloads are on the GitHub releases page.
+Each entry is a release or pre-release build for Windows. Downloads are on the GitHub releases page.
+
+## v1.0.0 — Floating Settings window, modular Automotive viewers, and Memory Workbench v2
+
+*2026-12-02*
+
+Navo v1.0.0 promotes the floating Settings window to the default experience, extracts all automotive and embedded viewers into a clean optional module, and upgrades the Linker Map and ELF Memory Workbench with region budgets and treemap drill-down.
+
+### Added and changed
+
+- **Own floating Settings window by default.** Settings opens in a dedicated owned window above Navo (no extra taskbar button), letting you keep browsing, copying, renaming, and dropping files in Navo while adjusting live settings. Drag it by the title bar, minimise to hide (`Ctrl+,` brings it back at its saved monitor-aware placement), navigate with `Tab`/`Shift+Tab` focus stops and an `Esc` unwind chain, and resize cleanly down to 390 px with a page picker and inline inspector. Legacy overlay mode is removed.
+- **Automotive and embedded viewers split into an optional module.** Extracted all automotive and embedded viewers (Linker Map, ELF, Intel HEX/S-Record memory images, DBC, A2L, MDF, and CAN traces) out of the core UI crate into `navo-ui-automotive`. Toggle **Settings → Modules → Automotive** (`[modules] automotive`) and restart to keep core Navo completely free of automotive viewers (falling back to plain text or hex) or turn them on when needed.
+- **Memory Workbench v2 (Linker Map and ELF).** Usage bars now display per-region budget headroom, the largest contiguous free gap when a region is fragmented, and a danger-styled overflow indicator when `used + reserved` exceeds region capacity. Drill down into treemap groups with `Enter` or click to inspect child items via an `All > Group` breadcrumb, zoom back out with `Backspace` or `Esc`, and see live `MemoryStrip` highlighting for the drilled group and selected item.
+
+### Fixed
+
+- **Custom `space.*` keybinding overrides.** Overriding a single Memory strip or treemap shortcut in `keymap.toml` no longer drops the remaining default `space_view` keys on startup or keymap/user-command reload.
+- **Treemap drill-down on file reload and narrow Settings polish.** Reloading a map file while drilled into a treemap group cleanly returns to root focus. Narrow Settings page-picker `Tab`/`Shift+Tab` keeps the active page intact, inline editor **Cancel** aligns with **Save**, and 390 px footer hints wrap cleanly without clipping.
+
+### Under the hood
+
+Built as engine foundations and not yet wired to top-level navigation or compare UI flows.
+
+- **Read/write SFTP filesystem provider (`navo-fs`).** Fail-closed `known_hosts` verification, POSIX path handling, non-overwriting `write_new`/`copy_file`, bounded private-key reads, and deterministic in-process loopback tests (not yet exposed in the navigation UI).
+- **Semantic firmware diff provider (`sidewise-host` + `navo-ui-automotive`).** `SemanticDiffProvider` trait with zero Navo coupling in `sidewise-host` and a `.map`/`.elf` `FirmwareDiffProvider` gated behind `[modules] automotive` (ready for Sidewise UI wiring).
+
+### Known issues
+
+- **Terminal shell picker shortcut on Windows.** `Ctrl+Shift+Space` may not open the shell picker in the live window; clicking the header chevron opens it reliably.
 
 ## v0.9.6 — Deep Water redesign, F3 Universal Workbench, and live Index health
 
