@@ -74,7 +74,6 @@ impl NavoWindow {
             )
             .children(self.job_card_layer(cx))
             .children(self.preview_layer(window, cx))
-            .children(self.settings_layer(window, cx))
             .children(self.button_bar_editor_layer(window, cx))
             .children(self.recent_layer(window, cx))
             .children(self.hints_layer(window, cx))

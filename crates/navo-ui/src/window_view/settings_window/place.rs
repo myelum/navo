@@ -149,7 +149,7 @@ impl NavoWindow {
             return false;
         }
         self.settings.host.close(cx);
-        self.reset_settings_on_close(true, cx);
+        self.reset_settings_on_close(cx);
         true
     }
 }

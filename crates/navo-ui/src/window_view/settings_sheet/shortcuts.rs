@@ -55,7 +55,7 @@ impl NavoWindow {
         self.settings.is_shortcuts = true;
         self.settings.edit = None;
         self.settings.notice = None;
-        if super::super::settings_window::on() && !self.settings.host.is_open() {
+        if !self.settings.host.is_open() {
             return;
         }
         let page = self.shortcuts_entity(window, cx);

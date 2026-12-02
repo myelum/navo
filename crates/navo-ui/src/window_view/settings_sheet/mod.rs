@@ -1,4 +1,4 @@
-//! Settings sheet panel state, actions and overlay rendering.
+//! Settings panel state, actions and event handling.
 
 mod change;
 mod controls;
@@ -8,10 +8,10 @@ mod git;
 mod history;
 mod index_progress;
 mod index_upgrade;
-mod layer;
 mod locate;
 mod service;
 mod shortcuts;
+mod snapshot;
 mod undo;
 mod updates;
 mod upgrade;
@@ -30,8 +30,7 @@ use crate::settings::{
     Change, DIAGNOSTICS_ROW, Field, Filter, Folds, HELP_ROW, Section, ServiceStatus, SheetEvent,
     Values, child_of, clamped_row, outer_row, section_of,
 };
-use crate::side_sheet::SheetState;
-pub(in crate::window_view) use layer::SettingsSnapshot;
+pub(in crate::window_view) use snapshot::SettingsSnapshot;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct KeyLine {
@@ -84,7 +83,6 @@ impl SettingsHooks {
 
 pub(super) struct SettingsPanel {
     pub(in crate::window_view) host: SettingsHost,
-    sheet: Entity<SheetState>,
     focus: FocusHandle,
     scroll: ScrollHandle,
     is_open: bool,
@@ -96,7 +94,6 @@ pub(super) struct SettingsPanel {
     undo: undo::UndoStack,
     edit: Option<edit::TextEdit>,
     status: Option<controls::Status>,
-    restore_preview: bool,
     notice: Option<SharedString>,
     service_notice: Option<SharedString>,
     waiting_locate: Option<Field>,
@@ -164,7 +161,6 @@ impl SettingsPanel {
     fn new(file: Option<Location>, line_of: FindLine, cx: &mut App) -> Self {
         Self {
             host: SettingsHost::default(),
-            sheet: cx.new(|_| SheetState::new()),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             is_open: false,
@@ -176,7 +172,6 @@ impl SettingsPanel {
             undo: undo::UndoStack::default(),
             edit: None,
             status: None,
-            restore_preview: false,
             notice: None,
             service_notice: None,
             waiting_locate: None,
@@ -234,53 +229,13 @@ impl SettingsPanel {
 
 impl NavoWindow {
     pub(super) fn toggle_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if super::settings_window::on() {
-            if !self.restart_applying() {
-                self.open_settings(window, cx);
-            }
-            return;
-        }
-        if self.viewer.is_some() || self.restart_applying() {
-            return;
-        }
-        if self.settings.is_open {
-            self.close_settings(window, cx);
-        } else {
+        if !self.restart_applying() {
             self.open_settings(window, cx);
         }
     }
 
-    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if super::settings_window::on() {
-            self.open_settings_in_window(window, cx);
-            return;
-        }
-        let is_busy = self.prompt.is_some()
-            || self.browser.pending().is_some()
-            || self.is_multi_rename_open();
-        if self.settings.is_open || is_busy || self.viewer.is_some() {
-            return;
-        }
-        self.close_command_center(window, cx);
-        self.close_recently_deleted(window, cx);
-        if self.app_menu.is_some() {
-            self.close_app_menu(window, cx);
-        }
-        self.drive_menu = None;
-        self.path_edit = None;
-        if self.preview.is_open() {
-            self.close_preview(cx);
-            self.settings.restore_preview = true;
-        }
-        self.init_settings_open(cx);
-        self.prepare_find(window, cx);
-        self.settings.sheet.update(cx, |sheet, cx| sheet.open(cx));
-        self.focus_settings(window, cx);
-        cx.notify();
-    }
-
     /// Opens Settings in its own floating window, or shows and focuses the existing one.
-    fn open_settings_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.restart_applying() {
             return;
         }
@@ -293,7 +248,7 @@ impl NavoWindow {
             return;
         }
         if had_window {
-            self.reset_settings_on_close(true, cx);
+            self.reset_settings_on_close(cx);
         }
         if self.settings.is_open {
             return;
@@ -303,7 +258,7 @@ impl NavoWindow {
         cx.notify();
     }
 
-    /// Prepares panel state common to opening Settings in either host mode.
+    /// Prepares panel state before opening the Settings window.
     fn init_settings_open(&mut self, cx: &mut Context<Self>) {
         self.browser.dialog_opened();
         self.settings.is_open = true;
@@ -352,14 +307,13 @@ impl NavoWindow {
         }
     }
 
-    /// Closes Settings (either the floating Settings window or the overlay sheet).
+    /// Closes the floating Settings window, dropping window-bound inputs and returning focus.
     pub(in crate::window_view) fn close_settings(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let was_window = self.settings.host.is_open();
-        let use_window = was_window || super::settings_window::on();
         let was_active = self
             .settings
             .host
@@ -368,28 +322,17 @@ impl NavoWindow {
         if was_window {
             self.remember_settings_placement(cx);
         }
-        self.reset_settings_on_close(use_window, cx);
-        if use_window {
-            if was_active {
-                window.activate_window();
-            }
-            self.settings.host.close(cx);
-        } else {
-            self.settings.sheet.update(cx, |sheet, cx| sheet.close(cx));
-            if std::mem::take(&mut self.settings.restore_preview) {
-                self.open_preview(window, cx);
-            }
+        self.reset_settings_on_close(cx);
+        if was_active {
+            window.activate_window();
         }
+        self.settings.host.close(cx);
         self.focus_after_settings(window, cx);
         cx.notify();
     }
 
     /// Clears transient Settings state on close and drops window-bound inputs.
-    pub(in crate::window_view) fn reset_settings_on_close(
-        &mut self,
-        drop_shortcuts: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::window_view) fn reset_settings_on_close(&mut self, cx: &mut Context<Self>) {
         self.settings.is_open = false;
         self.stop_index_progress();
         self.settings.find = None;
@@ -405,19 +348,15 @@ impl NavoWindow {
         self.settings.confirming_terminal_off = false;
         self.settings.confirming_terminal_off_from_undo = false;
         self.settings.updates.reset_rollback_ui();
-        if drop_shortcuts {
-            let failed = self
-                .settings
-                .shortcuts
-                .take()
-                .and_then(|panel| panel.take_failed_save(cx));
-            if failed.is_some() {
-                self.settings.failed_shortcut = failed;
-            }
-            self.settings.is_shortcuts = self.settings.failed_shortcut.is_some();
-        } else {
-            self.pause_shortcuts(cx);
+        let failed = self
+            .settings
+            .shortcuts
+            .take()
+            .and_then(|panel| panel.take_failed_save(cx));
+        if failed.is_some() {
+            self.settings.failed_shortcut = failed;
         }
+        self.settings.is_shortcuts = self.settings.failed_shortcut.is_some();
     }
 
     /// Returns focus to an open compare file diff, else to the focused pane.
@@ -432,18 +371,15 @@ impl NavoWindow {
     }
 
     pub(super) fn focus_settings(&self, window: &mut Window, cx: &mut App) {
-        if super::settings_window::on() && !self.settings.host.is_open() {
+        if !self.settings.host.is_open() {
             return;
         }
         let focus = match self.shown_shortcuts() {
             Some(page) => page.read(cx).focus_handle(cx),
             None => self.settings.focus.clone(),
         };
-        let is_own_window = self.settings.host.is_open();
         self.settings.host.with_window_or(window, cx, |target, cx| {
-            if is_own_window {
-                target.activate_window();
-            }
+            target.activate_window();
             target.focus(&focus, cx);
         });
     }

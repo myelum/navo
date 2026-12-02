@@ -1,4 +1,4 @@
-//! Settings sheet overlay rendering and cloned view snapshots for the floating Settings window.
+//! Cloned Settings view-model snapshots for the floating Settings window.
 
 use std::sync::Arc;
 
@@ -16,7 +16,7 @@ use crate::settings::{
     SheetEvent, Values,
 };
 use crate::shortcuts::ShortcutsPage;
-use crate::tokens::{self, Theme};
+use crate::tokens::Theme;
 use crate::window_view::UpdateView;
 use crate::window_view::settings_window::SettingsRoute;
 
@@ -143,35 +143,5 @@ impl NavoWindow {
             focus: self.settings.focus.clone(),
             scroll: self.settings.scroll.clone(),
         }
-    }
-
-    /// Builds the settings sheet overlay; returns `None` when the Settings window flag is on,
-    /// while a viewer is open, or while the sheet is hidden.
-    pub(in crate::window_view) fn settings_layer(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if super::super::settings_window::on()
-            || self.viewer.is_some()
-            || !self.settings.sheet.read(cx).is_shown(cx)
-        {
-            return None;
-        }
-        let t = tokens::current(cx).clone();
-        let frame = self.sheet_frame(&t, window, cx).covering_passive_card();
-        let this = cx.weak_entity();
-        let on_event = cx.listener(|view, event: &SheetEvent, window, cx| {
-            view.settings_event(event.clone(), window, cx);
-        });
-        let route = self.settings_route(cx);
-        let body = self.settings_snapshot().build_body(&route, on_event, &t);
-        let sheet = crate::settings::sheet(&self.settings.sheet, frame, body).close(
-            "escape",
-            move |window, cx| {
-                let _ = this.update(cx, |view, cx| view.close_settings(window, cx));
-            },
-        );
-        Some(sheet.into_any_element())
     }
 }

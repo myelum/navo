@@ -1041,7 +1041,6 @@ fn showing_hidden_settings_while_offscreen_closes_and_reopens_on_screen(cx: &mut
         origin: point(px(3000.), px(2000.)),
         size: size(px(600.), px(500.)),
     };
-    let main = gpui_kit::WindowHandle::<NavoWindow>::new(rig.window.window_id());
     let offscreen: AnyWindowHandle = cx.update(|cx| {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(offscreen_bounds)),
@@ -1054,7 +1053,7 @@ fn showing_hidden_settings_while_offscreen_closes_and_reopens_on_screen(cx: &mut
     let view = rig.view.clone();
     cx.update_window(rig.window, |_, window, cx| {
         view.update(cx, |view, cx| {
-            view.settings.host.open(offscreen, main, None);
+            view.settings.host.open(offscreen, None);
             view.hide_settings_window(window, cx);
         });
     })

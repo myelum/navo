@@ -16,7 +16,6 @@ use crate::tokens;
 /// and is mirrored into `snapshot` outside `render` so drawing this window never reassigns
 /// `NavoWindow`'s tracked GPUI window.
 pub(in crate::window_view) struct SettingsWindow {
-    navo: WeakEntity<NavoWindow>,
     main: WindowHandle<NavoWindow>,
     snapshot: Option<SettingsSnapshot>,
     _watches: Vec<Subscription>,
@@ -26,7 +25,7 @@ impl SettingsWindow {
     /// Builds the Settings view, mirroring `NavoWindow` snapshots on notifications and theme
     /// updates and forwarding window moves/resizes back to Navo for session placement persistence.
     pub(super) fn new(
-        navo: WeakEntity<NavoWindow>,
+        navo: &WeakEntity<NavoWindow>,
         main: WindowHandle<NavoWindow>,
         snapshot: Option<SettingsSnapshot>,
         window: &mut Window,
@@ -45,7 +44,6 @@ impl SettingsWindow {
             defer_bounds(view.main, shown, cx);
         }));
         Self {
-            navo,
             main,
             snapshot,
             _watches: watches,
@@ -135,10 +133,7 @@ impl Render for SettingsWindow {
         let Some(snapshot) = &self.snapshot else {
             return root;
         };
-        let route = SettingsRoute {
-            navo: self.navo.clone(),
-            main: Some(main),
-        };
+        let route = SettingsRoute { main };
         let on_event = NavoWindow::settings_listener(main, |navo, event, window, cx| {
             navo.settings_window_event(event, window, cx);
         });

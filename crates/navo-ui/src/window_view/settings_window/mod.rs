@@ -24,7 +24,6 @@ const MIN_H: f32 = 420.0;
 pub(in crate::window_view) struct SettingsHost {
     window: Option<WindowHandle<SettingsWindow>>,
     handle: Option<AnyWindowHandle>,
-    main: Option<WindowHandle<NavoWindow>>,
     raw: Option<RawWindowHandle>,
     user_hidden: bool,
     follow_hidden: bool,
@@ -37,19 +36,12 @@ impl SettingsHost {
     pub(in crate::window_view) fn open(
         &mut self,
         handle: AnyWindowHandle,
-        main: WindowHandle<NavoWindow>,
         raw: Option<RawWindowHandle>,
     ) {
         self.window = Some(WindowHandle::<SettingsWindow>::new(handle.window_id()));
         self.handle = Some(handle);
-        self.main = Some(main);
         self.raw = raw;
         self.user_hidden = false;
-    }
-
-    /// Returns Navo's window handle while the Settings window is open.
-    pub(in crate::window_view) fn main(&self) -> Option<WindowHandle<NavoWindow>> {
-        self.main
     }
 
     /// Shows and activates an already-open Settings window; false when none is live.
@@ -219,11 +211,6 @@ impl SettingsHost {
     }
 }
 
-/// Whether the Settings window replaces the overlay (always on; kept until overlay removal).
-pub(in crate::window_view) fn on() -> bool {
-    true
-}
-
 /// Runs `f` on Navo's view inside Navo's own window. `gpui_kit::open_window` wraps the root
 /// in `base::Root`, so the typed handle resolves through the root's content view.
 pub(in crate::window_view) fn update_navo<R>(
@@ -266,65 +253,43 @@ fn deliver_action(main: WindowHandle<NavoWindow>, f: SettingsActionHandler, cx: 
     }
 }
 
-/// Routing target for Settings actions and key listeners: routes onto `main` when Settings
-/// runs in its own floating window, else runs directly on `navo` in overlay mode.
+/// Routing target for Settings actions and key listeners onto Navo's main window.
 #[derive(Clone)]
 pub(in crate::window_view) struct SettingsRoute {
-    pub(in crate::window_view) navo: WeakEntity<NavoWindow>,
-    pub(in crate::window_view) main: Option<WindowHandle<NavoWindow>>,
+    pub(in crate::window_view) main: WindowHandle<NavoWindow>,
 }
 
 impl SettingsRoute {
-    /// Builds a handler that stops propagation synchronously and routes onto Navo's window
-    /// when Settings runs in its own window, else runs directly on the overlay window.
+    /// Builds a handler that stops propagation synchronously and routes onto Navo's window.
     pub(in crate::window_view) fn listener_stopping<E: Clone + 'static>(
         &self,
         f: impl Fn(&mut NavoWindow, &E, &mut Window, &mut Context<NavoWindow>) + 'static,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
         let main = self.main;
-        let this = self.navo.clone();
         let f: SettingsEventHandler<E> = Rc::new(f);
-        move |event: &E, window: &mut Window, cx: &mut App| {
+        move |event: &E, _window: &mut Window, cx: &mut App| {
             cx.stop_propagation();
+            let event = event.clone();
             let f = Rc::clone(&f);
-            if let Some(main) = main {
-                let event = event.clone();
-                cx.defer(move |cx| deliver_event(main, event, f, cx));
-            } else {
-                let _ = this.update(cx, |navo, cx| f(navo, event, window, cx));
-            }
+            cx.defer(move |cx| deliver_event(main, event, f, cx));
         }
     }
 
-    /// Builds an action or click handler that routes onto Navo's window when Settings runs
-    /// in its own window, else runs directly on the overlay window.
+    /// Builds an action or click handler that routes onto Navo's window.
     pub(in crate::window_view) fn action<E: 'static>(
         &self,
         f: impl Fn(&mut NavoWindow, &mut Window, &mut Context<NavoWindow>) + 'static,
     ) -> impl Fn(&E, &mut Window, &mut App) + 'static {
         let main = self.main;
-        let this = self.navo.clone();
         let f: SettingsActionHandler = Rc::new(f);
-        move |_: &E, window: &mut Window, cx: &mut App| {
+        move |_: &E, _window: &mut Window, cx: &mut App| {
             let f = Rc::clone(&f);
-            if let Some(main) = main {
-                cx.defer(move |cx| deliver_action(main, f, cx));
-            } else {
-                let _ = this.update(cx, |navo, cx| f(navo, window, cx));
-            }
+            cx.defer(move |cx| deliver_action(main, f, cx));
         }
     }
 }
 
 impl NavoWindow {
-    /// Returns the active routing target for Settings controls built from this window.
-    pub(in crate::window_view) fn settings_route(&self, cx: &Context<Self>) -> SettingsRoute {
-        SettingsRoute {
-            navo: cx.weak_entity(),
-            main: self.settings.host.main(),
-        }
-    }
-
     /// Builds an `on_event` handler that routes one cloned event onto Navo's own window:
     /// propagation stops synchronously, then the cloned event runs deferred on Navo.
     pub(in crate::window_view) fn settings_listener<E: Clone + 'static>(
@@ -371,14 +336,13 @@ impl NavoWindow {
                     .read(cx)
                     .settings_open_placement(navo_bounds, navo_display, cx)
             });
-            let Some((handle, view, settings_raw)) =
-                open_the_window(navo.clone(), main, placement, cx)
+            let Some((handle, view, settings_raw)) = open_the_window(&navo, main, placement, cx)
             else {
-                let _ = navo.update(cx, |navo, cx| navo.reset_settings_on_close(true, cx));
+                let _ = navo.update(cx, |navo, cx| navo.reset_settings_on_close(cx));
                 return;
             };
             if update_navo(&main, cx, |navo, window, cx| {
-                navo.settings.host.open(handle, main, settings_raw);
+                navo.settings.host.open(handle, settings_raw);
                 navo.check_settings_owner(settings_raw, navo_raw);
                 navo.prepare_settings_window(window, cx);
                 cx.notify();
@@ -427,7 +391,7 @@ impl NavoWindow {
             return;
         }
         self.remember_settings_placement(cx);
-        self.reset_settings_on_close(true, cx);
+        self.reset_settings_on_close(cx);
         self.settings.host.close(cx);
     }
 
@@ -455,7 +419,7 @@ impl NavoWindow {
             return;
         }
         self.record_settings_shown(shown, cx);
-        self.reset_settings_on_close(true, cx);
+        self.reset_settings_on_close(cx);
         if was_active {
             window.activate_window();
         }
@@ -500,7 +464,7 @@ fn focus_in_settings(this: WeakEntity<NavoWindow>, handle: AnyWindowHandle, cx: 
 
 /// Opens the floating Settings window and returns its handle, view entity and native raw handle.
 fn open_the_window(
-    navo: WeakEntity<NavoWindow>,
+    navo: &WeakEntity<NavoWindow>,
     main: WindowHandle<NavoWindow>,
     placement: Option<(DisplayId, WindowBounds)>,
     cx: &mut App,
