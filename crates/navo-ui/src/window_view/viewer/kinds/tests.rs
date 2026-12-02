@@ -379,19 +379,6 @@ fn listed(kind: &dyn ViewerKind) -> Vec<&'static str> {
 }
 
 #[test]
-fn a_memory_image_owns_the_inspector_strip_charts_and_row_bars() {
-    assert_eq!(
-        listed(&super::memory::MemoryKind),
-        [
-            "view.opens_inspector",
-            "view.memory_strip",
-            "view.charts",
-            "view.row_bars",
-        ]
-    );
-}
-
-#[test]
 fn a_table_or_outline_viewer_owns_the_inspector_toggle_only() {
     for kind in [&super::trace::TraceKind as &dyn ViewerKind] {
         assert_eq!(listed(kind), ["view.opens_inspector"]);

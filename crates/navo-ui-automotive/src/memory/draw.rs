@@ -1,17 +1,17 @@
 use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::{ClickEvent, HighlightStyle, Role, Stateful, StyledText, WeakEntity};
 use navo_automotive::Row;
+use navo_ui::prelude::*;
+use navo_ui::primitives::VirtualList;
+use navo_ui::tokens::{self, Theme};
+use navo_ui::viewer_sdk::rich_header::{HeaderParts, header};
+use navo_ui::viewer_sdk::search_bar::{BarLook, bar_row};
+use navo_ui::viewer_sdk::view_button;
 
 use super::entries::name;
 use super::keys::CONTEXT;
 use super::text::{Check, address, ascii, columns, gap_row, hex_cells, status};
 use super::{Focus, Index, MemoryView};
-use crate::prelude::*;
-use crate::primitives::VirtualList;
-use crate::tokens::{self, Theme};
-use crate::window_view::viewer::rich_header::{HeaderParts, header};
-use crate::window_view::viewer::search::bar::{BarLook, bar_row};
-use crate::window_view::viewer::view_menu::view_button;
 
 const EMPTY: [Option<u8>; 32] = [None; 32];
 

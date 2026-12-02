@@ -4,13 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use navo_automotive::{Format, Image, IndexError, Layout, LayoutOptions, Watch, index};
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::background::{Job, Ranged, Throttle, ranged, spawn_job};
+use navo_ui::window_view::Host;
 
 use super::entries::entries;
 use super::text::is_wide;
 use super::{Fetched, Index, MemoryView, Ready, Windows};
-use crate::prelude::*;
-use crate::window_view::viewer::background::{Job, Ranged, Throttle, ranged, spawn_job};
-use crate::window_view::viewer::body::Host;
 
 const INDEX_EVERY: Duration = Duration::from_millis(100);
 const CHUNK: usize = 1024 * 1024;

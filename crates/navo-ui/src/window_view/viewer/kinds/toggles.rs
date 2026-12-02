@@ -28,15 +28,11 @@ const MEMORY_STRIP: CommandSpec = spec(
     "view.memory_strip",
     "cmd-view-memory-strip",
 );
-const CHARTS: CommandSpec = spec("viewer::ToggleCharts", "view.charts", "cmd-view-charts");
 const ROW_BARS: CommandSpec = spec(
     "viewer::ToggleRowBars",
     "view.row_bars",
     "cmd-view-row-bars",
 );
-
-/// The toggles of a memory image viewer.
-pub(super) const MEMORY: &[CommandSpec] = &[INSPECTOR, MEMORY_STRIP, CHARTS, ROW_BARS];
 
 /// The toggles of a table or outline viewer: its inspector.
 pub(super) const INSPECTOR_ONLY: &[CommandSpec] = &[INSPECTOR];

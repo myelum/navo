@@ -3,7 +3,6 @@ mod font;
 mod hex;
 mod image;
 mod markdown;
-mod memory;
 mod pdf;
 mod table;
 mod text;
@@ -180,7 +179,6 @@ impl Kinds {
             Arc::new(markdown::MarkdownKind),
             Arc::new(archive::Archive),
             Arc::new(font::Font),
-            Arc::new(memory::MemoryKind),
             Arc::new(trace::TraceKind),
             Arc::new(pdf::Pdf),
         ])

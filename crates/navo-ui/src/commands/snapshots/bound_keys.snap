@@ -388,7 +388,6 @@ markdown.copy_block | ctrl-c | Markdown
 markdown.next_link | tab | Markdown
 markdown.open_link | enter | Markdown
 markdown.previous_link | shift-tab | Markdown
-memory.go_to_item | enter | MemoryImage
 multi_rename.close | escape | MultiRename
 multi_rename.copy_names | ctrl-shift-c | MultiRename
 multi_rename.counter_per_folder | ctrl-shift-f | MultiRename

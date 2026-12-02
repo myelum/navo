@@ -1,3 +1,5 @@
+//! Memory image viewer for Intel HEX, Motorola S-record, and TI-TXT files.
+
 mod draw;
 mod drawers;
 mod entries;
@@ -15,21 +17,21 @@ use std::sync::Arc;
 
 use gpui_kit::{AnyView, FocusHandle, Subscription};
 use navo_automotive::{Format, Image, Layout, Row};
+use navo_ui::prelude::*;
+use navo_ui::primitives::{ListScroll, TextFieldState};
+use navo_ui::settings::Values;
+use navo_ui::side_sheet::SheetState;
+use navo_ui::viewer_sdk::background::Job;
+use navo_ui::viewer_sdk::keys_bar::{hint, hints};
+use navo_ui::viewer_sdk::parts::{AUTOMOTIVE, PartSet};
+use navo_ui::viewer_sdk::search_bar::GO_TO_KEYS;
+use navo_ui::window_view::{BodyKeys, Host, Key, ViewerBody};
 
-pub(super) use keys::bind_keys;
+pub(crate) use keys::bind_keys;
 
 use self::entries::{Entry, entry_at};
-use super::background::Job;
-use super::body::{BodyKeys, Host, Key, ViewerBody};
-use super::keys_bar::{hint, hints};
-use super::parts::{AUTOMOTIVE, PartSet};
-use super::search::bar::GO_TO_KEYS;
-use crate::prelude::*;
-use crate::primitives::{ListScroll, TextFieldState};
-use crate::settings::Values;
-use crate::side_sheet::SheetState;
 
-pub(in crate::window_view::viewer) struct MemoryFile {
+pub(crate) struct MemoryFile {
     pub len: u64,
     pub format: Format,
 }
@@ -72,7 +74,7 @@ enum Focus {
     Navigator,
 }
 
-pub(in crate::window_view::viewer) struct MemoryView {
+pub(crate) struct MemoryView {
     title: SharedString,
     len: u64,
     format: Format,
@@ -166,10 +168,10 @@ impl MemoryView {
     }
 }
 
-pub(in crate::window_view::viewer) struct MemoryBody(pub Entity<MemoryView>);
+pub(crate) struct MemoryBody(pub Entity<MemoryView>);
 
 impl MemoryBody {
-    pub(in crate::window_view::viewer) fn new(file: &MemoryFile, host: Host, cx: &mut App) -> Self {
+    pub(crate) fn new(file: &MemoryFile, host: Host, cx: &mut App) -> Self {
         Self(cx.new(|cx| MemoryView::new(file, host, cx)))
     }
 }
@@ -232,8 +234,8 @@ impl ViewerBody for MemoryBody {
 #[cfg(test)]
 mod key_tests {
     use super::*;
-    use crate::window_view::viewer::keys_bar::rebind_all;
     use gpui_kit::TestAppContext;
+    use navo_ui::test_support::rebind_all;
 
     #[gpui_kit::test]
     fn memory_hints_show_user_keys(cx: &mut TestAppContext) {

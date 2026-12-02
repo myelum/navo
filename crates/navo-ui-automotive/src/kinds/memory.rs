@@ -1,13 +1,18 @@
-use navo_automotive::{EXTENSIONS, sniff};
+//! Viewer kind for memory image files (`MemoryKind`).
 
-use super::{Load, Loaded, Slot, Sniff, ViewerKind, named, toggles};
-use crate::prelude::*;
-use crate::window_view::viewer::body::{Attach, ViewerBody};
-use crate::window_view::viewer::memory::{MemoryBody, MemoryFile};
+use navo_automotive::{EXTENSIONS, sniff};
+use navo_ui::commands::CommandSpec;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::named;
+use navo_ui::window_view::{Attach, Load, Loaded, Slot, Sniff, ViewerBody, ViewerKind};
+
+use super::toggles;
+use crate::memory::{MemoryBody, MemoryFile};
 
 const MEMORY_IMAGE: u8 = 70;
 
-pub(super) struct MemoryKind;
+/// Viewer kind for Intel HEX, Motorola S-record, and TI-TXT memory images.
+pub struct MemoryKind;
 
 impl ViewerKind for MemoryKind {
     fn id(&self) -> &'static str {
@@ -51,7 +56,11 @@ impl ViewerKind for MemoryKind {
         Ok(Box::new(MemoryBody::new(&file, attach.host, cx)))
     }
 
-    fn commands(&self) -> &'static [crate::commands::CommandSpec] {
+    fn commands(&self) -> &'static [CommandSpec] {
         toggles::MEMORY
+    }
+
+    fn bind_keys(&self, cx: &mut App) {
+        crate::memory::bind_keys(cx);
     }
 }

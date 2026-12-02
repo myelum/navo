@@ -349,8 +349,6 @@ markdown.open_link | enter | Markdown
 markdown.next_link | tab | Markdown
 markdown.previous_link | shift-tab | Markdown
 markdown.copy_block | ctrl-c | Markdown
-[memory_image]
-memory.go_to_item | enter | MemoryImage
 [space_view]
 space.next_part | tab | Space
 space.previous_part | shift-tab | Space

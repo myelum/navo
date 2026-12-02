@@ -6,12 +6,17 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, px, size,
 };
+use navo_ui::settings::{Change, Field, Value, Values};
+use navo_ui::test_support::{
+    Log, Setup, fake_with, hooks, label, open_options, options_with, press, press_only, redraw,
+    settle, text_of, type_in, viewer_open, visible, window_with,
+};
+use navo_ui::window_view::{
+    FileHooks, Kinds, NavoWindow, SettingsHooks, SettingsNews, StartOptions,
+};
 
-use super::structured::open_named;
-use super::{Setup, has_editor, label, press_only, redraw, text_of, visible};
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle, type_in};
-use crate::window_view::viewer::{FileHooks, Kinds};
+use super::helpers_bcde::open_named;
+use crate::register;
 
 const EXAMPLE: &str = "\
 :10010000214601360121470136007EFE09D2190140\r
@@ -31,7 +36,7 @@ const WITH_GAP: &str = "\
 ";
 
 fn open(cx: &mut TestAppContext, name: &str, text: &str) -> (AnyWindowHandle, Entity<NavoWindow>) {
-    let (window, view, _) = open_named(cx, name, Setup::new(text.as_bytes().to_vec()));
+    let (window, view) = open_named(cx, name, Setup::new(text.as_bytes().to_vec()));
     settle(cx, &view);
     redraw(cx, window);
     settle(cx, &view);
@@ -102,8 +107,11 @@ fn a_gap_folds_into_one_row_and_a_bad_checksum_shows_in_the_status(cx: &mut Test
 #[gpui_kit::test]
 fn a_hex_file_that_is_not_intel_hex_opens_as_text(cx: &mut TestAppContext) {
     let (window, view) = open(cx, "notes.hex", "color: #ff8800\nsize: 12\n");
-    assert!(has_editor(cx, &view));
+    assert!(viewer_open(cx, &view));
+    assert!(visible(cx, window, "viewer-title"));
+    assert_eq!(text_of(cx, window, "viewer-mode"), "");
     assert!(!visible(cx, window, "memory-image"));
+    assert!(!visible(cx, window, "paged-body"));
 }
 
 #[gpui_kit::test]
@@ -138,7 +146,7 @@ fn both_drawers_start_closed_and_open_on_their_keys(cx: &mut TestAppContext) {
     press(cx, window, &view, "escape");
     settle_motion(cx, window, &view);
     assert!(!visible(cx, window, "memory-navigator"));
-    assert!(view.read_with(cx, |view, _| view.viewer_location().is_some()));
+    assert!(viewer_open(cx, &view));
     assert!(label(cx, window, ("memory-row", 0)).starts_with("0x08000000"));
 }
 
@@ -156,15 +164,28 @@ fn enter_in_the_navigator_jumps_to_the_picked_range(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_inspector_opens_by_itself_when_the_setting_asks(cx: &mut TestAppContext) {
-    let (window, view) = open(cx, "app.hex", WITH_GAP);
-    let rich = crate::settings::Values::default().with(&crate::settings::Change {
-        field: crate::settings::Field::AutomotivePreset,
-        value: crate::settings::Value::Pick(1),
+    let (settings, news) = SettingsHooks::none().channel();
+    let options = StartOptions {
+        settings,
+        ..options_with(
+            fake_with("app.hex", WITH_GAP.len() as u64),
+            hooks(Setup::new(WITH_GAP.as_bytes().to_vec()), &Log::default()),
+            register(Kinds::builtin(), true),
+        )
+    };
+    let (window, view) = open_options(cx, options);
+    press(cx, window, &view, "down");
+    press_only(cx, window, "f3");
+    settle_motion(cx, window, &view);
+    let rich = Values::default().with(&Change {
+        field: Field::AutomotivePreset,
+        value: Value::Pick(1),
     });
-    cx.update_window(window, |_, window, cx| {
-        view.update(cx, |view, cx| view.set_values(rich, window, cx));
-    })
-    .expect("window");
+    assert!(news.send(SettingsNews::Applied {
+        values: rich,
+        generation: 1,
+    }));
+    settle_motion(cx, window, &view);
     press(cx, window, &view, "ctrl-b");
     press(cx, window, &view, "enter");
     settle_motion(cx, window, &view);
@@ -218,7 +239,7 @@ fn the_status_line_stays_visible_with_both_drawers_open(cx: &mut TestAppContext)
 fn a_failed_row_read_is_shown_once_and_not_retried_on_every_frame(cx: &mut TestAppContext) {
     let bytes = WITH_GAP.as_bytes().to_vec();
     let calls = Arc::new(AtomicUsize::new(0));
-    let base = super::hooks(Setup::new(bytes.clone()), &super::Log::default());
+    let base = hooks(Setup::new(bytes.clone()), &Log::default());
     let counted = calls.clone();
     let files = FileHooks {
         range: Arc::new(move |_, offset, len| {
@@ -232,8 +253,8 @@ fn a_failed_row_read_is_shown_once_and_not_retried_on_every_frame(cx: &mut TestA
         }),
         ..base
     };
-    let fs = super::structured::fake_with("app.hex", WITH_GAP.len() as u64);
-    let (window, view) = super::window_with(cx, fs, files, Kinds::builtin());
+    let fs = fake_with("app.hex", WITH_GAP.len() as u64);
+    let (window, view) = window_with(cx, fs, files, register(Kinds::builtin(), true));
     press(cx, window, &view, "down");
     press_only(cx, window, "f3");
     for _ in 0..5 {

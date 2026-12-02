@@ -1,15 +1,15 @@
 use gpui_kit::base::{ObservedElement, TestSupportExt};
 use gpui_kit::{ClickEvent, Role, Stateful, WeakEntity};
 use navo_automotive::Image;
+use navo_ui::format;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{IconName, VirtualList, icon};
+use navo_ui::side_sheet::{SheetFrame, Side, SideSheet};
+use navo_ui::tokens::{self, Theme};
 
 use super::entries;
 use super::text::{padding_gaps, percent, problem, span, start, whole};
 use super::{Focus, MemoryView, Ready};
-use crate::format;
-use crate::prelude::*;
-use crate::primitives::{IconName, VirtualList, icon};
-use crate::side_sheet::{SheetFrame, Side, SideSheet};
-use crate::tokens::{self, Theme};
 
 const NAVIGATOR_WIDTH: f32 = 340.;
 const INSPECTOR_WIDTH: f32 = 380.;

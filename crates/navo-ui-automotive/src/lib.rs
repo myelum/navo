@@ -11,6 +11,7 @@ pub mod firmware_diff;
 pub mod kinds;
 mod map;
 mod mdf;
+mod memory;
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,7 @@ pub fn register(kinds: Kinds, enabled: bool) -> Kinds {
         return kinds;
     }
     kinds
+        .with(kinds::memory::MemoryKind)
         .with(kinds::elf::ElfKind)
         .with(kinds::map::MapKind)
         .with(kinds::mdf::MdfKind)
@@ -37,6 +39,7 @@ pub fn register(kinds: Kinds, enabled: bool) -> Kinds {
 
 /// Binds the automotive viewer action namespaces for standalone widget tests and `navo-ui-gallery`.
 pub fn bind_keys(cx: &mut App) {
+    memory::bind_keys(cx);
     elf::bind_keys(cx);
     map::bind_keys(cx);
 }

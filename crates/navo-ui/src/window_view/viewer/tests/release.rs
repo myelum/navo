@@ -12,14 +12,12 @@ use crate::window_view::tests::{press, settle};
 use crate::window_view::viewer::{Kinds, VIEWER_DOCUMENTS};
 
 const ASC: &[u8] = b"date Mon Oct 27 10:00:00.000 am 2026\nbase hex  timestamps absolute\n   0.010000 1  123             Rx   d 2 01 02\n";
-const INTEL_HEX: &[u8] = b":0400000001020304F2\n:00000001FF\n";
 
 type Rig = (AnyWindowHandle, Entity<NavoWindow>, Disk);
 
 fn every_kind() -> Vec<(&'static str, Vec<u8>)> {
     let mut files = samples();
     files.extend([
-        ("app.hex", INTEL_HEX.to_vec()),
         ("bus.asc", ASC.to_vec()),
     ]);
     files
@@ -98,7 +96,6 @@ fn every_kind_closed_in_the_viewer_holds_no_view_file_or_gpu_image(cx: &mut Test
         "table",
         "tree",
         "image",
-        "memory",
         "can-trace",
     ];
     assert_eq!(shown_kinds, expected);

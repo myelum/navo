@@ -13,13 +13,6 @@ use crate::window_view::tests::viewer_open;
 use crate::window_view::viewer::image::fixtures::{encoded, photo};
 
 const TEXT: &[u8] = b"one\r\ntwo\nthree\n";
-const MEMORY: &[u8] = b":020000040800F2
-:10000000000102030405060708090A0B0C0D0E0F78
-:10001000101112131415161718191A1B1C1D1E1F68
-:10010000202122232425262728292A2B2C2D2E2F77
-:0400000508000131BD
-:00000001FF
-";
 
 fn text_rows(numbers: bool, ends: bool) -> Vec<(String, bool)> {
     vec![
@@ -206,78 +199,6 @@ fn ctrl_b_does_nothing_in_the_image_view(cx: &mut TestAppContext) {
     assert!(viewer_open(cx, &rig.view));
 }
 
-fn automotive_rows(preset: usize, parts: [bool; 4]) -> Vec<(String, bool)> {
-    let presets = ["Simple", "Rich", "Custom"]
-        .iter()
-        .enumerate()
-        .map(|(at, label)| ((*label).to_owned(), at == preset));
-    let names = ["Open the inspector", "Memory strip", "Charts", "Row bars"];
-    let parts = names
-        .iter()
-        .zip(parts)
-        .map(|(label, on)| ((*label).to_owned(), on));
-    let tail = [
-        (String::new(), false),
-        ("Keep as default".to_owned(), false),
-        ("Reset to defaults".to_owned(), false),
-    ];
-    presets
-        .chain([(String::new(), false)])
-        .chain(parts)
-        .chain(tail)
-        .collect()
-}
-
-#[gpui_kit::test]
-fn the_automotive_view_menu_shows_its_preset_and_a_toggle_makes_it_custom(cx: &mut TestAppContext) {
-    let rig = rig(cx, ("a.hex", "b.hex"), MEMORY);
-    rig.press(cx, "alt-v");
-    assert_eq!(rig.rows(cx), automotive_rows(0, [false; 4]));
-    run_item(cx, rig.window, "Rich");
-    assert_eq!(rig.rows(cx), automotive_rows(1, [true; 4]));
-    press_key(cx, rig.window, "escape");
-    run_item(cx, rig.window, "Charts");
-    assert_eq!(rig.rows(cx), automotive_rows(2, [true, true, false, true]));
-    assert_eq!(rig.saved(), []);
-    assert_eq!(rig.setting(cx, Field::AutomotivePreset), Value::Pick(0));
-}
-
-#[gpui_kit::test]
-fn the_inspector_part_opens_the_inspector_on_pick_in_this_viewer(cx: &mut TestAppContext) {
-    let rig = rig(cx, ("a.hex", "b.hex"), MEMORY);
-    rig.press(cx, "alt-v");
-    run_item(cx, rig.window, "Open the inspector");
-    press_key(cx, rig.window, "escape");
-    press_key(cx, rig.window, "escape");
-    rig.press(cx, "ctrl-b");
-    rig.press(cx, "enter");
-    rig.settle(cx);
-    assert!(visible(cx, rig.window, "memory-inspector"));
-}
-
-#[gpui_kit::test]
-fn ctrl_b_and_ctrl_i_open_the_memory_drawers_and_escape_closes_the_top_one(
-    cx: &mut TestAppContext,
-) {
-    let rig = rig(cx, ("a.hex", "b.hex"), MEMORY);
-    rig.press(cx, "ctrl-b");
-    rig.settle(cx);
-    assert!(visible(cx, rig.window, "memory-navigator"));
-    rig.press(cx, "ctrl-i");
-    rig.settle(cx);
-    assert!(visible(cx, rig.window, "memory-inspector"));
-    rig.press(cx, "escape");
-    rig.settle(cx);
-    assert!(!visible(cx, rig.window, "memory-inspector"));
-    assert!(visible(cx, rig.window, "memory-navigator"));
-    rig.press(cx, "escape");
-    rig.settle(cx);
-    assert!(!visible(cx, rig.window, "memory-navigator"));
-    assert!(viewer_open(cx, &rig.view));
-    rig.press(cx, "escape");
-    assert!(!viewer_open(cx, &rig.view));
-}
-
 pub(super) fn note(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -341,16 +262,6 @@ fn the_line_ends_row_is_left_out_while_editing(cx: &mut TestAppContext) {
         "{rows:?}"
     );
     assert!(rows.iter().any(|(text, _)| text == "Line numbers"));
-}
-
-#[gpui_kit::test]
-fn rich_then_custom_in_the_menu_keeps_every_automotive_part_shown(cx: &mut TestAppContext) {
-    let rig = rig(cx, ("a.hex", "b.hex"), MEMORY);
-    rig.press(cx, "alt-v");
-    run_item(cx, rig.window, "Rich");
-    press_key(cx, rig.window, "escape");
-    run_item(cx, rig.window, "Custom");
-    assert_eq!(rig.rows(cx), automotive_rows(2, [true; 4]));
 }
 
 fn table_rows(preset: usize, inspector: bool) -> Vec<(String, bool)> {

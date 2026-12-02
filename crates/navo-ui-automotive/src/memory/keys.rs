@@ -1,20 +1,20 @@
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::{Focusable, Stateful};
+use navo_ui::prelude::*;
+use navo_ui::primitives::text_field_state;
+use navo_ui::viewer_sdk::actions::{
+    Back, GoEnd, GoStart, LeftDrawer, OpenGoTo, PageDown, PageUp, RightDrawer, RowDown, RowUp,
+};
 
 use super::text::{address, parse_address, span, whole};
 use super::{Drawer, Focus, GoTo, MemoryView};
-use crate::prelude::*;
-use crate::primitives::text_field_state;
-use crate::window_view::viewer::{
-    Back, GoEnd, GoStart, LeftDrawer, OpenGoTo, PageDown, PageUp, RightDrawer, RowDown, RowUp,
-};
 
 pub(super) const CONTEXT: &str = "MemoryImage";
 
 gpui_kit::actions!(memory_image, [PickItem]);
 
-pub(in crate::window_view::viewer) fn bind_keys(cx: &mut App) {
-    crate::commands::bind_namespace(cx, "memory_image");
+pub(crate) fn bind_keys(cx: &mut App) {
+    navo_ui::commands::bind_namespace(cx, "memory_image");
 }
 
 fn step(at: u64, by: i64, len: u64) -> u64 {

@@ -3,8 +3,7 @@ use std::ops::Range;
 
 use navo_automotive::{Image, Problem, Start};
 use navo_l10n::t;
-
-use crate::format;
+use navo_ui::format;
 
 const WIDE: u64 = 0xFFFF_FFFF;
 

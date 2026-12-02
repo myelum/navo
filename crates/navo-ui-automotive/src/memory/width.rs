@@ -1,10 +1,10 @@
 use gpui_kit::{TextRun, Window, font};
 use navo_automotive::Row;
+use navo_ui::prelude::*;
+use navo_ui::tokens::Theme;
 
 use super::jobs::options;
 use super::{Index, MemoryView, Ready};
-use crate::prelude::*;
-use crate::tokens::Theme;
 
 const NARROW: u64 = 16;
 const WIDE: u64 = 32;

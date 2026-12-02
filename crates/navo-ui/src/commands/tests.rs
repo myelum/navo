@@ -9,7 +9,7 @@ use super::{
 use crate::app_menu::MenuCommand;
 use crate::host_os::HOST_OS;
 
-const NAMESPACES: [&str; 30] = [
+const NAMESPACES: [&str; 29] = [
     "activity_strip",
     "app_menu",
     "can_trace",
@@ -24,7 +24,6 @@ const NAMESPACES: [&str; 30] = [
     "navo_tabs",
     "navo_window",
     "file_list",
-    "memory_image",
     "multi_rename",
     "path_input",
     "popup_menu",
@@ -43,14 +42,13 @@ const NAMESPACES: [&str; 30] = [
 ];
 
 /// Action namespaces owned by optional module crates (e.g. `navo-ui-automotive`).
-const MODULE_NAMESPACES: [&str; 2] = ["elf_view", "map_view"];
+const MODULE_NAMESPACES: [&str; 3] = ["elf_view", "map_view", "memory_image"];
 
 fn is_module_action(action: &str) -> bool {
     action
         .split_once("::")
         .is_some_and(|(space, _)| MODULE_NAMESPACES.contains(&space))
 }
-
 /// Kit widget actions that Navo's keymap binds (editor cursors); their names must still exist.
 const WIDGET_ACTIONS: [&str; 2] = ["input::AddCursorAbove", "input::AddCursorBelow"];
 
