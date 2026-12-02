@@ -1,15 +1,15 @@
 use gpui_kit::base::TestSupportExt;
 use gpui_kit::{ClickEvent, Role, WeakEntity};
 use navo_l10n::t;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{ColumnHead, VirtualList};
+use navo_ui::side_sheet::{SheetFrame, Side, SideSheet};
+use navo_ui::tokens::{self, Theme};
+use navo_ui::viewer_sdk::rich_header::{HeaderParts, header};
 
 use super::keys::CONTEXT;
 use super::text::{Check, heads, spaces_detail, status};
 use super::{Index, MdfView};
-use crate::prelude::*;
-use crate::primitives::{ColumnHead, VirtualList};
-use crate::side_sheet::{SheetFrame, Side, SideSheet};
-use crate::tokens::{self, Theme};
-use crate::window_view::viewer::rich_header::{HeaderParts, header};
 
 const INSPECTOR_WIDTH: f32 = 380.;
 

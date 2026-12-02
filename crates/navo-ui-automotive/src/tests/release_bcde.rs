@@ -15,6 +15,8 @@ use navo_ui::window_view::{
 
 use super::helpers_bcde::rest;
 use crate::kinds::description::{A2lKind, DbcKind};
+use crate::kinds::mdf::MdfKind;
+use crate::mdf::tests::DEMO as MDF;
 use crate::register;
 
 const DBC: &[u8] = b"BO_ 42 Frame: 8 Sender\n SG_ Speed : 0|8@1+ (1,0) [0|255] \"rpm\" Receiver\n";
@@ -194,7 +196,8 @@ fn assert_kind_releases(
 }
 
 #[gpui_kit::test]
-fn description_kinds_closed_in_the_viewer_hold_no_view_file_or_gpu_image(cx: &mut TestAppContext) {
+fn bcde_kinds_closed_in_the_viewer_hold_no_view_file_or_gpu_image(cx: &mut TestAppContext) {
+    assert_kind_releases(cx, &MdfKind, "chips.mdf", MDF.as_bytes(), "mdf-status");
     assert_kind_releases(cx, &A2lKind, "sample.a2l", A2L, "description-outline");
     assert_kind_releases(cx, &DbcKind, "sample.dbc", DBC, "description-outline");
 }

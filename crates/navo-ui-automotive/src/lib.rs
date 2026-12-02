@@ -10,6 +10,7 @@ mod elf;
 pub mod firmware_diff;
 pub mod kinds;
 mod map;
+mod mdf;
 
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ pub fn register(kinds: Kinds, enabled: bool) -> Kinds {
     kinds
         .with(kinds::elf::ElfKind)
         .with(kinds::map::MapKind)
+        .with(kinds::mdf::MdfKind)
         .with(kinds::description::DbcKind)
         .with(kinds::description::A2lKind)
 }

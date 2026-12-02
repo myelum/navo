@@ -1,10 +1,10 @@
 use gpui_kit::Stateful;
-
-use super::MdfView;
-use crate::prelude::*;
-use crate::window_view::viewer::{
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::actions::{
     Back, GoEnd, GoStart, PageDown, PageUp, RightDrawer, RowDown, RowUp,
 };
+
+use super::MdfView;
 
 pub(super) const CONTEXT: &str = "Mdf";
 

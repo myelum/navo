@@ -1,8 +1,7 @@
 use navo_automotive::mdf::ChipKind;
 use navo_automotive::{Mdf, MdfProblem};
 use navo_l10n::t;
-
-use crate::format;
+use navo_ui::format;
 
 pub(super) fn heads() -> [String; 7] {
     [

@@ -17,7 +17,6 @@ mod language;
 mod lister;
 mod lsp;
 mod markdown;
-mod mdf;
 mod memory;
 mod menu;
 mod modes;

@@ -1,27 +1,29 @@
+//! Memory definition (`.mdf`) table viewer and chip inspector.
+
 mod draw;
 mod jobs;
 mod keys;
 mod text;
 
 #[cfg(test)]
-pub(in crate::window_view::viewer) mod tests;
+pub(crate) mod tests;
 
 use std::any::Any;
 use std::sync::Arc;
 
 use gpui_kit::{AnyView, FocusHandle, Subscription};
 use navo_automotive::Mdf;
+use navo_ui::prelude::*;
+use navo_ui::primitives::{ColumnAlign, ColumnSet, ColumnSpec, ListScroll};
+use navo_ui::settings::Values;
+use navo_ui::side_sheet::SheetState;
+use navo_ui::viewer_sdk::background::Job;
+use navo_ui::viewer_sdk::parts::{AUTOMOTIVE_TABLE, PartSet};
+use navo_ui::window_view::{BodyKeys, Host, ViewerBody};
 
 use self::text::heads;
-use super::background::Job;
-use super::body::{BodyKeys, Host, ViewerBody};
-use super::parts::{AUTOMOTIVE_TABLE, PartSet};
-use crate::prelude::*;
-use crate::primitives::{ColumnAlign, ColumnSet, ColumnSpec, ListScroll};
-use crate::settings::Values;
-use crate::side_sheet::SheetState;
 
-pub(in crate::window_view::viewer) struct MdfFile {
+pub(crate) struct MdfFile {
     pub len: u64,
 }
 
@@ -36,7 +38,7 @@ enum Index {
     Failed(SharedString),
 }
 
-pub(in crate::window_view::viewer) struct MdfView {
+pub(crate) struct MdfView {
     title: SharedString,
     len: u64,
     focus: FocusHandle,
@@ -135,10 +137,10 @@ impl MdfView {
     }
 }
 
-pub(in crate::window_view::viewer) struct MdfBody(pub Entity<MdfView>);
+pub(crate) struct MdfBody(pub Entity<MdfView>);
 
 impl MdfBody {
-    pub(in crate::window_view::viewer) fn new(file: &MdfFile, host: &Host, cx: &mut App) -> Self {
+    pub(crate) fn new(file: &MdfFile, host: &Host, cx: &mut App) -> Self {
         Self(cx.new(|cx| MdfView::new(file, host, cx)))
     }
 }

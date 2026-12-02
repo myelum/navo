@@ -3,4 +3,5 @@
 pub mod description;
 pub mod elf;
 pub mod map;
+pub mod mdf;
 pub mod toggles;

@@ -1,14 +1,19 @@
+//! Viewer kind for memory definition (`.mdf`) files (`MdfKind`).
+
 use navo_automotive::sniff_mdf;
 use navo_l10n::t;
+use navo_ui::commands::CommandSpec;
+use navo_ui::prelude::*;
+use navo_ui::viewer_sdk::named;
+use navo_ui::window_view::{Attach, Load, Loaded, Slot, Sniff, ViewerBody, ViewerKind};
 
-use super::{Load, Loaded, Slot, Sniff, ViewerKind, named, toggles};
-use crate::prelude::*;
-use crate::window_view::viewer::body::{Attach, ViewerBody};
-use crate::window_view::viewer::mdf::{MdfBody, MdfFile};
+use super::toggles;
+use crate::mdf::{MdfBody, MdfFile};
 
 const MEMORY_DEFINITION: u8 = 70;
 
-pub(super) struct MdfKind;
+/// Viewer kind for text memory definition (`.mdf`) files.
+pub struct MdfKind;
 
 fn is_mdf(sniff: &Sniff<'_>) -> bool {
     named(sniff.name, &["mdf"]) && !sniff.looks_binary() && sniff_mdf(sniff.head)
@@ -53,7 +58,7 @@ impl ViewerKind for MdfKind {
         Ok(Box::new(MdfBody::new(&file, &attach.host, cx)))
     }
 
-    fn commands(&self) -> &'static [crate::commands::CommandSpec] {
+    fn commands(&self) -> &'static [CommandSpec] {
         toggles::INSPECTOR_ONLY
     }
 }

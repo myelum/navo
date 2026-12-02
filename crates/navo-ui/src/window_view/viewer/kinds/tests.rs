@@ -393,10 +393,7 @@ fn a_memory_image_owns_the_inspector_strip_charts_and_row_bars() {
 
 #[test]
 fn a_table_or_outline_viewer_owns_the_inspector_toggle_only() {
-    for kind in [
-        &super::mdf::MdfKind as &dyn ViewerKind,
-        &super::trace::TraceKind,
-    ] {
+    for kind in [&super::trace::TraceKind as &dyn ViewerKind] {
         assert_eq!(listed(kind), ["view.opens_inspector"]);
     }
 }

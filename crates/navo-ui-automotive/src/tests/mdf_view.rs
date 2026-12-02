@@ -1,19 +1,18 @@
 use std::time::Duration;
 
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use navo_ui::test_support::{Setup, label, press, redraw, settle, text_of, viewer_open, visible};
+use navo_ui::window_view::NavoWindow;
 
-use super::structured::open_named;
-use super::{Setup, has_editor, label, redraw, text_of, visible};
-use crate::window_view::NavoWindow;
-use crate::window_view::tests::{press, settle};
-use crate::window_view::viewer::mdf::tests::DEMO;
+use super::helpers_bcde::open_named;
+use crate::mdf::tests::DEMO;
 
 fn open_text(
     cx: &mut TestAppContext,
     name: &str,
     text: &str,
 ) -> (AnyWindowHandle, Entity<NavoWindow>) {
-    let (window, view, _) = open_named(cx, name, Setup::new(text.as_bytes().to_vec()));
+    let (window, view) = open_named(cx, name, Setup::new(text.as_bytes().to_vec()));
     for _ in 0..2 {
         cx.executor().advance_clock(Duration::from_secs(1));
         settle(cx, &view);
@@ -48,8 +47,11 @@ fn a_malformed_line_shows_in_the_status_line(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn mdf_text_in_a_txt_file_opens_as_text(cx: &mut TestAppContext) {
     let (window, view) = open_text(cx, "notes.txt", DEMO);
-    assert!(has_editor(cx, &view));
+    assert!(viewer_open(cx, &view));
+    assert!(visible(cx, window, "viewer-title"));
+    assert_eq!(text_of(cx, window, "viewer-mode"), "");
     assert!(!visible(cx, window, "mdf-status"));
+    assert!(!visible(cx, window, "paged-body"));
 }
 
 #[gpui_kit::test]

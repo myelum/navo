@@ -8,6 +8,7 @@ mod helpers;
 pub(crate) mod helpers_bcde;
 mod map_rich;
 mod map_view;
+mod mdf_view;
 mod release;
 mod release_bcde;
 mod space_keys;

@@ -1,9 +1,10 @@
 use navo_automotive::parse_mdf;
+use navo_ui::window_view::{Kinds, Sniff};
 
 use super::text::{rows, spaces_detail, status};
-use crate::window_view::viewer::{Kinds, Sniff};
+use crate::register;
 
-pub(in crate::window_view::viewer) const DEMO: &str = "\
+pub(crate) const DEMO: &str = "\
 # invented memory definition
 space linear 1 8
 space data 2 16
@@ -21,7 +22,7 @@ fn chosen(name: &str, head: &[u8]) -> Option<&'static str> {
         name,
         len: head.len() as u64,
     };
-    Kinds::builtin()
+    register(Kinds::builtin(), true)
         .choose(&sniff)
         .first()
         .map(|kind| kind.id())
