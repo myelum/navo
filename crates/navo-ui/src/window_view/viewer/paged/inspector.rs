@@ -67,12 +67,13 @@ fn decode_rows(t: &Theme, inspection: Inspection) -> Stateful<Div> {
         .flex()
         .flex_col()
         .flex_none()
-        // Well under half: the status line below the view takes height from the drawer, and the
-        // strings list must keep two rows after a copy adds a note to the footer.
-        .max_h(relative(0.4))
+        // Well under half: the status line and a wrapped F-key bar take height from the drawer,
+        // and the strings list must keep two full rows after a copy adds a note to the footer.
+        .max_h(relative(0.32))
         .overflow_y_scroll()
         .gap(t.spacing.xs)
-        .p(t.spacing.xl)
+        .px(t.spacing.xl)
+        .py(t.spacing.md)
         .children(
             inspection
                 .rows

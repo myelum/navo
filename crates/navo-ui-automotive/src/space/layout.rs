@@ -22,7 +22,8 @@ const HEAD_WIDTH: f32 = 200.;
 const WHO_SHARE: f32 = 5. / 12.;
 const STACKED_WHO: f32 = 0.4;
 const WIDE_CONTENT: f32 = 1100.;
-const TOP_SHARE: f32 = 0.55;
+/// Caps the scrollable region header so stacked narrow layouts keep rows visible in the table.
+const TOP_SHARE: f32 = 0.42;
 
 pub(super) const GROUPINGS: [(Grouping, &str); 4] = [
     (Grouping::Module, "space-group-module"),
