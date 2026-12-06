@@ -30,6 +30,7 @@ pub(super) fn counted(kind: OpKind, step: &Step) -> (u64, u64) {
         Step::CopyFile { size, .. } => (*size, 1),
         Step::WriteFile { staged_len, .. } => (*staged_len, 1),
         Step::RemoveFile { .. } | Step::MakeLink { .. } | Step::Recycle { .. } => (0, 1),
+        Step::RemoveLink { .. } | Step::RemoveFolder { .. } if kind == OpKind::Delete => (0, 1),
         Step::Rename { target, .. } if kind == OpKind::Rename && !is_temporary(target) => (0, 1),
         _ => (0, 0),
     }

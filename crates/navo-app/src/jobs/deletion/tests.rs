@@ -650,3 +650,137 @@ fn crash_before_delete_container_identity_commit_finishes_profile_recovery() {
     assert_eq!(fs.metadata(&fs.location("home/a")).unwrap().size, 8);
     assert!(fs.metadata(&entry.record.container).is_err());
 }
+
+#[test]
+fn retained_delete_reports_monotonic_progress_during_capture_and_keeps_root_details() {
+    let (_profile, dirs, journal) = setup();
+    let fs = FakeFs::new();
+    for index in 0..8 {
+        fs.add_file(&format!("home/docs/sub/file-{index}.txt"), 16);
+    }
+    fs.add_file("home/loose.txt", 16);
+    let roots = [fs.location("home/docs"), fs.location("home/loose.txt")];
+    let plan = delete(&fs, &roots);
+    let mut log = super::super::experimental_factory(journal.clone(), dirs.clone())(&plan).unwrap();
+    let confirmed = Some(navo_core::retention::RetentionPolicy::default());
+    log.check(LoggedOperation {
+        plan: &plan,
+        ops: &fs,
+        cancel: &CancelToken::new(),
+        progress: &mut |_| {},
+        waiting: &mut |_| {},
+        retain_deletes: confirmed,
+    })
+    .unwrap();
+    let mut seen = Vec::new();
+    let outcome = log
+        .execute(LoggedOperation {
+            plan: &plan,
+            ops: &fs,
+            cancel: &CancelToken::new(),
+            progress: &mut |progress| seen.push(progress.clone()),
+            waiting: &mut |_| {},
+            retain_deletes: confirmed,
+        })
+        .unwrap();
+    assert_eq!(outcome, JobOutcome::Done);
+    let expected_total = u64::try_from(plan.steps.len()).unwrap();
+    assert!(expected_total > 8);
+    assert_eq!(seen.last(), Some(&Progress::finished(&plan)));
+    assert_eq!(seen.last().unwrap().files_total, expected_total);
+    for pair in seen.windows(2) {
+        assert!(
+            pair[0].files_done <= pair[1].files_done,
+            "progress went backwards: {} -> {}",
+            pair[0].files_done,
+            pair[1].files_done
+        );
+    }
+    let mid = &seen[..seen.len() - 1];
+    assert!(
+        mid.iter()
+            .any(|p| p.files_done > 0 && p.files_done < expected_total),
+        "expected incremental progress before completion, got: {:?}",
+        mid.iter().map(|p| p.files_done).collect::<Vec<_>>()
+    );
+    assert!(
+        mid.iter().any(|p| {
+            p.current
+                .as_ref()
+                .is_some_and(|loc| loc.as_str().contains("file-"))
+        }),
+        "expected current path to advance through captured descendants"
+    );
+    let unfinished = super::super::lock(&journal).unfinished().unwrap();
+    let stored = unfinished.first().expect("job");
+    assert!(
+        stored
+            .steps
+            .iter()
+            .all(|step| step.state == navo_store::StepState::Done),
+        "all steps should be marked Done"
+    );
+    let root_seqs: Vec<u32> = navo_core::retention::delete_roots(&plan.steps)
+        .into_iter()
+        .map(|(seq, _)| seq)
+        .collect();
+    assert_eq!(root_seqs.len(), 2);
+    for seq in root_seqs {
+        assert!(
+            super::super::identity::read(&journal, stored.id, seq)
+                .unwrap()
+                .is_some(),
+            "root step {seq} must preserve its recorded identity detail"
+        );
+    }
+}
+
+#[test]
+fn retained_delete_of_empty_folders_and_links_reports_nonzero_progress() {
+    let (_profile, dirs, journal) = setup();
+    let fs = FakeFs::new();
+    fs.add_folder("home/empty/nested");
+    fs.make_link(&fs.location("home/empty"), &fs.location("home/shortcut"))
+        .unwrap();
+    let roots = [fs.location("home/empty"), fs.location("home/shortcut")];
+    let plan = delete(&fs, &roots);
+    let mut log = super::super::experimental_factory(journal, dirs.clone())(&plan).unwrap();
+    let confirmed = Some(navo_core::retention::RetentionPolicy::default());
+    log.check(LoggedOperation {
+        plan: &plan,
+        ops: &fs,
+        cancel: &CancelToken::new(),
+        progress: &mut |_| {},
+        waiting: &mut |_| {},
+        retain_deletes: confirmed,
+    })
+    .unwrap();
+    let mut seen = Vec::new();
+    let outcome = log
+        .execute(LoggedOperation {
+            plan: &plan,
+            ops: &fs,
+            cancel: &CancelToken::new(),
+            progress: &mut |progress| seen.push(progress.clone()),
+            waiting: &mut |_| {},
+            retain_deletes: confirmed,
+        })
+        .unwrap();
+    assert_eq!(outcome, JobOutcome::Done);
+    let expected_total = u64::try_from(plan.steps.len()).unwrap();
+    assert!(expected_total >= 3);
+    assert!(
+        seen.iter()
+            .all(|progress| progress.files_total == expected_total),
+        "files_total should match all delete steps ({expected_total}), saw: {:?}",
+        seen.iter().map(|p| p.files_total).collect::<Vec<_>>()
+    );
+    assert!(
+        seen[..seen.len() - 1]
+            .iter()
+            .any(|p| p.files_done > 0 && p.files_done < expected_total),
+        "expected incremental progress for empty folders + links, got: {:?}",
+        seen.iter().map(|p| p.files_done).collect::<Vec<_>>()
+    );
+    assert_eq!(seen.last().unwrap().files_done, expected_total);
+}

@@ -1,26 +1,59 @@
 use std::rc::Rc;
 
-use gpui_kit::{App, Bounds, Entity, Pixels, ScrollEvent, Window};
+use gpui_kit::{App, Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, Window, px};
 use navo_core::Command;
 
 use super::{KnownWidth, ListContext, ListState, PageRowsHandler, lift, row_index, row_number};
 use crate::primitives::ListScroll;
+
+pub(super) struct Followed {
+    pub scroll: ListScroll,
+    pub offset_y: Pixels,
+    pub followed: bool,
+}
+
+fn max_scroll_y(state: &ListState, len: usize, row_height: Pixels) -> Pixels {
+    let viewport = state
+        .list_bounds
+        .map(|bounds| bounds.size.height)
+        .unwrap_or_else(|| state.scroll.viewport_height());
+    let content = row_height * len as f32;
+    (content - viewport).max(px(0.))
+}
+
+fn clamped_offset_y(
+    state: &ListState,
+    (target, len): (usize, usize),
+    row_height: Pixels,
+) -> Pixels {
+    let max_scroll = max_scroll_y(state, len, row_height);
+    -(row_height * target as f32).min(max_scroll)
+}
 
 pub(super) fn follow_scroll(
     state: &Entity<ListState>,
     (wanted, len): (u64, usize),
     row_height: Pixels,
     cx: &mut App,
-) -> ListScroll {
+) -> Followed {
     state.update(cx, |state, _| {
         let key = (wanted, len, row_height);
+        let mut offset_y = state.scroll.offset_y();
+        let mut followed = false;
         if len > 0 && state.followed_scroll != Some(key) {
             state.followed_scroll = Some(key);
             if row_number(state.scroll.top_row(row_height)) != wanted {
-                state.scroll.scroll_to_top(row_index(wanted));
+                let target = row_index(wanted);
+                state.scroll.scroll_to_top(target);
+                offset_y = clamped_offset_y(state, (target, len), row_height);
+                followed = true;
             }
         }
-        state.scroll.clone()
+        Followed {
+            scroll: state.scroll.clone(),
+            offset_y,
+            followed,
+        }
     })
 }
 
@@ -35,20 +68,58 @@ fn shown_top(state: &ListState, len: usize, row_height: Pixels) -> u64 {
     row_number(state.scroll.top_row(row_height).min(last_top))
 }
 
+fn wheel_delta_y(event: &ScrollEvent, row_height: Pixels) -> f32 {
+    match event.delta {
+        ScrollDelta::Lines(delta) => delta.y * f32::from(row_height),
+        ScrollDelta::Pixels(delta) => f32::from(delta.y),
+    }
+}
+
+/// Releases any active selection-bar lift when the user wheels vertically, folding its offset
+/// into the scroll position so scrolling never jumps or fights the wheel.
+fn absorb_foot_lift(state: &mut ListState, len: usize, row_height: Pixels, delta_y: f32) -> bool {
+    if delta_y == 0. {
+        return false;
+    }
+    let foot = state.foot_lift;
+    if foot <= px(0.) {
+        state.foot_suppressed = true;
+        return false;
+    }
+    let max_scroll = max_scroll_y(state, len, row_height);
+    if delta_y < 0. && state.last_offset_y <= -max_scroll + px(0.5) {
+        return false;
+    }
+    let next_y = if delta_y > 0. && state.last_offset_y >= px(-0.5) {
+        (-foot + px(delta_y)).clamp(-max_scroll, px(0.))
+    } else {
+        (state.scroll.offset_y() - foot).clamp(-max_scroll, px(0.))
+    };
+    state.scroll.set_offset_y(next_y);
+    state.foot_lift = px(0.);
+    state.foot_suppressed = true;
+    true
+}
+
 pub(super) fn report_scroll(
     ctx: &Rc<ListContext>,
     watch: Watch,
 ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
     let ctx = ctx.clone();
-    move |_, window, cx| {
+    move |event, window, cx| {
         let known = ctx.props.view.scroll;
-        let top = watch.state.update(cx, |state, _| {
-            let top = shown_top(state, ctx.props.rows.len(), watch.row_height);
+        let len = ctx.props.rows.len();
+        let delta_y = wheel_delta_y(event, watch.row_height);
+        let (top, absorbed) = watch.state.update(cx, |state, _| {
+            let absorbed = absorb_foot_lift(state, len, watch.row_height, delta_y);
+            let top = shown_top(state, len, watch.row_height);
             state.synced_top = Some((known, top));
-            top
+            (top, absorbed)
         });
         if top != known {
             ctx.send(Command::PaneScroll { to: top }, window, cx);
+        } else if absorbed {
+            window.refresh();
         }
     }
 }
