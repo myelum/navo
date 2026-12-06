@@ -74,8 +74,12 @@ fn capture_all(
     }
     let counts = root_step_counts(roots, &operation.plan.steps);
     let mut progress = initial_progress(operation.plan);
+    let pre_finalize_cap = progress.files_total.saturating_sub(1);
     let mut completed_units = 0_u64;
     for ((seq, root), root_units) in roots.iter().zip(counts) {
+        if operation.cancel.is_cancelled() {
+            return Err("delete cancelled".to_owned());
+        }
         let identity = operation
             .ops
             .file_identity(root)
@@ -93,7 +97,7 @@ fn capture_all(
                 .min(root_units);
             let done = completed_units
                 .saturating_add(in_root)
-                .min(progress.files_total.saturating_sub(1));
+                .min(pre_finalize_cap);
             progress.files_done = progress.files_done.max(done);
             progress.current = Some(seen.current);
             progress.paused = operation.cancel.is_paused();
@@ -117,7 +121,7 @@ fn capture_all(
         completed_units = completed_units.saturating_add(root_units);
         progress.files_done = progress
             .files_done
-            .max(completed_units.min(progress.files_total));
+            .max(completed_units.min(pre_finalize_cap));
         progress.current = Some(root.clone());
         progress.paused = operation.cancel.is_paused();
         (operation.progress)(&progress);
@@ -194,10 +198,10 @@ fn mark_steps(
         log.step(*seq, StepOutcome::Done)
             .map_err(|error| format!("{error:?}"))?;
     }
-    (operation.progress)(&Progress::finished(operation.plan));
     if operation.cancel.is_cancelled() {
         return Err("delete cancelled".to_owned());
     }
+    (operation.progress)(&Progress::finished(operation.plan));
     Ok(())
 }
 

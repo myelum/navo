@@ -9,7 +9,7 @@ use gpui_kit::{
     MouseUpEvent, ParentElement, Pixels, Styled, Window, canvas, div, point, px,
 };
 
-use super::{FileList, ListContext, ListState};
+use super::{FileList, ListContext, ListState, watch};
 use crate::modifier_hints::{Cover, rows_to_lift};
 
 impl FileList {
@@ -32,7 +32,7 @@ impl FileList {
 /// never arrive.
 pub(super) fn lift_for(
     state: &Entity<ListState>,
-    (cursor, cover, foot): (u64, Option<Cover>, Option<Pixels>),
+    (cursor, len, cover, foot): (u64, usize, Option<Cover>, Option<Pixels>),
     (row_height, effective_y, did_follow): (Pixels, Pixels, bool),
     (window, cx): (&Window, &mut App),
 ) -> Pixels {
@@ -44,27 +44,41 @@ pub(super) fn lift_for(
         if is_held {
             state.lift_held = None;
         }
+        if state.list_bounds.is_none() {
+            state.last_offset_y = effective_y;
+            state.lift = px(0.);
+            state.foot_lift = px(0.);
+            return px(0.);
+        }
         let cursor_or_bar_changed =
             state.last_cursor != Some(cursor) || (foot.is_some() && !state.had_foot) || did_follow;
         if cursor_or_bar_changed {
             state.foot_suppressed = false;
         } else if (effective_y - state.last_offset_y).abs() > px(0.5) {
             state.foot_suppressed = true;
+            state.foot_lift = px(0.);
         }
         state.last_cursor = Some(cursor);
         state.had_foot = foot.is_some();
         state.last_offset_y = effective_y;
         let cover_lift = lift_under(state, (cursor, cover), (row_height, effective_y));
-        let foot_cover = (!state.foot_suppressed)
-            .then_some(foot)
-            .flatten()
-            .and_then(|height| {
+        let foot_lift = if !state.foot_suppressed {
+            let foot_cover = foot.and_then(|height| {
                 state.list_bounds.map(|list| Cover {
                     top: list.bottom() - height,
                     gap: px(0.),
                 })
             });
-        let foot_lift = lift_under(state, (cursor, foot_cover), (row_height, effective_y));
+            lift_under(state, (cursor, foot_cover), (row_height, effective_y))
+        } else {
+            let max_scroll = watch::max_scroll_y(state, len, row_height);
+            let max_foot = watch::max_foot_scroll(state, len, row_height, foot);
+            if max_foot > px(0.) && effective_y <= -max_scroll + px(0.5) {
+                state.foot_lift.clamp(px(0.), max_foot)
+            } else {
+                px(0.)
+            }
+        };
         let lift = cover_lift.max(foot_lift);
         state.lift = lift;
         state.foot_lift = (lift - cover_lift).max(px(0.));

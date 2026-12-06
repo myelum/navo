@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui_kit::{App, Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, Window, px};
+use gpui_kit::{App, Bounds, Entity, Pixels, ScrollEvent, Window, px};
 use navo_core::Command;
 
 use super::{KnownWidth, ListContext, ListState, PageRowsHandler, lift, row_index, row_number};
@@ -12,13 +12,52 @@ pub(super) struct Followed {
     pub followed: bool,
 }
 
-fn max_scroll_y(state: &ListState, len: usize, row_height: Pixels) -> Pixels {
-    let viewport = state
+fn viewport_height(state: &ListState) -> Pixels {
+    state
         .list_bounds
         .map(|bounds| bounds.size.height)
-        .unwrap_or_else(|| state.scroll.viewport_height());
+        .unwrap_or_else(|| state.scroll.viewport_height())
+}
+
+pub(super) fn max_scroll_y(state: &ListState, len: usize, row_height: Pixels) -> Pixels {
+    let viewport = viewport_height(state);
     let content = row_height * len as f32;
     (content - viewport).max(px(0.))
+}
+
+/// Extra scroll range beyond `max_scroll_y` needed so the last row clears a floating bottom bar
+/// (`foot`), snapped to whole rows like cursor lift and capped so the last row stays visible in
+/// small viewports.
+pub(super) fn max_foot_scroll(
+    state: &ListState,
+    len: usize,
+    row_height: Pixels,
+    foot: Option<Pixels>,
+) -> Pixels {
+    let Some(foot) = foot.filter(|&height| height > px(0.)) else {
+        return px(0.);
+    };
+    if len == 0 || row_height <= px(0.) {
+        return px(0.);
+    }
+    let viewport = viewport_height(state);
+    if viewport <= px(0.) {
+        return px(0.);
+    }
+    let content = row_height * len as f32;
+    let max_scroll = (content - viewport).max(px(0.));
+    let raw_overlap = (content + foot - viewport).max(px(0.)) - max_scroll;
+    if raw_overlap <= px(0.) {
+        return px(0.);
+    }
+    let rows = (raw_overlap / row_height).ceil();
+    let wanted = if rows.is_finite() && rows > 0. {
+        row_height * rows
+    } else {
+        px(0.)
+    };
+    let keep_last_row_visible = (content - row_height - max_scroll).max(px(0.));
+    wanted.min(keep_last_row_visible).max(px(0.))
 }
 
 fn clamped_offset_y(
@@ -60,6 +99,7 @@ pub(super) fn follow_scroll(
 pub(super) struct Watch {
     pub state: Entity<ListState>,
     pub row_height: Pixels,
+    pub covered_bottom: Option<Pixels>,
 }
 
 fn shown_top(state: &ListState, len: usize, row_height: Pixels) -> u64 {
@@ -68,37 +108,46 @@ fn shown_top(state: &ListState, len: usize, row_height: Pixels) -> u64 {
     row_number(state.scroll.top_row(row_height).min(last_top))
 }
 
-fn wheel_delta_y(event: &ScrollEvent, row_height: Pixels) -> f32 {
-    match event.delta {
-        ScrollDelta::Lines(delta) => delta.y * f32::from(row_height),
-        ScrollDelta::Pixels(delta) => f32::from(delta.y),
-    }
+fn wheel_delta_y(event: &ScrollEvent, window: &Window) -> Pixels {
+    let y = event.delta.pixel_delta(window.line_height()).y;
+    if f32::from(y).is_finite() { y } else { px(0.) }
 }
 
-/// Releases any active selection-bar lift when the user wheels vertically, folding its offset
-/// into the scroll position so scrolling never jumps or fights the wheel.
-fn absorb_foot_lift(state: &mut ListState, len: usize, row_height: Pixels, delta_y: f32) -> bool {
-    if delta_y == 0. {
+/// Applies vertical wheel input across the unified scroll + selection-bar foot range
+/// `[0, max_scroll + max_foot]`, decomposing the result into `scroll.offset_y` (up to
+/// `max_scroll`) and residual `foot_lift` so wheeling reaches the final rows above the bar
+/// and small upward gestures from a lifted bottom move smoothly without jumping.
+fn apply_wheel_with_foot(
+    state: &mut ListState,
+    len: usize,
+    row_height: Pixels,
+    foot: Option<Pixels>,
+    delta_y: Pixels,
+) -> bool {
+    if delta_y == px(0.) {
         return false;
     }
-    let foot = state.foot_lift;
-    if foot <= px(0.) {
+    let old_foot = state.foot_lift.max(px(0.));
+    let max_foot = max_foot_scroll(state, len, row_height, foot);
+    if old_foot <= px(0.) && max_foot <= px(0.) {
         state.foot_suppressed = true;
         return false;
     }
     let max_scroll = max_scroll_y(state, len, row_height);
-    if delta_y < 0. && state.last_offset_y <= -max_scroll + px(0.5) {
-        return false;
-    }
-    let next_y = if delta_y > 0. && state.last_offset_y >= px(-0.5) {
-        (-foot + px(delta_y)).clamp(-max_scroll, px(0.))
-    } else {
-        (state.scroll.offset_y() - foot).clamp(-max_scroll, px(0.))
-    };
+    let old_y = state.last_offset_y.clamp(-max_scroll, px(0.));
+    let total_old = -old_y + old_foot;
+    let total_max = max_scroll + max_foot.max(old_foot);
+    let total_new = (total_old - delta_y).clamp(px(0.), total_max);
+    let next_y = -total_new.min(max_scroll);
+    let next_foot = (total_new - max_scroll).max(px(0.));
+    let changed = (next_y - state.scroll.offset_y()).abs() > px(0.01)
+        || (next_foot - old_foot).abs() > px(0.01)
+        || !state.foot_suppressed;
     state.scroll.set_offset_y(next_y);
-    state.foot_lift = px(0.);
+    state.last_offset_y = next_y;
+    state.foot_lift = next_foot;
     state.foot_suppressed = true;
-    true
+    changed
 }
 
 pub(super) fn report_scroll(
@@ -109,16 +158,18 @@ pub(super) fn report_scroll(
     move |event, window, cx| {
         let known = ctx.props.view.scroll;
         let len = ctx.props.rows.len();
-        let delta_y = wheel_delta_y(event, watch.row_height);
+        let delta_y = wheel_delta_y(event, window);
         let (top, absorbed) = watch.state.update(cx, |state, _| {
-            let absorbed = absorb_foot_lift(state, len, watch.row_height, delta_y);
+            let absorbed =
+                apply_wheel_with_foot(state, len, watch.row_height, watch.covered_bottom, delta_y);
             let top = shown_top(state, len, watch.row_height);
             state.synced_top = Some((known, top));
             (top, absorbed)
         });
         if top != known {
             ctx.send(Command::PaneScroll { to: top }, window, cx);
-        } else if absorbed {
+        }
+        if absorbed {
             window.refresh();
         }
     }
@@ -161,19 +212,24 @@ pub(super) fn report_page_rows(
         } else {
             0
         };
-        let is_new = watch.state.update(cx, |state, cx| {
+        let (is_new, refresh) = watch.state.update(cx, |state, cx| {
             let is_new = state.page_rows != Some(rows);
             state.page_rows = Some(rows);
-            let was = state.list_bounds.map(|bounds| bounds.size.width);
+            let was = state.list_bounds.map(|bounds| bounds.size);
             state.list_bounds = Some(lift::unshifted(*list, state.lift));
             if let Some(known) = &known_width {
                 known.set(Some(list.size.width));
             }
-            if was != Some(list.size.width) {
+            if was.map(|size| size.width) != Some(list.size.width) {
                 cx.notify();
             }
-            is_new
+            let height_changed = was.map(|size| size.height) != Some(list.size.height);
+            let refresh = height_changed && (state.lift > px(0.) || state.had_foot);
+            (is_new, refresh)
         });
+        if refresh {
+            window.refresh();
+        }
         if let (true, Some(handler)) = (is_new, handler.clone()) {
             window.defer(cx, move |window, cx| handler(&rows, window, cx));
         }

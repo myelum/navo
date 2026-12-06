@@ -366,7 +366,12 @@ impl RenderOnce for FileList {
         let follow = watch::follow_scroll(&state, wanted, row_height, cx);
         let lift = lift::lift_for(
             &state,
-            (self.props.view.cursor, self.cover, self.covered_bottom),
+            (
+                self.props.view.cursor,
+                self.props.rows.len(),
+                self.cover,
+                self.covered_bottom,
+            ),
             (row_height, follow.offset_y, follow.followed),
             (window, cx),
         );
@@ -386,7 +391,12 @@ impl RenderOnce for FileList {
             right_button: self.right_button,
         });
         let reports = (self.on_page_rows, self.known_width);
-        let area = rows::list_area(&ctx, reports, (&follow.scroll, row_height, lift), (&t, cx));
+        let area = rows::list_area(
+            &ctx,
+            reports,
+            (&follow.scroll, row_height, lift, self.covered_bottom),
+            (&t, cx),
+        );
         let on_clear: Option<empty_line::ClearHandler> =
             ctx.on_list_action.clone().map(|handler| {
                 Rc::new(move |window: &mut Window, cx: &mut App| {
