@@ -391,9 +391,10 @@ fn fire_pre_replace(_hook: &mut dyn FnMut(()) -> io::Result<()>) -> io::Result<(
 
 /// RAII guard for a sibling temp file; cleans up the file on error or panic unless disarmed.
 ///
-/// On Unix, retains a live open file handle through `Drop` cleanup so the OS cannot recycle
-/// `(dev, ino)` between creation and identity verification, and unlinks only when the parent
-/// establishes cross-UID isolation and `path` still matches the pinned inode.
+/// Retains the live open creation handle through `Drop` cleanup so file identity cannot be
+/// recycled between creation and verification, delegating to handle-bound
+/// [`navo_fs::remove_staged_sibling_if_same`] (cross-UID isolated `unlinkat` on Unix,
+/// `FileDispositionInfo` on the pinned handle on Windows, conservative retention elsewhere).
 struct TempGuard {
     path: PathBuf,
     file: Option<fs::File>,
@@ -414,21 +415,12 @@ impl TempGuard {
     }
 
     fn take_file(&mut self) -> io::Result<fs::File> {
-        #[cfg(unix)]
-        {
-            // Duplicate the descriptor for replacement while retaining `self.file` open so
-            // `(dev, ino)` remains pinned if `replace` fails and `Drop` runs cleanup.
-            self.file
-                .as_ref()
-                .ok_or_else(|| io::Error::other("temp file already closed"))?
-                .try_clone()
-        }
-        #[cfg(not(unix))]
-        {
-            self.file
-                .take()
-                .ok_or_else(|| io::Error::other("temp file already closed"))
-        }
+        // Duplicate the handle for replacement while retaining `self.file` open so file
+        // identity stays pinned if `replace` fails and `Drop` runs handle-bound cleanup.
+        self.file
+            .as_ref()
+            .ok_or_else(|| io::Error::other("temp file already closed"))?
+            .try_clone()
     }
 
     fn disarm(&mut self) {
@@ -439,22 +431,12 @@ impl TempGuard {
 
 impl Drop for TempGuard {
     fn drop(&mut self) {
-        #[cfg(unix)]
+        if self.active
+            && let Some(staged) = self.file.as_ref()
         {
-            if self.active
-                && let Some(staged) = self.file.as_ref()
-            {
-                navo_fs::remove_staged_sibling_if_same(&self.path, staged);
-            }
-            self.file.take();
+            navo_fs::remove_staged_sibling_if_same(&self.path, staged);
         }
-        #[cfg(not(unix))]
-        {
-            self.file.take();
-            if self.active {
-                let _ = fs::remove_file(&self.path);
-            }
-        }
+        self.file.take();
     }
 }
 

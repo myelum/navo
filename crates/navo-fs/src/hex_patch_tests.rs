@@ -525,3 +525,103 @@ fn hex_patch_temp_guard_retains_live_handle_through_cleanup_and_disarm() {
         "disarmed guard must NOT unlink the staged file"
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_hex_patch_temp_guard_deletes_matching_and_preserves_substituted() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+
+    // 1. Normal Drop deletes the matching staged file through its live handle.
+    let mut clean_guard = super::TempFileGuard::create(&target).expect("create clean guard");
+    clean_guard.write_all(b"clean-hex-staged").expect("write");
+    let clean_path = clean_guard.path.clone();
+    assert!(clean_path.exists());
+    drop(clean_guard);
+    assert!(
+        !clean_path.exists(),
+        "matching temp file must be deleted via handle disposition on Drop"
+    );
+
+    // 2. Substitution after take_file(): moving staged aside and creating a replacement at
+    // `path` must NEVER delete the replacement on guard Drop.
+    let mut guard = super::TempFileGuard::create(&target).expect("create sub guard");
+    guard.write_all(b"original-hex-staged").expect("write");
+    let path = guard.path.clone();
+    let cloned = guard.take_file().expect("take duplicated handle");
+    drop(cloned);
+    assert!(
+        guard.file.is_some(),
+        "Windows TempFileGuard must retain live handle after take_file"
+    );
+
+    let moved_aside = dir.path().join(".hex-moved-aside.tmp");
+    fs::rename(&path, &moved_aside).expect("move staged path aside");
+    fs::write(&path, b"substituted-hex-occupant").expect("create replacement occupant");
+    drop(guard);
+    assert_eq!(
+        fs::read(&path).expect("substituted occupant must survive TempFileGuard Drop"),
+        b"substituted-hex-occupant"
+    );
+    assert_eq!(
+        fs::read(&moved_aside).expect("moved-aside staged file must remain untouched"),
+        b"original-hex-staged"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_hex_patch_temp_guard_disarm_and_post_rename_drop_preserve_target() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    fs::write(&target, b"old-hex").expect("write target");
+
+    // 1. Live replace succeeds via cloned handle while guard retains the original handle;
+    // disarm() closes the retained handle immediately with zero dangling handle on `target`.
+    let mut guard = super::TempFileGuard::create(&target).expect("create guard");
+    guard.write_all(b"patched-hex-live").expect("write staged");
+    let staged_path = guard.path.clone();
+    let cloned = guard.take_file().expect("take cloned handle");
+    crate::native_replace_user_durable_file(cloned, &staged_path, &target)
+        .expect("replace must succeed while TempFileGuard retains creation handle");
+    guard.disarm();
+    assert!(
+        guard.file.is_none(),
+        "disarm must release the retained handle immediately"
+    );
+    drop(guard);
+    assert_eq!(
+        fs::read(&target).expect("read replaced target"),
+        b"patched-hex-live"
+    );
+    fs::remove_file(&target).expect("disarmed target must have no dangling handle");
+
+    // 2. Post-rename Drop without disarm (e.g. post-rename flush failure) must NOT delete
+    // the already-renamed live target.
+    let target2 = dir.path().join("target2.bin");
+    fs::write(&target2, b"old-hex-2").expect("write target2");
+    let mut post_rename_guard = super::TempFileGuard::create(&target2).expect("create guard2");
+    post_rename_guard
+        .write_all(b"post-rename-hex-live")
+        .expect("write staged2");
+    let staged_path2 = post_rename_guard.path.clone();
+    let cloned2 = post_rename_guard.take_file().expect("take cloned handle2");
+    crate::native_replace_user_durable_file(cloned2, &staged_path2, &target2)
+        .expect("replace2 must succeed");
+    drop(post_rename_guard);
+    assert_eq!(
+        fs::read(&target2).expect("live target2 must survive post-rename Drop"),
+        b"post-rename-hex-live"
+    );
+
+    // 3. Disarm without replace leaves the staged file intact on Drop.
+    let mut disarmed = super::TempFileGuard::create(&target).expect("create disarmed guard");
+    let disarmed_path = disarmed.path.clone();
+    disarmed.disarm();
+    assert!(disarmed.file.is_none());
+    drop(disarmed);
+    assert!(
+        disarmed_path.exists(),
+        "disarmed TempFileGuard must NOT delete the staged file"
+    );
+}

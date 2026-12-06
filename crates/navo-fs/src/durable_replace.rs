@@ -25,16 +25,33 @@ pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
     }
 }
 
-/// Safely removes a caller-staged sibling file on Unix ONLY when the parent directory provides
-/// cross-UID isolation and `path` still refers to the exact `euid`-owned regular-file inode pinned
-/// by the still-open `staged` handle.
+/// Safely removes a caller-staged sibling file ONLY when `path` still refers to the exact
+/// regular file pinned by the still-open `staged` handle.
 ///
-/// Retaining `staged` across cleanup prevents OS `(dev, ino)` recycling. Under POSIX, same-UID
-/// processes share discretionary privilege and no `unlinkat_by_inode` syscall exists; this checks
-/// cross-UID isolation plus live-handle inode pinning rather than excluding same-UID writers.
-#[cfg(unix)]
+/// - On Unix, verifies cross-UID parent isolation and `euid` ownership; retaining `staged`
+///   across cleanup prevents OS `(dev, ino)` recycling. Under POSIX, same-UID processes share
+///   discretionary privilege and no `unlinkat_by_inode` syscall exists; this checks cross-UID
+///   isolation plus live-handle inode pinning rather than excluding same-UID writers.
+/// - On Windows, probes `path` metadata-only with `FILE_FLAG_OPEN_REPARSE_POINT`, verifies
+///   `(dwVolumeSerialNumber, nFileIndexHigh, nFileIndexLow)` matches the live `staged` handle,
+///   and requests deletion strictly through `staged`'s handle (`FileDispositionInfo`) so a
+///   concurrently substituted occupant at `path` or an already-renamed live target can never
+///   be deleted.
+/// - On other platforms without handle-bound verification, conservatively retains `path`
+///   without issuing an unverified path-based `remove_file`.
 pub fn remove_staged_sibling_if_same(path: &Path, staged: &fs::File) {
-    unix::remove_staged_sibling_if_same(path, staged);
+    #[cfg(unix)]
+    {
+        unix::remove_staged_sibling_if_same(path, staged);
+    }
+    #[cfg(windows)]
+    {
+        windows_cleanup::remove_staged_sibling_if_same(path, staged);
+    }
+    #[cfg(all(not(unix), not(windows)))]
+    {
+        let _ = (path, staged);
+    }
 }
 
 /// Replaces a target with a synced, create-new sibling on a local filesystem.
@@ -281,6 +298,10 @@ pub(crate) mod unix;
 #[cfg(windows)]
 #[path = "durable_replace_windows.rs"]
 mod windows;
+
+#[cfg(windows)]
+#[path = "durable_replace_windows_cleanup.rs"]
+mod windows_cleanup;
 
 #[cfg(test)]
 #[path = "durable_replace_tests.rs"]

@@ -1053,7 +1053,7 @@ fn linux_acl_classifier_fails_closed_on_unknown_fs_even_for_enodata() {
         }
     }
 
-    for unexpected in [Errno::IO, Errno::ACCESS, Errno::INVAL] {
+    for unexpected in [Errno::IO, Errno::ACCESS, Errno::INVAL, Errno::RANGE] {
         let err = unix::classify_linux_acl_xattr(
             "system.posix_acl_access",
             Err(unexpected),
@@ -1748,6 +1748,67 @@ fn windows_user_durable_replace_rejects_directory_source() {
         "unexpected error for directory source: {err:?}"
     );
     assert_eq!(fs::read(&target).expect("target intact"), b"old");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_remove_staged_sibling_if_same_deletes_matching_and_preserves_substituted_and_renamed() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // 1. Matching staged sibling is marked for deletion through its pinned handle on Drop.
+    let matching = dir.path().join(".matching.tmp");
+    let mut staged = create_staged_sibling(&matching).expect("create matching staged");
+    staged.write_all(b"matching-bytes").expect("write matching");
+    remove_staged_sibling_if_same(&matching, &staged);
+    drop(staged);
+    assert!(
+        !matching.exists(),
+        "matching staged sibling must be deleted when pinned handle closes"
+    );
+
+    // 2. Substituted path: moving the staged file aside and creating a brand-new file at the
+    // original pathname must NEVER delete the substituted occupant.
+    let sub_path = dir.path().join(".substituted.tmp");
+    let moved_aside = dir.path().join(".moved-aside.tmp");
+    let mut sub_staged = create_staged_sibling(&sub_path).expect("create substituted staged");
+    sub_staged
+        .write_all(b"original-staged")
+        .expect("write staged");
+    fs::rename(&sub_path, &moved_aside).expect("move staged file aside while handle stays open");
+    fs::write(&sub_path, b"substituted-occupant").expect("create replacement at original path");
+    remove_staged_sibling_if_same(&sub_path, &sub_staged);
+    drop(sub_staged);
+    assert_eq!(
+        fs::read(&sub_path).expect("substituted occupant must survive cleanup"),
+        b"substituted-occupant"
+    );
+    assert!(
+        moved_aside.exists(),
+        "moved-aside file must not be deleted when path no longer matches"
+    );
+
+    // 3. Post-rename live target: if rename already moved `staged` to `target` before an error
+    // triggered cleanup, `remove_staged_sibling_if_same` must NOT delete the live destination.
+    let live_src = dir.path().join(".post-rename.tmp");
+    let live_dst = dir.path().join("live-target.bin");
+    fs::write(&live_dst, b"old-target").expect("write old target");
+    let mut live_staged = create_staged_sibling(&live_src).expect("create live staged");
+    live_staged
+        .write_all(b"post-rename-live-bytes")
+        .expect("write live staged");
+    let cloned = live_staged.try_clone().expect("duplicate staged handle");
+    native_replace_user_durable_file(cloned, &live_src, &live_dst)
+        .expect("replace succeeds while caller retains original handle");
+    remove_staged_sibling_if_same(&live_src, &live_staged);
+    drop(live_staged);
+    assert!(!live_src.exists());
+    assert_eq!(
+        fs::read(&live_dst).expect("live destination must survive post-rename cleanup"),
+        b"post-rename-live-bytes"
+    );
+    fs::remove_file(&live_dst).expect("no dangling handle remains on live destination");
 }
 
 mod ntfs_crash_sim {
