@@ -276,3 +276,52 @@ fn hex_patch_save_supports_255_byte_filename_without_enametoolong() {
     assert_eq!(&saved[1..], b"123456789abcdef");
     assert_eq!(dir_entries(dir.path()), vec![long_name]);
 }
+
+#[cfg(unix)]
+#[test]
+fn hex_patch_save_preserves_target_when_staged_file_is_substituted_on_unix() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let shared = dir.path().join("shared");
+    fs::create_dir(&shared).expect("create shared dir");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("chmod shared dir");
+
+    let target = shared.join("user-file.bin");
+    let original = b"original-user-bytes";
+    fs::write(&target, original).expect("write target");
+    let old_ino = fs::symlink_metadata(&target).expect("target meta").ino();
+    let stamp = HexFileStamp::from_path(&target).expect("initial stamp");
+
+    let mut patches = BTreeMap::new();
+    patches.insert(0, b'X');
+    let shared_ref = shared.clone();
+    let err = save_patched_file_with_hook(&target, &stamp, &patches, &mut |stage| {
+        if stage == SaveFaultStage::BeforeReplace {
+            let staged = fs::read_dir(&shared_ref)?
+                .filter_map(|e| e.ok())
+                .find(|e| e.file_name().to_string_lossy().starts_with(".navo-hex-"))
+                .map(|e| e.path())
+                .ok_or_else(|| io::Error::other("staged hex file missing"))?;
+            let attacker = shared_ref.join(".attacker.tmp");
+            fs::write(&attacker, b"attacker-payload")?;
+            fs::rename(&attacker, &staged)?;
+        }
+        Ok(())
+    })
+    .expect_err("substituted hex staging file must fail without overwriting target");
+
+    assert!(matches!(err, HexSaveError::Io(_)), "got {err:?}");
+    assert_eq!(fs::read(&target).expect("target intact"), original);
+    assert_eq!(
+        fs::symlink_metadata(&target).expect("target meta").ino(),
+        old_ino,
+        "original destination inode must survive staging substitution"
+    );
+    let stage_dirs: Vec<_> = fs::read_dir(&shared)
+        .expect("read shared dir")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".navo-stage-"))
+        .collect();
+    assert!(stage_dirs.is_empty(), "staging dir leaked: {stage_dirs:?}");
+}

@@ -347,28 +347,155 @@ fn unix_durable_replace_rejects_symlink_and_directory_sources() {
     assert_eq!(fs::read(&target).expect("target intact"), b"old");
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+fn create_test_fifo(path: &Path, mode: u32) {
+    #[cfg(not(target_os = "macos"))]
+    {
+        use rustix::fs::{CWD, Mode, mkfifoat};
+        mkfifoat(CWD, path, Mode::from_raw_mode(mode as rustix::fs::RawMode)).expect("create fifo");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let status = std::process::Command::new("mkfifo")
+            .arg(path)
+            .status()
+            .expect("spawn mkfifo");
+        assert!(status.success(), "mkfifo failed: {status}");
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod fifo");
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn unix_durable_replace_rejects_fifo_without_blocking() {
-    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    use std::os::unix::fs::MetadataExt;
     use std::time::Instant;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let target = dir.path().join("target.bin");
-    let fifo = dir.path().join(".staged.fifo");
     fs::write(&target, b"old").expect("write target");
-    mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).expect("create fifo");
+    let old_target_ino = fs::symlink_metadata(&target).expect("target meta").ino();
 
-    let start = Instant::now();
-    let err = native_replace_durable(&fifo, &target)
-        .expect_err("FIFO source must be rejected without blocking");
-    assert!(
-        start.elapsed().as_secs() < 2,
-        "FIFO rejection took too long: {:?}",
-        start.elapsed()
+    for (name, mode) in [(".staged-rw.fifo", 0o600), (".staged-wo.fifo", 0o200)] {
+        let fifo = dir.path().join(name);
+        create_test_fifo(&fifo, mode);
+        let start = Instant::now();
+        let err = native_replace_durable(&fifo, &target)
+            .expect_err("FIFO source must be rejected without blocking");
+        assert!(
+            start.elapsed().as_secs() < 2,
+            "FIFO ({mode:#o}) rejection took too long: {:?}",
+            start.elapsed()
+        );
+        if mode == 0o600 {
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
+        assert_eq!(fs::read(&target).expect("target intact"), b"old");
+        assert_eq!(
+            fs::symlink_metadata(&target).expect("target meta").ino(),
+            old_target_ino
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_quarantine_detects_mid_protocol_substitution_without_touching_target() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let source = dir.path().join(".staged.tmp");
+    let attacker = dir.path().join(".attacker.tmp");
+    fs::write(&target, b"old").expect("write target");
+    let old_target_ino = fs::symlink_metadata(&target).expect("target meta").ino();
+
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"trusted").expect("write staged");
+    file.sync_all().expect("sync staged");
+    fs::write(&attacker, b"attacker-swapped-mid-race").expect("write attacker");
+
+    let parent_dir = unix::open_barrier(dir.path()).expect("open parent");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    // Pre-check sees the genuine `source`; swap happens right before the quarantine move.
+    let err = unix::replace_staged_with_hook(&parent_dir, &staged, &source, &target, &mut || {
+        fs::rename(&attacker, &source)
+    })
+    .expect_err("mid-protocol substitution must fail inside quarantine dir");
+    assert!(err.to_string().contains("substituted"));
+    assert_eq!(
+        fs::read(&target).expect("original target survives mid-protocol substitution"),
+        b"old"
     );
-    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
-    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+    assert_eq!(
+        fs::symlink_metadata(&target).expect("target meta").ino(),
+        old_target_ino
+    );
+    assert_eq!(
+        fs::read(&source).expect("foreign entry restored without clobbering"),
+        b"attacker-swapped-mid-race"
+    );
+    let stage_dirs: Vec<_> = fs::read_dir(dir.path())
+        .expect("read dir")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".navo-stage-"))
+        .collect();
+    assert!(stage_dirs.is_empty(), "staging dir leaked: {stage_dirs:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_exclusive_stage_dir_rejects_non_0700_permissions() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let parent_dev = i128::from(fs::symlink_metadata(dir.path()).expect("parent meta").dev());
+
+    for mode in [0o755, 0o777, 0o750] {
+        let sub = dir.path().join(format!("mode-{mode:o}"));
+        fs::create_dir(&sub).expect("create subdir");
+        fs::set_permissions(&sub, fs::Permissions::from_mode(mode)).expect("chmod subdir");
+        let fd = unix::open_barrier(&sub).expect("open subdir");
+        let err = unix::verify_exclusive_stage_dir(&fd, parent_dev)
+            .expect_err("non-0700 stage dir must fail closed");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    let private = dir.path().join("mode-700");
+    fs::create_dir(&private).expect("create private subdir");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    let fd = unix::open_barrier(&private).expect("open private subdir");
+    unix::verify_exclusive_stage_dir(&fd, parent_dev).expect("0700 owned dir must pass");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_durable_replace_restores_source_and_cleans_stage_dir_on_target_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target_dir = dir.path().join("target-is-dir");
+    let source = dir.path().join(".staged.tmp");
+    fs::create_dir(&target_dir).expect("create target dir");
+    fs::write(&source, b"payload").expect("write source");
+
+    let err = native_replace_durable(&source, &target_dir)
+        .expect_err("replacing a directory with a file must fail");
+    assert_ne!(err.kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        fs::read(&source).expect("staged source restored after replace failure"),
+        b"payload"
+    );
+    let stage_dirs: Vec<_> = fs::read_dir(dir.path())
+        .expect("read dir")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".navo-stage-"))
+        .collect();
+    assert!(
+        stage_dirs.is_empty(),
+        "staging dir leaked on target error: {stage_dirs:?}"
+    );
 }
 
 #[test]
@@ -391,10 +518,21 @@ fn retained_staged_handle_preserves_identity_across_substitution_before_replace(
     fs::write(&attacker, b"attacker-bytes").expect("write attacker");
     #[cfg(unix)]
     {
+        use std::os::unix::fs::MetadataExt;
+        let old_target_ino = fs::symlink_metadata(&target).expect("target meta").ino();
         fs::rename(&attacker, &source).expect("substitute staged path");
         let err = native_replace_user_durable_file(staged, &source, &target)
             .expect_err("Unix pinned-handle check must detect substitution before replace");
         assert!(err.to_string().contains("substituted"));
+        assert_eq!(
+            fs::read(&target).expect("original target must survive substitution"),
+            b"old"
+        );
+        assert_eq!(
+            fs::symlink_metadata(&target).expect("target meta").ino(),
+            old_target_ino,
+            "original destination inode must never be unlinked on substitution"
+        );
     }
     #[cfg(windows)]
     {

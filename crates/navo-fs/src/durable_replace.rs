@@ -6,17 +6,17 @@ use std::{fs, io, path::Path};
 /// On Windows, opens with `FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE` and
 /// `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH` so callers retain one live handle
 /// from creation through `native_replace_*_file` with zero close/reopen substitution window.
-/// On Linux, creates with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`.
+/// On Unix, creates with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`.
 pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
     #[cfg(windows)]
     {
         windows::create_staged_sibling(path)
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     {
-        unix_fs::create_staged_sibling(path)
+        unix::create_staged_sibling(path)
     }
-    #[cfg(all(not(windows), not(target_os = "linux")))]
+    #[cfg(all(not(windows), not(unix)))]
     {
         fs::OpenOptions::new()
             .write(true)
@@ -26,9 +26,9 @@ pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
 }
 
 /// Replaces a target with a synced, create-new sibling on a local filesystem.
-/// Caller stages a unique sibling in an exclusively controlled directory and excludes
-/// symlinks/reparse redirection; prefer `native_replace_durable_file` when retaining the
-/// creation handle. Errors include flush failures and detected concurrent substitution.
+/// Caller stages a unique sibling and excludes symlinks/reparse redirection; prefer
+/// `native_replace_durable_file` when retaining the creation handle. Errors include flush
+/// failures and detected concurrent substitution before target mutation.
 pub fn native_replace_durable(source: &Path, target: &Path) -> io::Result<()> {
     let mut fs = SystemDurableFs { preopened: None };
     replace_with_ops(&mut fs, source, target, false)
@@ -48,9 +48,9 @@ pub fn native_replace_durable_file(
 }
 
 /// Replaces a target with a synced, create-new sibling for non-elevated user-space callers.
-/// Always flushes the staged file handle before handle-bound atomic replacement; on Windows,
-/// tolerates `PermissionDenied` on raw-volume barrier open only when write-through NTFS
-/// `FileRenameInfoEx` succeeds and commits the renamed file handle via `FlushFileBuffers`.
+/// Always flushes the staged file handle before atomic replacement; on Windows, tolerates
+/// `PermissionDenied` on raw-volume barrier open only when write-through NTFS `FileRenameInfoEx`
+/// succeeds and commits the renamed file handle via `FlushFileBuffers`.
 pub fn native_replace_user_durable(source: &Path, target: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
     {
@@ -155,97 +155,13 @@ struct SystemDurableFs {
     preopened: Option<fs::File>,
 }
 
-#[cfg(target_os = "linux")]
-mod unix_fs {
-    use super::*;
-    use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, open, openat, renameat, statat};
-    use rustix::io::Errno;
-
-    pub(super) struct UnixStaged {
-        file: fs::File,
-        dev: u64,
-        ino: u64,
-    }
-
-    pub(super) fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
-        let flags =
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
-        Ok(open(path, flags, mode)?.into())
-    }
-
-    pub(super) fn open_barrier(parent: &Path) -> io::Result<fs::File> {
-        let fd = open(
-            parent.join("."),
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        Ok(fd.into())
-    }
-
-    pub(super) fn adopt_staged(file: fs::File) -> io::Result<UnixStaged> {
-        let stat = fstat(&file)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "staged source must be a regular file",
-            ));
-        }
-        Ok(UnixStaged {
-            file,
-            dev: stat.st_dev,
-            ino: stat.st_ino,
-        })
-    }
-
-    pub(super) fn open_staged(parent_dir: &fs::File, source: &Path) -> io::Result<UnixStaged> {
-        let name = source.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        // O_NONBLOCK guarantees a substituted FIFO never hangs openat before fstat rejects it.
-        let base = OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
-        let fd = match openat(parent_dir, name, OFlags::RDONLY | base, Mode::empty()) {
-            Ok(fd) => fd,
-            // Write-only staged files (0200) still fsync via O_WRONLY without breaking 0400 files.
-            Err(Errno::ACCESS) => openat(parent_dir, name, OFlags::WRONLY | base, Mode::empty())?,
-            Err(err) => return Err(err.into()),
-        };
-        adopt_staged(fd.into())
-    }
-
-    pub(super) fn flush_staged(staged: &UnixStaged) -> io::Result<()> {
-        staged.file.sync_all()
-    }
-
-    /// Renames `source` to `target` inside the pinned `parent_dir` while holding `staged.file`
-    /// open so its `(dev, ino)` cannot be reused, then verifies `target` landed on that exact
-    /// flushed inode. POSIX `renameat(2)` resolves names in `parent_dir`, so preventing another
-    /// writer from racing before `renameat` requires exclusive control over the directory; this
-    /// post-check guarantees substitution never returns `Ok(())`.
-    pub(super) fn replace_staged(
-        parent_dir: &fs::File,
-        staged: &UnixStaged,
-        source: &Path,
-        target: &Path,
-    ) -> io::Result<()> {
-        let src_name = source.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        let dst_name = target.file_name().ok_or(io::ErrorKind::InvalidInput)?;
-        renameat(parent_dir, src_name, parent_dir, dst_name)?;
-        let landed = statat(parent_dir, dst_name, AtFlags::SYMLINK_NOFOLLOW)?;
-        if (landed.st_dev, landed.st_ino) != (staged.dev, staged.ino) {
-            return Err(io::Error::other(
-                "staged source was substituted concurrently during durable replace",
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl DurableFsOps for SystemDurableFs {
     type Barrier = fs::File;
-    type Staged = unix_fs::UnixStaged;
+    type Staged = unix::UnixStaged;
 
     fn open_barrier(&mut self, parent: &Path) -> io::Result<Self::Barrier> {
-        unix_fs::open_barrier(parent)
+        unix::open_barrier(parent)
     }
 
     fn open_staged(
@@ -254,14 +170,14 @@ impl DurableFsOps for SystemDurableFs {
         source: &Path,
     ) -> io::Result<Self::Staged> {
         if let Some(file) = self.preopened.take() {
-            return unix_fs::adopt_staged(file);
+            return unix::adopt_staged(file);
         }
         let parent_dir = barrier.ok_or(io::ErrorKind::InvalidInput)?;
-        unix_fs::open_staged(parent_dir, source)
+        unix::open_staged(parent_dir, source)
     }
 
     fn flush_staged(&mut self, staged: &mut Self::Staged) -> io::Result<()> {
-        unix_fs::flush_staged(staged)
+        unix::flush_staged(staged)
     }
 
     fn replace_staged(
@@ -272,106 +188,7 @@ impl DurableFsOps for SystemDurableFs {
         target: &Path,
     ) -> io::Result<()> {
         let parent_dir = barrier.ok_or(io::ErrorKind::InvalidInput)?;
-        unix_fs::replace_staged(parent_dir, staged, source, target)
-    }
-
-    fn flush_after_rename(&mut self, _staged: &mut Self::Staged) -> io::Result<()> {
-        Ok(())
-    }
-
-    fn flush_barrier(&mut self, barrier: Self::Barrier) -> io::Result<()> {
-        barrier.sync_all()
-    }
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-mod other_unix_fs {
-    use super::*;
-    use std::os::unix::fs::MetadataExt;
-
-    pub(super) struct UnixStaged {
-        pub(super) file: fs::File,
-        dev: u64,
-        ino: u64,
-    }
-
-    pub(super) fn adopt(file: fs::File) -> io::Result<UnixStaged> {
-        let meta = file.metadata()?;
-        if !meta.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "staged source must be a regular file",
-            ));
-        }
-        Ok(UnixStaged {
-            file,
-            dev: meta.dev(),
-            ino: meta.ino(),
-        })
-    }
-
-    pub(super) fn open_staged(source: &Path) -> io::Result<UnixStaged> {
-        let meta = fs::symlink_metadata(source)?;
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "staged source must be a regular non-symlink file",
-            ));
-        }
-        let file = match fs::File::open(source) {
-            Ok(file) => file,
-            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-                fs::OpenOptions::new().write(true).open(source)?
-            }
-            Err(err) => return Err(err),
-        };
-        adopt(file)
-    }
-
-    pub(super) fn verify_landed(staged: &UnixStaged, target: &Path) -> io::Result<()> {
-        let landed = fs::symlink_metadata(target)?;
-        if (landed.dev(), landed.ino()) != (staged.dev, staged.ino) {
-            return Err(io::Error::other(
-                "staged source was substituted concurrently during durable replace",
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-impl DurableFsOps for SystemDurableFs {
-    type Barrier = fs::File;
-    type Staged = other_unix_fs::UnixStaged;
-
-    fn open_barrier(&mut self, parent: &Path) -> io::Result<Self::Barrier> {
-        fs::File::open(parent.join("."))
-    }
-
-    fn open_staged(
-        &mut self,
-        _barrier: Option<&Self::Barrier>,
-        source: &Path,
-    ) -> io::Result<Self::Staged> {
-        if let Some(file) = self.preopened.take() {
-            return other_unix_fs::adopt(file);
-        }
-        other_unix_fs::open_staged(source)
-    }
-
-    fn flush_staged(&mut self, staged: &mut Self::Staged) -> io::Result<()> {
-        staged.file.sync_all()
-    }
-
-    fn replace_staged(
-        &mut self,
-        _barrier: Option<&Self::Barrier>,
-        staged: &mut Self::Staged,
-        source: &Path,
-        target: &Path,
-    ) -> io::Result<()> {
-        fs::rename(source, target)?;
-        other_unix_fs::verify_landed(staged, target)
+        unix::replace_staged(parent_dir, staged, source, target)
     }
 
     fn flush_after_rename(&mut self, _staged: &mut Self::Staged) -> io::Result<()> {
@@ -426,6 +243,10 @@ impl DurableFsOps for SystemDurableFs {
         barrier.sync_all()
     }
 }
+
+#[cfg(unix)]
+#[path = "durable_replace_unix.rs"]
+mod unix;
 
 #[cfg(windows)]
 #[path = "durable_replace_windows.rs"]
