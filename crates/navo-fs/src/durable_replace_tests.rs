@@ -1811,6 +1811,109 @@ fn windows_remove_staged_sibling_if_same_deletes_matching_and_preserves_substitu
     fs::remove_file(&live_dst).expect("no dangling handle remains on live destination");
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_remove_staged_sibling_if_same_preserves_file_renamed_after_probe_before_disposition() {
+    use std::io::Write;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let temp_path = dir.path().join(".post-probe-race.tmp");
+    let live_dest_path = dir.path().join("live-destination.bin");
+    let sentinel = b"live-destination-sentinel-payload";
+    let substitute = b"substituted-temp-occupant";
+
+    let mut staged = create_staged_sibling(&temp_path).expect("create staged sibling");
+    staged.write_all(sentinel).expect("write sentinel payload");
+    staged.sync_all().expect("sync sentinel payload");
+
+    let hook_fired = Arc::new(AtomicBool::new(false));
+    let hook_fired_clone = Arc::clone(&hook_fired);
+    let hook_temp = temp_path.clone();
+    let hook_dest = live_dest_path.clone();
+    let _hook_guard = windows_cleanup::install_after_probe_hook(move || {
+        hook_fired_clone.store(true, Ordering::SeqCst);
+        fs::rename(&hook_temp, &hook_dest)
+            .expect("rename staged file to live destination after probe before disposition");
+        fs::write(&hook_temp, substitute)
+            .expect("place substituted file at original temp path before disposition");
+    });
+
+    remove_staged_sibling_if_same(&temp_path, &staged);
+    drop(staged);
+
+    assert!(
+        hook_fired.load(Ordering::SeqCst),
+        "post-probe rename hook must have executed before disposition"
+    );
+    assert_eq!(
+        fs::read(&live_dest_path)
+            .expect("renamed live destination must survive via DeleteFile=false rollback"),
+        sentinel
+    );
+    assert_eq!(
+        fs::read(&temp_path)
+            .expect("substituted file at original temp path must also survive intact"),
+        substitute
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_remove_staged_sibling_if_same_preserves_hard_linked_and_no_delete_handles() {
+    use std::io::Write;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // 1. Hard link added between probe and disposition triggers rollback via `nNumberOfLinks != 1`.
+    let temp_path = dir.path().join(".post-probe-hardlink.tmp");
+    let hard_link_path = dir.path().join("linked-alias.bin");
+    let payload = b"hard-linked-payload";
+    let mut staged = create_staged_sibling(&temp_path).expect("create staged sibling");
+    staged.write_all(payload).expect("write payload");
+    staged.sync_all().expect("sync payload");
+
+    let hook_fired = Arc::new(AtomicBool::new(false));
+    let hook_fired_clone = Arc::clone(&hook_fired);
+    let hook_temp = temp_path.clone();
+    let hook_link = hard_link_path.clone();
+    let _hook_guard = windows_cleanup::install_after_probe_hook(move || {
+        hook_fired_clone.store(true, Ordering::SeqCst);
+        fs::hard_link(&hook_temp, &hook_link)
+            .expect("create hard link after probe before disposition");
+    });
+
+    remove_staged_sibling_if_same(&temp_path, &staged);
+    drop(staged);
+
+    assert!(
+        hook_fired.load(Ordering::SeqCst),
+        "post-probe hard-link hook must have executed before disposition"
+    );
+    assert_eq!(
+        fs::read(&temp_path).expect("original temp link must survive rollback"),
+        payload
+    );
+    assert_eq!(
+        fs::read(&hard_link_path).expect("hard-linked alias must survive rollback"),
+        payload
+    );
+
+    // 2. Arbitrary handle opened without `DELETE` access fails disposition safely and retains file.
+    let readonly_path = dir.path().join(".no-delete-right.tmp");
+    fs::write(&readonly_path, b"retain-without-delete-right").expect("write readonly file");
+    let readonly_handle = fs::File::open(&readonly_path).expect("open without DELETE access");
+    remove_staged_sibling_if_same(&readonly_path, &readonly_handle);
+    drop(readonly_handle);
+    assert_eq!(
+        fs::read(&readonly_path).expect("file must be retained when handle lacks DELETE access"),
+        b"retain-without-delete-right"
+    );
+}
+
 mod ntfs_crash_sim {
     use super::*;
     use proptest::prelude::*;

@@ -32,11 +32,18 @@ pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
 ///   across cleanup prevents OS `(dev, ino)` recycling. Under POSIX, same-UID processes share
 ///   discretionary privilege and no `unlinkat_by_inode` syscall exists; this checks cross-UID
 ///   isolation plus live-handle inode pinning rather than excluding same-UID writers.
-/// - On Windows, probes `path` metadata-only with `FILE_FLAG_OPEN_REPARSE_POINT`, verifies
-///   `(dwVolumeSerialNumber, nFileIndexHigh, nFileIndexLow)` matches the live `staged` handle,
-///   and requests deletion strictly through `staged`'s handle (`FileDispositionInfo`) so a
-///   concurrently substituted occupant at `path` or an already-renamed live target can never
-///   be deleted.
+/// - On Windows, requires `staged` to be the live handle opened with `DELETE` access (as
+///   returned by `create_staged_sibling`; an arbitrary `File` lacking `DELETE` fails
+///   disposition safely and conservatively retains the file). Verifies unique-link
+///   (`nNumberOfLinks == 1`) identity on `staged` and a metadata-only
+///   `FILE_FLAG_OPEN_REPARSE_POINT` probe of `path`, captures the probe's normalized NT path via
+///   `GetFinalPathNameByHandleW(..., VOLUME_NAME_NT)`, closes the probe, then sets classic
+///   reversible `FileDispositionInfo { DeleteFile: true }` on `staged` (blocking new opens and
+///   NTFS renames via `STATUS_DELETE_PENDING`). While delete-pending is active, re-verifies
+///   `staged`'s unique-link identity and `VOLUME_NAME_NT` path; if either fails or differs (for
+///   example, `staged` was renamed or hard-linked between the probe and disposition),
+///   immediately cancels deletion via `FileDispositionInfo { DeleteFile: false }` before
+///   returning so any renamed live destination or substituted occupant survives intact.
 /// - On other platforms without handle-bound verification, conservatively retains `path`
 ///   without issuing an unverified path-based `remove_file`.
 pub fn remove_staged_sibling_if_same(path: &Path, staged: &fs::File) {
