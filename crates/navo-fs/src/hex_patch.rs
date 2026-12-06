@@ -2,7 +2,7 @@
 //! Never reads the whole target file into memory: reads are windowed and saves stream in fixed chunks.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -458,7 +458,7 @@ fn save_patched_inner(
     if copied != current.len {
         return Err(HexSaveError::FileChangedOnDisk);
     }
-    temp.sync_and_close()?;
+    temp.sync()?;
 
     // Re-check right before replace so an external edit during streaming cannot be clobbered.
     let rechecked = HexFileStamp::from_path(target)?;
@@ -466,7 +466,8 @@ fn save_patched_inner(
         return Err(HexSaveError::FileChangedOnDisk);
     }
     fire_before_replace(hook)?;
-    crate::native_replace_user_durable(&temp.path, target)?;
+    let staged = temp.take_file()?;
+    crate::native_replace_user_durable_file(staged, &temp.path, target)?;
     temp.disarm();
     Ok(HexFileStamp::from_path(target)?)
 }
@@ -573,7 +574,7 @@ impl TempFileGuard {
             let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
             // Fixed-length sibling name stays well under 255-byte component limits.
             let path = target.with_file_name(format!(".navo-hex-{pid}-{seq}.tmp"));
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
+            match crate::create_staged_sibling(&path) {
                 Ok(file) => {
                     return Ok(Self {
                         path,
@@ -598,11 +599,17 @@ impl TempFileGuard {
         file.write_all(bytes)
     }
 
-    fn sync_and_close(&mut self) -> io::Result<()> {
-        if let Some(file) = self.file.take() {
+    fn sync(&self) -> io::Result<()> {
+        if let Some(file) = self.file.as_ref() {
             file.sync_all()?;
         }
         Ok(())
+    }
+
+    fn take_file(&mut self) -> io::Result<File> {
+        self.file
+            .take()
+            .ok_or_else(|| io::Error::other("temp file already closed"))
     }
 
     fn disarm(&mut self) {

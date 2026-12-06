@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   gate:
-    uses: myelum/ci/.github/workflows/rust-linux-gate.yml@80526053e17e64af9d0b0d5415a4e096134ef8e7
+    uses: myelum/ci/.github/workflows/rust-linux-gate.yml@07736c649d82afa5aa2e48782b46ffd8c97c1adc
     with:
       linux-deps: true
       install-shells: true
@@ -23,7 +23,7 @@ jobs:
       cache-key: linux-gate
 
   hygiene:
-    uses: myelum/ci/.github/workflows/hygiene-gate.yml@80526053e17e64af9d0b0d5415a4e096134ef8e7
+    uses: myelum/ci/.github/workflows/hygiene-gate.yml@07736c649d82afa5aa2e48782b46ffd8c97c1adc
     with:
       check-plans: true
       max-commits: 1

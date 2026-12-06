@@ -5,7 +5,7 @@
 
 mod codec;
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -323,10 +323,10 @@ fn write_durable(
     if let Some(handle) = temp.file.as_ref() {
         handle.sync_all()?;
     }
-    let temp_path = temp.close_file();
     fire_post_sync(hook)?;
     fire_pre_replace(hook)?;
-    navo_fs::native_replace_user_durable(&temp_path, final_path)?;
+    let staged = temp.take_file()?;
+    navo_fs::native_replace_user_durable_file(staged, &temp.path, final_path)?;
     temp.disarm();
     Ok(())
 }
@@ -390,10 +390,7 @@ impl TempGuard {
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = target.with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        let file = navo_fs::create_staged_sibling(&path)?;
         Ok(Self {
             path,
             file: Some(file),
@@ -401,9 +398,10 @@ impl TempGuard {
         })
     }
 
-    fn close_file(&mut self) -> PathBuf {
-        self.file.take();
-        self.path.clone()
+    fn take_file(&mut self) -> io::Result<fs::File> {
+        self.file
+            .take()
+            .ok_or_else(|| io::Error::other("temp file already closed"))
     }
 
     fn disarm(&mut self) {

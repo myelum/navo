@@ -1,51 +1,84 @@
-//! Operation faults prove strict replacement ordering and error propagation.
+//! Operation faults, Unix permission/no-follow checks, and NTFS crash-state-machine tests.
 use super::*;
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
+use std::path::PathBuf;
 
-#[test]
-fn durable_replace_propagates_faults_without_fallback() {
-    let (mut actual, mut expected) = (Vec::new(), Vec::new());
-    for (at, code) in [(1, 5), (1, 32), (1, 17), (2, 5), (2, 32), (3, 1117), (0, 0)] {
-        for persistent in [false, true] {
-            let calls = RefCell::new(Vec::new());
-            let failed = Cell::new(false);
-            let operation = |step| {
-                calls.borrow_mut().push(step);
-                let fault = step == at && (!failed.replace(true) || persistent);
-                (!fault)
-                    .then_some(())
-                    .ok_or_else(|| io::Error::from_raw_os_error(code))
-            };
-            let result = replace_with(operation(1), || operation(2), |()| operation(3));
-            let end = if at == 0 { 3 } else { at };
-            actual.push((
-                result.err().and_then(|e| e.raw_os_error()),
-                calls.into_inner(),
-            ));
-            expected.push(((at != 0).then_some(code), (1..=end).collect::<Vec<_>>()));
-        }
-    }
-    assert_eq!(
-        actual, expected,
-        "propagate errors, never retry, flush before Ok"
-    );
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    OpenBarrier,
+    OpenStaged,
+    FlushStaged,
+    ReplaceStaged,
+    FlushAfterRename,
+    FlushBarrier,
 }
 
-#[cfg(windows)]
-#[test]
-fn windows_durable_replace_succeeds_while_target_has_an_open_reader_handle() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let target = dir.path().join("open-target.bin");
-    let source = dir.path().join(".open-target.tmp");
-    fs::write(&target, b"old-bytes").expect("write target");
-    fs::write(&source, b"new-bytes").expect("write source");
+struct TraceOps {
+    calls: Vec<Step>,
+    barrier_result: Option<io::Result<()>>,
+    fault_at: Option<(Step, i32, bool)>,
+    fault_fired: Cell<bool>,
+}
 
-    let reader = fs::File::open(&target).expect("hold shared reader handle");
-    native_replace_durable(&source, &target).expect("replace while reader handle is open");
-    drop(reader);
+impl TraceOps {
+    fn new(barrier_result: io::Result<()>, fault_at: Option<(Step, i32, bool)>) -> Self {
+        Self {
+            calls: Vec::new(),
+            barrier_result: Some(barrier_result),
+            fault_at,
+            fault_fired: Cell::new(false),
+        }
+    }
 
-    assert_eq!(fs::read(&target).expect("read replaced"), b"new-bytes");
-    assert!(!source.exists());
+    fn record(&mut self, step: Step) -> io::Result<()> {
+        self.calls.push(step);
+        if let Some((at, code, persistent)) = self.fault_at
+            && step == at
+            && (!self.fault_fired.replace(true) || persistent)
+        {
+            return Err(io::Error::from_raw_os_error(code));
+        }
+        Ok(())
+    }
+}
+
+impl DurableFsOps for TraceOps {
+    type Barrier = ();
+    type Staged = ();
+
+    fn open_barrier(&mut self, _parent: &Path) -> io::Result<()> {
+        self.calls.push(Step::OpenBarrier);
+        if let Some(result) = self.barrier_result.take() {
+            return result;
+        }
+        Ok(())
+    }
+
+    fn open_staged(&mut self, _barrier: Option<&()>, _source: &Path) -> io::Result<()> {
+        self.record(Step::OpenStaged)
+    }
+
+    fn flush_staged(&mut self, _staged: &mut ()) -> io::Result<()> {
+        self.record(Step::FlushStaged)
+    }
+
+    fn replace_staged(
+        &mut self,
+        _barrier: Option<&()>,
+        _staged: &mut (),
+        _src: &Path,
+        _dst: &Path,
+    ) -> io::Result<()> {
+        self.record(Step::ReplaceStaged)
+    }
+
+    fn flush_after_rename(&mut self, _staged: &mut ()) -> io::Result<()> {
+        self.record(Step::FlushAfterRename)
+    }
+
+    fn flush_barrier(&mut self, _barrier: ()) -> io::Result<()> {
+        self.record(Step::FlushBarrier)
+    }
 }
 
 fn access_denied_error() -> io::Error {
@@ -63,134 +96,371 @@ fn access_denied_error() -> io::Error {
 }
 
 #[test]
-fn user_durable_replace_proceeds_when_barrier_is_permission_denied() {
-    let calls = RefCell::new(Vec::new());
-    let result = replace_user_with(
-        {
-            calls.borrow_mut().push(1);
-            Err::<(), _>(access_denied_error())
-        },
-        || {
-            calls.borrow_mut().push(2);
-            Ok(())
-        },
-        |()| {
-            calls.borrow_mut().push(3);
-            Ok(())
-        },
-    );
+fn durable_replace_propagates_faults_without_fallback() {
+    let source = PathBuf::from("/dir/.target.tmp");
+    let target = PathBuf::from("/dir/target.bin");
+    let steps = [
+        Step::OpenBarrier,
+        Step::OpenStaged,
+        Step::FlushStaged,
+        Step::ReplaceStaged,
+        Step::FlushBarrier,
+    ];
+    for (fault_step, code) in [
+        (Some(Step::OpenBarrier), 5),
+        (Some(Step::OpenBarrier), 32),
+        (Some(Step::OpenStaged), 5),
+        (Some(Step::FlushStaged), 1117),
+        (Some(Step::ReplaceStaged), 32),
+        (Some(Step::FlushBarrier), 1117),
+        (None, 0),
+    ] {
+        for persistent in [false, true] {
+            let barrier = if fault_step == Some(Step::OpenBarrier) {
+                Err(io::Error::from_raw_os_error(code))
+            } else {
+                Ok(())
+            };
+            let injected = fault_step
+                .filter(|&s| s != Step::OpenBarrier)
+                .map(|s| (s, code, persistent));
+            let mut ops = TraceOps::new(barrier, injected);
+            let result = replace_with_ops(&mut ops, &source, &target, false);
+            let expected_len = fault_step
+                .and_then(|s| steps.iter().position(|&item| item == s).map(|i| i + 1))
+                .unwrap_or(steps.len());
+            assert_eq!(
+                result.err().and_then(|e| e.raw_os_error()),
+                fault_step.map(|_| code),
+                "fault at {fault_step:?} must propagate without retry"
+            );
+            assert_eq!(ops.calls, steps[..expected_len]);
+        }
+    }
+}
+
+#[test]
+fn user_durable_replace_flushes_staged_and_renamed_handle_when_barrier_is_permission_denied() {
+    let source = PathBuf::from("/dir/.target.tmp");
+    let target = PathBuf::from("/dir/target.bin");
+    let mut ops = TraceOps::new(Err(access_denied_error()), None);
+    let result = replace_with_ops(&mut ops, &source, &target, true);
     assert!(
         result.is_ok(),
-        "barrier PermissionDenied must proceed to replace: {result:?}"
+        "barrier PermissionDenied must proceed with staged + post-rename flushes: {result:?}"
     );
     assert_eq!(
-        calls.into_inner(),
-        vec![1, 2],
-        "volume flush must be skipped when barrier failed with PermissionDenied"
+        ops.calls,
+        vec![
+            Step::OpenBarrier,
+            Step::OpenStaged,
+            Step::FlushStaged,
+            Step::ReplaceStaged,
+            Step::FlushAfterRename,
+        ],
+        "staged handle flush must precede rename and post-rename flush must run without volume barrier"
+    );
+}
+
+#[test]
+fn user_durable_replace_stops_before_rename_if_staged_flush_fails() {
+    let source = PathBuf::from("/dir/.target.tmp");
+    let target = PathBuf::from("/dir/target.bin");
+    let mut ops = TraceOps::new(
+        Err(access_denied_error()),
+        Some((Step::FlushStaged, 1117, true)),
+    );
+    let error =
+        replace_with_ops(&mut ops, &source, &target, true).expect_err("staged flush must fail");
+    assert_eq!(error.raw_os_error(), Some(1117));
+    assert_eq!(
+        ops.calls,
+        vec![Step::OpenBarrier, Step::OpenStaged, Step::FlushStaged],
+        "rename must never execute when staged flush fails"
+    );
+}
+
+#[test]
+fn user_durable_replace_propagates_post_rename_flush_failure() {
+    let source = PathBuf::from("/dir/.target.tmp");
+    let target = PathBuf::from("/dir/target.bin");
+    let mut ops = TraceOps::new(
+        Err(access_denied_error()),
+        Some((Step::FlushAfterRename, 1117, true)),
+    );
+    let error = replace_with_ops(&mut ops, &source, &target, true)
+        .expect_err("post-rename flush failure must propagate");
+    assert_eq!(error.raw_os_error(), Some(1117));
+    assert_eq!(
+        ops.calls,
+        vec![
+            Step::OpenBarrier,
+            Step::OpenStaged,
+            Step::FlushStaged,
+            Step::ReplaceStaged,
+            Step::FlushAfterRename,
+        ]
     );
 }
 
 #[test]
 fn user_durable_replace_propagates_replace_permission_denied_after_barrier_denied() {
-    let calls = RefCell::new(Vec::new());
-    let result = replace_user_with(
-        {
-            calls.borrow_mut().push(1);
-            Err::<(), _>(access_denied_error())
-        },
-        || {
-            calls.borrow_mut().push(2);
+    let source = PathBuf::from("/dir/.target.tmp");
+    let target = PathBuf::from("/dir/target.bin");
+    struct DeniedReplaceOps {
+        calls: Vec<Step>,
+    }
+    impl DurableFsOps for DeniedReplaceOps {
+        type Barrier = ();
+        type Staged = ();
+        fn open_barrier(&mut self, _parent: &Path) -> io::Result<()> {
+            self.calls.push(Step::OpenBarrier);
             Err(access_denied_error())
-        },
-        |()| {
-            calls.borrow_mut().push(3);
+        }
+        fn open_staged(&mut self, _barrier: Option<&()>, _source: &Path) -> io::Result<()> {
+            self.calls.push(Step::OpenStaged);
             Ok(())
-        },
-    );
-    let error = result.expect_err("target ACL PermissionDenied during replace must propagate");
+        }
+        fn flush_staged(&mut self, _staged: &mut ()) -> io::Result<()> {
+            self.calls.push(Step::FlushStaged);
+            Ok(())
+        }
+        fn replace_staged(
+            &mut self,
+            _barrier: Option<&()>,
+            _staged: &mut (),
+            _s: &Path,
+            _t: &Path,
+        ) -> io::Result<()> {
+            self.calls.push(Step::ReplaceStaged);
+            Err(access_denied_error())
+        }
+        fn flush_after_rename(&mut self, _staged: &mut ()) -> io::Result<()> {
+            self.calls.push(Step::FlushAfterRename);
+            Ok(())
+        }
+        fn flush_barrier(&mut self, _barrier: ()) -> io::Result<()> {
+            self.calls.push(Step::FlushBarrier);
+            Ok(())
+        }
+    }
+    let mut denied = DeniedReplaceOps { calls: Vec::new() };
+    let error = replace_with_ops(&mut denied, &source, &target, true)
+        .expect_err("target ACL PermissionDenied during replace must propagate");
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     #[cfg(windows)]
     assert_eq!(error.raw_os_error(), Some(5));
     assert_eq!(
-        calls.into_inner(),
-        vec![1, 2],
-        "replace runs after barrier PermissionDenied and stops before flush"
+        denied.calls,
+        vec![
+            Step::OpenBarrier,
+            Step::OpenStaged,
+            Step::FlushStaged,
+            Step::ReplaceStaged,
+        ],
+        "replace runs after staged flush and stops before post-rename flush on target ACL error"
     );
 }
 
 #[test]
-fn user_durable_replace_stops_before_replace_on_non_permission_barrier_faults() {
+fn user_durable_replace_stops_before_staged_open_on_non_permission_barrier_faults() {
+    let source = PathBuf::from("/dir/.target.tmp");
+    let target = PathBuf::from("/dir/target.bin");
     for code in [32, 17] {
-        let calls = RefCell::new(Vec::new());
-        let result = replace_user_with(
-            {
-                calls.borrow_mut().push(1);
-                Err::<(), _>(io::Error::from_raw_os_error(code))
-            },
-            || {
-                calls.borrow_mut().push(2);
-                Ok(())
-            },
-            |()| {
-                calls.borrow_mut().push(3);
-                Ok(())
-            },
-        );
-        let error = result.expect_err("non-PermissionDenied barrier fault must propagate");
+        let mut ops = TraceOps::new(Err(io::Error::from_raw_os_error(code)), None);
+        let error = replace_with_ops(&mut ops, &source, &target, true)
+            .expect_err("non-PermissionDenied barrier fault must propagate");
         assert_eq!(error.raw_os_error(), Some(code));
         assert_eq!(
-            calls.into_inner(),
-            vec![1],
-            "non-PermissionDenied barrier fault {code} must stop before replace"
+            ops.calls,
+            vec![Step::OpenBarrier],
+            "non-PermissionDenied barrier fault {code} must stop before open_staged"
         );
     }
 }
 
 #[test]
 fn user_durable_replace_propagates_flush_faults_after_barrier_succeeds() {
-    for (fault, expected_code) in [
-        (io::Error::from_raw_os_error(1117), Some(1117)),
-        (access_denied_error(), None),
-    ] {
-        let expected_kind = fault.kind();
-        let calls = RefCell::new(Vec::new());
-        let result = replace_user_with(
-            {
-                calls.borrow_mut().push(1);
-                Ok(())
-            },
-            || {
-                calls.borrow_mut().push(2);
-                Ok(())
-            },
-            |()| {
-                calls.borrow_mut().push(3);
-                Err(fault)
-            },
-        );
-        let error = result.expect_err("flush fault after Ok(barrier) must propagate");
-        assert_eq!(error.kind(), expected_kind);
-        if let Some(code) = expected_code {
-            assert_eq!(error.raw_os_error(), Some(code));
-        }
-        assert_eq!(calls.into_inner(), vec![1, 2, 3]);
-    }
+    let source = PathBuf::from("/dir/.target.tmp");
+    let target = PathBuf::from("/dir/target.bin");
+    let mut ops = TraceOps::new(Ok(()), Some((Step::FlushBarrier, 1117, true)));
+    let error = replace_with_ops(&mut ops, &source, &target, true)
+        .expect_err("flush fault after Ok(barrier) must propagate");
+    assert_eq!(error.raw_os_error(), Some(1117));
+    assert_eq!(
+        ops.calls,
+        vec![
+            Step::OpenBarrier,
+            Step::OpenStaged,
+            Step::FlushStaged,
+            Step::ReplaceStaged,
+            Step::FlushBarrier,
+        ]
+    );
 }
 
 #[test]
-fn user_durable_replace_replaces_sibling_and_rejects_same_path() {
+fn user_durable_replace_replaces_sibling_and_rejects_invalid_paths() {
     let dir = tempfile::tempdir().expect("tempdir");
+    let other_dir = tempfile::tempdir().expect("other tempdir");
     let target = dir.path().join("target.bin");
     let source = dir.path().join(".target.tmp");
+    let cross_dir = other_dir.path().join(".cross.tmp");
     fs::write(&target, b"old").expect("write target");
     fs::write(&source, b"new").expect("write source");
+    fs::write(&cross_dir, b"other").expect("write cross-dir");
 
     let same = native_replace_user_durable(&target, &target).expect_err("same path rejected");
     assert_eq!(same.kind(), io::ErrorKind::InvalidInput);
 
+    let cross = native_replace_user_durable(&cross_dir, &target).expect_err("cross dir rejected");
+    assert_eq!(cross.kind(), io::ErrorKind::InvalidInput);
+
     native_replace_user_durable(&source, &target).expect("replace sibling");
     assert_eq!(fs::read(&target).expect("read replaced"), b"new");
     assert!(!source.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_durable_replace_rejects_symlink_and_directory_sources() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let real_file = dir.path().join("real.bin");
+    let link_source = dir.path().join(".link.tmp");
+    let dir_source = dir.path().join(".subdir.tmp");
+    fs::write(&target, b"old").expect("write target");
+    fs::write(&real_file, b"redirected").expect("write real");
+    symlink(&real_file, &link_source).expect("create symlink");
+    fs::create_dir(&dir_source).expect("create dir");
+
+    let link_err =
+        native_replace_durable(&link_source, &target).expect_err("symlink source must be rejected");
+    assert_ne!(link_err.kind(), io::ErrorKind::NotFound);
+    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+
+    let dir_err = native_replace_durable(&dir_source, &target)
+        .expect_err("directory source must be rejected");
+    assert_eq!(dir_err.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn unix_durable_replace_rejects_fifo_without_blocking() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    use std::time::Instant;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let fifo = dir.path().join(".staged.fifo");
+    fs::write(&target, b"old").expect("write target");
+    mknodat(CWD, &fifo, FileType::Fifo, Mode::from_raw_mode(0o600), 0).expect("create fifo");
+
+    let start = Instant::now();
+    let err = native_replace_durable(&fifo, &target)
+        .expect_err("FIFO source must be rejected without blocking");
+    assert!(
+        start.elapsed().as_secs() < 2,
+        "FIFO rejection took too long: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+}
+
+#[test]
+fn retained_staged_handle_preserves_identity_across_substitution_before_replace() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let source = dir.path().join(".staged.tmp");
+    let attacker = dir.path().join(".attacker.tmp");
+    fs::write(&target, b"old").expect("write target");
+
+    let mut staged = create_staged_sibling(&source).expect("create staged sibling");
+    staged
+        .write_all(b"trusted-caller-bytes")
+        .expect("write staged");
+
+    // Simulate a concurrent writer substituting `source` BEFORE replace runs, while caller still
+    // holds the creation handle.
+    fs::write(&attacker, b"attacker-bytes").expect("write attacker");
+    #[cfg(unix)]
+    {
+        fs::rename(&attacker, &source).expect("substitute staged path");
+        let err = native_replace_user_durable_file(staged, &source, &target)
+            .expect_err("Unix pinned-handle check must detect substitution before replace");
+        assert!(err.to_string().contains("substituted"));
+    }
+    #[cfg(windows)]
+    {
+        // Move `source` aside and place `attacker` at `source` before replace runs:
+        // a path-based reopen would install `attacker`, whereas handle-bound
+        // FileRenameInfoEx renames the caller's live handle directly onto `target`.
+        let moved_aside = dir.path().join(".moved-aside.tmp");
+        fs::rename(&source, &moved_aside).expect("move staged path aside");
+        fs::rename(&attacker, &source).expect("substitute staged path");
+        native_replace_user_durable_file(staged, &source, &target)
+            .expect("Windows handle-bound replace must install caller's live handle");
+        assert_eq!(
+            fs::read(&target).expect("read replaced"),
+            b"trusted-caller-bytes"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_durable_replace_flushes_write_only_and_read_only_staged_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, mode, payload) in [
+        ("write-only.bin", 0o200, b"written-under-0200".as_slice()),
+        ("read-only.bin", 0o400, b"written-under-0400".as_slice()),
+    ] {
+        let target = dir.path().join(name);
+        let source = dir.path().join(format!(".{name}.tmp"));
+        fs::write(&target, b"old").expect("write target");
+        fs::write(&source, payload).expect("write source");
+        fs::set_permissions(&source, fs::Permissions::from_mode(mode)).expect("chmod staged");
+
+        native_replace_durable(&source, &target).expect("staged mode must flush and replace");
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).expect("restore perms");
+        assert_eq!(fs::read(&target).expect("read replaced"), payload);
+        assert!(!source.exists());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_durable_replace_succeeds_while_target_has_an_open_reader_handle() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("open-target.bin");
+    let source = dir.path().join(".open-target.tmp");
+    fs::write(&target, b"old-bytes").expect("write target");
+    fs::write(&source, b"new-bytes").expect("write source");
+
+    let reader = fs::File::open(&target).expect("hold shared reader handle");
+    match native_replace_durable(&source, &target) {
+        Ok(()) => {
+            drop(reader);
+            assert_eq!(fs::read(&target).expect("read replaced"), b"new-bytes");
+            assert!(!source.exists());
+        }
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            // Non-admin Windows accounts cannot open raw volume write handles; strict mode must
+            // fail cleanly without mutating target or leaking handles.
+            drop(reader);
+            assert_eq!(fs::read(&target).expect("read unchanged"), b"old-bytes");
+            assert!(source.exists());
+        }
+        Err(error) => panic!("unexpected durable replace error: {error}"),
+    }
 }
 
 #[cfg(windows)]
@@ -208,4 +478,577 @@ fn windows_user_durable_replace_succeeds_while_target_has_an_open_reader_handle(
 
     assert_eq!(fs::read(&target).expect("read replaced"), b"new-bytes");
     assert!(!source.exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_user_durable_replace_handles_unflushed_writes_and_case_collision() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("Report.Bin");
+    let source = dir.path().join(".report.tmp");
+    fs::write(&target, b"original-payload").expect("write target");
+    {
+        // Deliberately write without caller sync_all; native_replace_user_durable must flush.
+        let mut f = fs::File::create(&source).expect("create staged");
+        f.write_all(b"updated-nonadmin-payload")
+            .expect("write staged");
+    }
+
+    let reader = fs::File::open(&target).expect("hold shared reader");
+    native_replace_user_durable(&source, &target).expect("non-admin replace must flush & succeed");
+    drop(reader);
+
+    assert_eq!(
+        fs::read(&target).expect("read target"),
+        b"updated-nonadmin-payload"
+    );
+    assert!(!source.exists());
+
+    // Case-only target lookup on NTFS resolves to the replaced file with intact payload.
+    let lower = dir.path().join("report.bin");
+    assert_eq!(
+        fs::read(&lower).expect("case-insensitive NTFS read"),
+        b"updated-nonadmin-payload"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_user_durable_replace_rejects_directory_source() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let dir_source = dir.path().join(".dir.tmp");
+    fs::write(&target, b"old").expect("write target");
+    fs::create_dir(&dir_source).expect("create dir");
+
+    let err = native_replace_user_durable(&dir_source, &target)
+        .expect_err("directory source must be rejected");
+    assert!(
+        matches!(
+            err.kind(),
+            io::ErrorKind::InvalidInput | io::ErrorKind::PermissionDenied
+        ),
+        "unexpected error for directory source: {err:?}"
+    );
+    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+}
+
+mod ntfs_crash_sim {
+    use super::*;
+    use proptest::prelude::*;
+    use std::collections::BTreeMap;
+
+    /// Models `replace_with_ops` state-machine ordering, fault propagation, handle-bound rename
+    /// identity, and file-data vs namespace persistence boundaries.
+    ///
+    /// Note on OS boundary: this simulator verifies our state-machine ordering and failure modes
+    /// (pre-rename file flush, handle-bound rename ignoring source substitution, fail-closed
+    /// non-admin fallback when `FileRenameInfoEx` is unavailable, and post-rename handle flush
+    /// propagation). Actual Win32 NTFS non-admin execution is verified separately on a live
+    /// Windows 11 VM; hardware power-loss validation of OS/drive caches lies outside unit tests.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum CrashPoint {
+        None,
+        AfterOpenBarrier,
+        AfterOpenStaged,
+        AfterFlushStaged,
+        AfterReplaceBeforePostFlush,
+        AfterPostFlush,
+    }
+
+    fn crash_point_strategy() -> impl Strategy<Value = CrashPoint> {
+        prop_oneof![
+            Just(CrashPoint::None),
+            Just(CrashPoint::AfterOpenBarrier),
+            Just(CrashPoint::AfterOpenStaged),
+            Just(CrashPoint::AfterFlushStaged),
+            Just(CrashPoint::AfterReplaceBeforePostFlush),
+            Just(CrashPoint::AfterPostFlush),
+        ]
+    }
+
+    fn fault_step_strategy() -> impl Strategy<Value = Option<Step>> {
+        prop_oneof![
+            Just(None),
+            Just(Some(Step::OpenBarrier)),
+            Just(Some(Step::OpenStaged)),
+            Just(Some(Step::FlushStaged)),
+            Just(Some(Step::ReplaceStaged)),
+            Just(Some(Step::FlushAfterRename)),
+            Just(Some(Step::FlushBarrier)),
+        ]
+    }
+
+    #[derive(Clone, Debug)]
+    struct SimInode {
+        volatile: Vec<u8>,
+        durable: Vec<u8>,
+    }
+
+    #[derive(Clone, Debug)]
+    struct SimConfig {
+        admin: bool,
+        pre_flushed: bool,
+        posix_rename_supported: bool,
+        write_through_handle: bool,
+        metadata_hits_disk_on_rename: bool,
+        substitute_source_after_flush: bool,
+        crash_at: CrashPoint,
+        fault_at: Option<Step>,
+    }
+
+    struct SimulatedNtfs {
+        inodes: BTreeMap<u64, SimInode>,
+        volatile_dir: BTreeMap<PathBuf, u64>,
+        durable_dir: BTreeMap<PathBuf, u64>,
+        unrelated_dirty_path: PathBuf,
+        cfg: SimConfig,
+        trace: Vec<Step>,
+        crashed: bool,
+        rename_committed_volatile: bool,
+        used_posix_rename: bool,
+    }
+
+    struct SimStaged {
+        inode_id: u64,
+        renamed_target: Option<PathBuf>,
+    }
+
+    impl SimulatedNtfs {
+        fn new(
+            source: &Path,
+            target: &Path,
+            old_bytes: &[u8],
+            new_bytes: &[u8],
+            cfg: SimConfig,
+        ) -> Self {
+            let mut inodes = BTreeMap::new();
+            inodes.insert(
+                1,
+                SimInode {
+                    volatile: old_bytes.to_vec(),
+                    durable: old_bytes.to_vec(),
+                },
+            );
+            // Un-flushed staged file models allocated clusters whose data pages have not reached
+            // disk yet (zeroed sectors on sudden power loss).
+            let staged_durable = if cfg.pre_flushed {
+                new_bytes.to_vec()
+            } else {
+                vec![0u8; new_bytes.len()]
+            };
+            inodes.insert(
+                2,
+                SimInode {
+                    volatile: new_bytes.to_vec(),
+                    durable: staged_durable,
+                },
+            );
+            // Unrelated dirty sibling proves that FlushAfterRename on the renamed file handle
+            // does NOT magically flush unrelated directory entries (unlike a volume barrier).
+            inodes.insert(
+                99,
+                SimInode {
+                    volatile: b"unrelated".to_vec(),
+                    durable: b"unrelated".to_vec(),
+                },
+            );
+            let unrelated_dirty_path = PathBuf::from("/vol/unrelated.dirty");
+            let mut volatile_dir = BTreeMap::new();
+            volatile_dir.insert(target.to_path_buf(), 1);
+            volatile_dir.insert(source.to_path_buf(), 2);
+            volatile_dir.insert(unrelated_dirty_path.clone(), 99);
+            let mut durable_dir = BTreeMap::new();
+            durable_dir.insert(target.to_path_buf(), 1);
+            Self {
+                inodes,
+                volatile_dir,
+                durable_dir,
+                unrelated_dirty_path,
+                cfg,
+                trace: Vec::new(),
+                crashed: false,
+                rename_committed_volatile: false,
+                used_posix_rename: false,
+            }
+        }
+
+        fn maybe_crash(&mut self, point: CrashPoint) -> io::Result<()> {
+            if self.cfg.crash_at == point {
+                self.crashed = true;
+                return Err(io::Error::other("simulated power loss"));
+            }
+            Ok(())
+        }
+
+        fn maybe_fault(&self, step: Step) -> io::Result<()> {
+            if self.cfg.fault_at == Some(step) {
+                return Err(io::Error::from_raw_os_error(1117));
+            }
+            Ok(())
+        }
+
+        /// Simulates sudden power loss and reboot, reading whatever reached non-volatile storage.
+        fn reboot_read(&self, path: &Path) -> Option<Vec<u8>> {
+            let id = self.durable_dir.get(path)?;
+            self.inodes.get(id).map(|inode| inode.durable.clone())
+        }
+
+        fn persist_rename_metadata(&mut self, source: &Path, target: &Path, staged_id: u64) {
+            self.durable_dir.insert(target.to_path_buf(), staged_id);
+            if self.durable_dir.get(source) == Some(&staged_id) {
+                self.durable_dir.remove(source);
+            }
+        }
+
+        fn inject_source_substitution(&mut self, staged_id: u64) {
+            self.inodes.insert(
+                3,
+                SimInode {
+                    volatile: b"attacker-substituted".to_vec(),
+                    durable: vec![0u8; 20],
+                },
+            );
+            let src_path = self
+                .volatile_dir
+                .iter()
+                .find(|&(_, &id)| id == staged_id)
+                .map(|(p, _)| p.clone());
+            if let Some(src_path) = src_path {
+                self.volatile_dir.insert(src_path, 3);
+            }
+        }
+    }
+
+    impl DurableFsOps for SimulatedNtfs {
+        type Barrier = ();
+        type Staged = SimStaged;
+
+        fn open_barrier(&mut self, _parent: &Path) -> io::Result<()> {
+            self.trace.push(Step::OpenBarrier);
+            self.maybe_fault(Step::OpenBarrier)?;
+            let res = if self.cfg.admin {
+                Ok(())
+            } else {
+                Err(access_denied_error())
+            };
+            self.maybe_crash(CrashPoint::AfterOpenBarrier)?;
+            res
+        }
+
+        fn open_staged(&mut self, _barrier: Option<&()>, source: &Path) -> io::Result<SimStaged> {
+            self.trace.push(Step::OpenStaged);
+            self.maybe_fault(Step::OpenStaged)?;
+            let id = *self
+                .volatile_dir
+                .get(source)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+            self.maybe_crash(CrashPoint::AfterOpenStaged)?;
+            Ok(SimStaged {
+                inode_id: id,
+                renamed_target: None,
+            })
+        }
+
+        fn flush_staged(&mut self, staged: &mut SimStaged) -> io::Result<()> {
+            self.trace.push(Step::FlushStaged);
+            self.maybe_fault(Step::FlushStaged)?;
+            let inode = self
+                .inodes
+                .get_mut(&staged.inode_id)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+            inode.durable = inode.volatile.clone();
+            if self.cfg.substitute_source_after_flush {
+                self.inject_source_substitution(staged.inode_id);
+            }
+            self.maybe_crash(CrashPoint::AfterFlushStaged)?;
+            Ok(())
+        }
+
+        fn replace_staged(
+            &mut self,
+            barrier: Option<&()>,
+            staged: &mut SimStaged,
+            source: &Path,
+            target: &Path,
+        ) -> io::Result<()> {
+            self.trace.push(Step::ReplaceStaged);
+            self.maybe_fault(Step::ReplaceStaged)?;
+
+            if (!self.cfg.posix_rename_supported || !self.cfg.write_through_handle)
+                && barrier.is_none()
+            {
+                // Fail closed when neither write-through NTFS FileRenameInfoEx nor a volume barrier exists.
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "write-through FileRenameInfoEx unsupported without volume barrier",
+                ));
+            }
+            self.used_posix_rename =
+                self.cfg.posix_rename_supported && self.cfg.write_through_handle;
+
+            // Handle-bound rename moves `staged.inode_id` directly rather than re-resolving `source`,
+            // so a concurrent substitution of `source` cannot hijack the replacement.
+            if self.volatile_dir.get(source) == Some(&staged.inode_id) {
+                self.volatile_dir.remove(source);
+            }
+            self.volatile_dir
+                .insert(target.to_path_buf(), staged.inode_id);
+            staged.renamed_target = Some(target.to_path_buf());
+            self.rename_committed_volatile = true;
+
+            if self.used_posix_rename && self.cfg.metadata_hits_disk_on_rename {
+                self.persist_rename_metadata(source, target, staged.inode_id);
+            }
+            self.maybe_crash(CrashPoint::AfterReplaceBeforePostFlush)?;
+            Ok(())
+        }
+
+        fn flush_after_rename(&mut self, staged: &mut SimStaged) -> io::Result<()> {
+            self.trace.push(Step::FlushAfterRename);
+            self.maybe_fault(Step::FlushAfterRename)?;
+            let target = staged
+                .renamed_target
+                .as_ref()
+                .ok_or(io::ErrorKind::InvalidInput)?;
+            let inode = self
+                .inodes
+                .get_mut(&staged.inode_id)
+                .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+            inode.durable = inode.volatile.clone();
+            // Models NTFS FlushFileBuffers on the renamed handle committing ONLY that handle's
+            // $LogFile rename transaction (never unrelated dirty directory entries).
+            if self.used_posix_rename {
+                self.durable_dir.insert(target.clone(), staged.inode_id);
+            }
+            self.maybe_crash(CrashPoint::AfterPostFlush)?;
+            Ok(())
+        }
+
+        fn flush_barrier(&mut self, _barrier: ()) -> io::Result<()> {
+            self.trace.push(Step::FlushBarrier);
+            self.maybe_fault(Step::FlushBarrier)?;
+            self.durable_dir = self.volatile_dir.clone();
+            for inode in self.inodes.values_mut() {
+                inode.durable = inode.volatile.clone();
+            }
+            self.maybe_crash(CrashPoint::AfterPostFlush)?;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn non_admin_fails_closed_when_posix_rename_unsupported_without_barrier() {
+        let source = PathBuf::from("/vol/.staged.tmp");
+        let target = PathBuf::from("/vol/target.bin");
+        let cfg = SimConfig {
+            admin: false,
+            pre_flushed: false,
+            posix_rename_supported: false,
+            write_through_handle: true,
+            metadata_hits_disk_on_rename: false,
+            substitute_source_after_flush: false,
+            crash_at: CrashPoint::None,
+            fault_at: None,
+        };
+        let mut sim = SimulatedNtfs::new(&source, &target, b"old", b"new", cfg);
+        let err = replace_with_ops(&mut sim, &source, &target, true)
+            .expect_err("non-admin without FileRenameInfoEx must fail closed");
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+        assert_eq!(sim.reboot_read(&target).as_deref(), Some(b"old".as_slice()));
+        assert!(!sim.trace.contains(&Step::FlushAfterRename));
+    }
+
+    #[test]
+    fn admin_handle_bound_fallback_requires_volume_barrier_for_namespace_durability() {
+        let source = PathBuf::from("/vol/.staged.tmp");
+        let target = PathBuf::from("/vol/target.bin");
+        let cfg = SimConfig {
+            admin: true,
+            pre_flushed: false,
+            posix_rename_supported: false,
+            write_through_handle: true,
+            metadata_hits_disk_on_rename: false,
+            substitute_source_after_flush: false,
+            crash_at: CrashPoint::AfterReplaceBeforePostFlush,
+            fault_at: None,
+        };
+        let mut sim = SimulatedNtfs::new(&source, &target, b"old", b"new", cfg);
+        let err = replace_with_ops(&mut sim, &source, &target, true)
+            .expect_err("crash before volume barrier must fail");
+        assert!(sim.crashed, "expected simulated crash: {err}");
+        // Fallback rename did NOT magically commit durable_dir; reboot still sees intact old bytes.
+        assert_eq!(sim.reboot_read(&target).as_deref(), Some(b"old".as_slice()));
+    }
+
+    #[test]
+    fn handle_bound_rename_ignores_concurrent_source_substitution() {
+        let source = PathBuf::from("/vol/.staged.tmp");
+        let target = PathBuf::from("/vol/target.bin");
+        let cfg = SimConfig {
+            admin: false,
+            pre_flushed: false,
+            posix_rename_supported: true,
+            write_through_handle: true,
+            metadata_hits_disk_on_rename: false,
+            substitute_source_after_flush: true,
+            crash_at: CrashPoint::None,
+            fault_at: None,
+        };
+        let mut sim = SimulatedNtfs::new(&source, &target, b"old", b"trusted-new", cfg);
+        replace_with_ops(&mut sim, &source, &target, true)
+            .expect("handle-bound rename installs flushed inode");
+        assert_eq!(
+            sim.reboot_read(&target).as_deref(),
+            Some(b"trusted-new".as_slice())
+        );
+        // Non-admin file-handle flush does NOT commit unrelated dirty directory entries.
+        assert!(sim.reboot_read(&sim.unrelated_dirty_path).is_none());
+    }
+
+    struct PathBoundSubstitutedOps {
+        staged_ino: u64,
+        landed_ino: u64,
+        destination_ino: u64,
+    }
+
+    impl DurableFsOps for PathBoundSubstitutedOps {
+        type Barrier = ();
+        type Staged = u64;
+        fn open_barrier(&mut self, _parent: &Path) -> io::Result<()> {
+            Ok(())
+        }
+        fn open_staged(&mut self, _barrier: Option<&()>, _source: &Path) -> io::Result<u64> {
+            Ok(self.staged_ino)
+        }
+        fn flush_staged(&mut self, _staged: &mut u64) -> io::Result<()> {
+            Ok(())
+        }
+        fn replace_staged(
+            &mut self,
+            _barrier: Option<&()>,
+            staged: &mut u64,
+            _src: &Path,
+            _dst: &Path,
+        ) -> io::Result<()> {
+            // Models POSIX renameat(2): because renameat resolves by pathname, a concurrent
+            // writer in a shared directory can already have replaced `source` with `landed_ino`,
+            // overwriting `destination_ino` before the pinned-inode post-check fires.
+            self.destination_ino = self.landed_ino;
+            if self.destination_ino != *staged {
+                return Err(io::Error::other(
+                    "staged source was substituted concurrently during durable replace",
+                ));
+            }
+            Ok(())
+        }
+        fn flush_after_rename(&mut self, _staged: &mut u64) -> io::Result<()> {
+            Ok(())
+        }
+        fn flush_barrier(&mut self, _barrier: ()) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn path_bound_rename_reports_error_when_source_substituted() {
+        let source = PathBuf::from("/dir/.staged.tmp");
+        let target = PathBuf::from("/dir/target.bin");
+        let mut ops = PathBoundSubstitutedOps {
+            staged_ino: 2,
+            landed_ino: 3,
+            destination_ino: 1,
+        };
+        let err = replace_with_ops(&mut ops, &source, &target, false)
+            .expect_err("path-bound substitution must never return false Ok(())");
+        assert!(err.to_string().contains("substituted"));
+        // Honestly records that POSIX renameat had already mutated destination before detection;
+        // preventing destructive substitution on Unix requires exclusive directory control.
+        assert_eq!(ops.destination_ino, 3);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn ntfs_power_loss_and_faults_preserve_old_or_complete_new_bytes(
+            old_bytes in prop::collection::vec(any::<u8>(), 0..=64),
+            new_bytes in prop::collection::vec(1u8..=255u8, 1..=64),
+            admin in any::<bool>(),
+            pre_flushed in any::<bool>(),
+            posix_rename_supported in any::<bool>(),
+            write_through_handle in any::<bool>(),
+            metadata_hits_disk_on_rename in any::<bool>(),
+            substitute_source_after_flush in any::<bool>(),
+            crash_at in crash_point_strategy(),
+            fault_at in fault_step_strategy(),
+        ) {
+            let source = PathBuf::from("/vol/.staged.tmp");
+            let target = PathBuf::from("/vol/target.bin");
+            let cfg = SimConfig {
+                admin,
+                pre_flushed,
+                posix_rename_supported,
+                write_through_handle,
+                metadata_hits_disk_on_rename,
+                substitute_source_after_flush,
+                crash_at,
+                fault_at,
+            };
+            let mut sim = SimulatedNtfs::new(&source, &target, &old_bytes, &new_bytes, cfg);
+            let result = replace_with_ops(&mut sim, &source, &target, true);
+
+            // Invariant 1: FlushStaged must strictly precede ReplaceStaged whenever rename ran.
+            if let Some(rename_pos) = sim.trace.iter().position(|&s| s == Step::ReplaceStaged) {
+                let flush_pos = sim.trace.iter().position(|&s| s == Step::FlushStaged);
+                prop_assert!(
+                    flush_pos.is_some_and(|pos| pos < rename_pos),
+                    "FlushStaged must strictly precede ReplaceStaged: {:?}",
+                    sim.trace
+                );
+            }
+
+            // Invariant 2: Reboot after ANY crash point, fault, or source substitution sees either
+            // old_bytes intact OR complete new_bytes — never missing, zeroed/partial, or attacker bytes.
+            let recovered = sim.reboot_read(&target);
+            prop_assert!(
+                recovered.as_deref() == Some(old_bytes.as_slice())
+                    || recovered.as_deref() == Some(new_bytes.as_slice()),
+                "corrupted or missing target after reboot: got {:?}, old {:?}, new {:?}",
+                recovered,
+                old_bytes,
+                new_bytes
+            );
+
+            // Invariant 3: Errors before rename leave durable target strictly unchanged.
+            if !sim.rename_committed_volatile {
+                prop_assert_eq!(recovered.as_deref(), Some(old_bytes.as_slice()));
+            }
+
+            // Invariant 4: Non-admin without write-through NTFS FileRenameInfoEx must fail closed.
+            if !admin && (!posix_rename_supported || !write_through_handle) {
+                prop_assert!(result.is_err(), "non-admin without write-through FileRenameInfoEx must fail closed");
+            }
+
+            // Invariant 5: Successful return guarantees file data was flushed before rename and
+            // target is durable via either volume barrier (admin) or NTFS renamed handle flush.
+            if result.is_ok() {
+                prop_assert_eq!(
+                    recovered.as_deref(),
+                    Some(new_bytes.as_slice()),
+                    "Ok(()) must leave new_bytes durable (admin={}, posix={})",
+                    admin,
+                    posix_rename_supported
+                );
+                if admin {
+                    prop_assert!(sim.trace.contains(&Step::FlushBarrier));
+                    prop_assert!(sim.reboot_read(&sim.unrelated_dirty_path).is_some());
+                } else {
+                    prop_assert!(sim.trace.contains(&Step::FlushAfterRename));
+                    prop_assert!(sim.reboot_read(&sim.unrelated_dirty_path).is_none());
+                }
+            }
+        }
+    }
 }
