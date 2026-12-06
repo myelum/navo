@@ -1,15 +1,14 @@
-//! Exclusively controlled `0700` Unix staging-directory lifecycle, restoration, and preservation.
+//! Cross-UID isolated `0700` Unix staging-directory lifecycle, restoration, and preservation.
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, mkdirat, openat, statat, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, fstat, mkdirat, openat, statat, unlinkat};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use rustix::fs::{RenameFlags, renameat_with};
 use rustix::io::Errno;
-use rustix::process::{Uid, geteuid};
 
 use super::acl::{parent_prevents_foreign_swap, verify_exclusive_stage_dir_stat};
 use super::{ReplaceHooks, STAGED_ENTRY, stat_identity};
@@ -26,7 +25,10 @@ pub(super) struct RestoreTarget<'a> {
 }
 
 enum PreservationLocation {
-    Verified(PathBuf),
+    AnchoredRelative {
+        rel_path: PathBuf,
+        original_parent: PathBuf,
+    },
     MovedOrReplaced(String),
     EntryMissing(String),
     Unverifiable(io::Error),
@@ -53,9 +55,16 @@ impl PreservationReport {
             format!("durability not guaranteed ({}); ", sync_notes.join("; "))
         };
         match &self.location {
-            PreservationLocation::Verified(path) => {
-                format!("{durability_prefix}preserved at {}", path.display())
-            }
+            PreservationLocation::AnchoredRelative {
+                rel_path,
+                original_parent,
+            } => format!(
+                "{durability_prefix}preserved relative to pinned parent directory as {} \
+                 (originally under {}; current path may differ if an ancestor directory was \
+                 renamed or the entry moved after verification)",
+                rel_path.display(),
+                original_parent.display(),
+            ),
             PreservationLocation::MovedOrReplaced(name) => format!(
                 "{durability_prefix}staging directory was moved or replaced concurrently \
                  (original name {name} is no longer valid; recovery location cannot be guaranteed)"
@@ -82,6 +91,10 @@ pub(super) struct ExclusiveStageDir<'a> {
 }
 
 impl<'a> ExclusiveStageDir<'a> {
+    /// Creates a unique `0700` staging directory under `parent_dir`, opens it with
+    /// `O_DIRECTORY | O_NOFOLLOW`, pins `(dev, ino)` via `fstat`, and checks cross-UID ACL
+    /// isolation. If the hook, `openat`, or `fstat` fails before `(dev, ino)` is pinned, the
+    /// empty directory is conservatively retained rather than issuing an unverified `unlinkat`.
     pub(super) fn create(
         parent_dir: &'a fs::File,
         parent_dev: i128,
@@ -91,27 +104,11 @@ impl<'a> ExclusiveStageDir<'a> {
         let name = create_unique_dir(parent_dir)?;
         if let Some(hook) = hooks.after_stage_mkdir.as_deref_mut() {
             let stage_path = path_under_sibling(source, &name);
-            if let Err(err) = hook(&stage_path) {
-                cleanup_unverified_stage_dir(parent_dir, parent_dev, &name);
-                return Err(err);
-            }
+            hook(&stage_path)?;
         }
         let open_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let fd: fs::File = match openat(parent_dir, &name, open_flags, Mode::empty()) {
-            Ok(fd) => fd.into(),
-            Err(err) => {
-                cleanup_unverified_stage_dir(parent_dir, parent_dev, &name);
-                return Err(err.into());
-            }
-        };
-        let stat = match fstat(&fd) {
-            Ok(stat) => stat,
-            Err(err) => {
-                drop(fd);
-                cleanup_unverified_stage_dir(parent_dir, parent_dev, &name);
-                return Err(err.into());
-            }
-        };
+        let fd: fs::File = openat(parent_dir, &name, open_flags, Mode::empty())?.into();
+        let stat = fstat(&fd)?;
         let (dev, ino) = stat_identity(&stat);
         let guard = Self {
             parent_dir,
@@ -144,13 +141,14 @@ impl<'a> ExclusiveStageDir<'a> {
     }
 
     /// Disarms `Drop` cleanup, syncs both directories (capturing any errors), and verifies the
-    /// parent entry still points to `(self.dev, self.ino)` before claiming a recovery path.
+    /// parent entry still points to `(self.dev, self.ino)` while `self.fd` pins the inode before
+    /// reporting a qualified parent-descriptor-relative recovery location.
     fn preserve(mut self, source: &Path, hooks: &mut ReplaceHooks<'_>) -> PreservationReport {
         self.active = false;
-        let (entry_present, stage_sync_err) = match self.fd.take() {
+        let (entry_present, stage_sync_err) = match self.fd.as_ref() {
             Some(fd) => {
-                let present = statat(&fd, STAGED_ENTRY, AtFlags::SYMLINK_NOFOLLOW).is_ok();
-                let err = sync_stage_fd(&fd, hooks).err();
+                let present = statat(fd, STAGED_ENTRY, AtFlags::SYMLINK_NOFOLLOW).is_ok();
+                let err = sync_stage_fd(fd, hooks).err();
                 (present, err)
             }
             None => (
@@ -164,12 +162,21 @@ impl<'a> ExclusiveStageDir<'a> {
         } else {
             match self.is_same_parent_entry() {
                 Ok(true) => {
-                    PreservationLocation::Verified(self.path_under(source).join(STAGED_ENTRY))
+                    let original_parent = match source.parent() {
+                        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+                        _ => PathBuf::from("."),
+                    };
+                    let rel_path = PathBuf::from(&self.name).join(STAGED_ENTRY);
+                    PreservationLocation::AnchoredRelative {
+                        rel_path,
+                        original_parent,
+                    }
                 }
                 Ok(false) => PreservationLocation::MovedOrReplaced(std::mem::take(&mut self.name)),
                 Err(err) => PreservationLocation::Unverifiable(err),
             }
         };
+        self.fd.take();
         PreservationReport {
             location,
             stage_sync_err,
@@ -182,8 +189,8 @@ impl<'a> ExclusiveStageDir<'a> {
         source: &Path,
         hooks: &mut ReplaceHooks<'_>,
     ) {
-        if let Some(fd) = self.fd.take() {
-            let _ = sync_stage_fd(&fd, hooks);
+        if let Some(fd) = self.fd.as_ref() {
+            let _ = sync_stage_fd(fd, hooks);
         }
         self.active = false;
         if self.is_same_parent_entry().unwrap_or(false) {
@@ -192,6 +199,7 @@ impl<'a> ExclusiveStageDir<'a> {
                 let _ = unlinkat(self.parent_dir, &self.name, AtFlags::REMOVEDIR);
             }
         }
+        self.fd.take();
     }
 
     pub(super) fn sync_and_remove_after_replace(
@@ -199,22 +207,26 @@ impl<'a> ExclusiveStageDir<'a> {
         source: &Path,
         hooks: &mut ReplaceHooks<'_>,
     ) -> io::Result<()> {
-        if let Some(fd) = self.fd.take() {
-            sync_stage_fd(&fd, hooks)?;
+        if let Some(fd) = self.fd.as_ref() {
+            sync_stage_fd(fd, hooks)?;
         }
         self.active = false;
         if !self.is_same_parent_entry()? {
             // Another writer moved or replaced the staging directory name after `target`
             // already landed; never unlink a foreign directory or report a false failure.
+            self.fd.take();
             return Ok(());
         }
         run_before_remove_hook(hooks, &self.path_under(source));
         if !parent_prevents_foreign_swap(self.parent_dir) {
-            // Parent permits third-party renames/swaps; conservatively retain the empty staging
-            // directory rather than risking a TOCTOU deletion of a foreign directory.
+            // Parent permits other UIDs to rename/swap entries; conservatively retain the empty
+            // staging directory rather than risking a cross-UID TOCTOU deletion. (Under POSIX,
+            // same-UID processes share discretionary privilege; `self.fd` stays open through
+            // `unlinkat` below to prevent `(dev, ino)` recycling.)
+            self.fd.take();
             return Ok(());
         }
-        match unlinkat(self.parent_dir, &self.name, AtFlags::REMOVEDIR) {
+        let result = match unlinkat(self.parent_dir, &self.name, AtFlags::REMOVEDIR) {
             Ok(()) | Err(Errno::NOENT) => Ok(()),
             Err(Errno::NOTEMPTY | Errno::EXIST | Errno::NOTDIR)
                 if !self.is_same_parent_entry().unwrap_or(true) =>
@@ -222,7 +234,9 @@ impl<'a> ExclusiveStageDir<'a> {
                 Ok(())
             }
             Err(err) => Err(err.into()),
-        }
+        };
+        self.fd.take();
+        result
     }
 
     pub(super) fn restore_or_preserve(
@@ -268,13 +282,13 @@ impl<'a> ExclusiveStageDir<'a> {
 
 impl Drop for ExclusiveStageDir<'_> {
     fn drop(&mut self) {
-        self.fd.take();
         if self.active
             && parent_prevents_foreign_swap(self.parent_dir)
             && self.is_same_parent_entry().unwrap_or(false)
         {
             let _ = unlinkat(self.parent_dir, &self.name, AtFlags::REMOVEDIR);
         }
+        self.fd.take();
     }
 }
 
@@ -301,23 +315,6 @@ fn sync_parent_fd(parent_dir: &fs::File, hooks: &mut ReplaceHooks<'_>) -> io::Re
 fn run_before_remove_hook(hooks: &mut ReplaceHooks<'_>, stage_path: &Path) {
     if let Some(hook) = hooks.before_stage_dir_remove.as_deref_mut() {
         let _ = hook(stage_path);
-    }
-}
-
-/// Cleans up a newly `mkdirat`'d staging directory when opening or stating it fails immediately
-/// afterward, respecting the parent-protection constraint so an untrusted parent cannot race.
-fn cleanup_unverified_stage_dir(parent_dir: &fs::File, parent_dev: i128, name: &str) {
-    if !parent_prevents_foreign_swap(parent_dir) {
-        return;
-    }
-    let Ok(stat) = statat(parent_dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
-        return;
-    };
-    let is_our_dir = FileType::from_raw_mode(stat.st_mode) == FileType::Directory
-        && i128::from(stat.st_dev) == parent_dev
-        && Uid::from_raw(stat.st_uid) == geteuid();
-    if is_our_dir {
-        let _ = unlinkat(parent_dir, name, AtFlags::REMOVEDIR);
     }
 }
 

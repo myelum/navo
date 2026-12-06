@@ -593,13 +593,13 @@ fn fire_before_replace(_hook: FaultHook<'_>) -> io::Result<()> {
 }
 
 /// RAII guard for a create-new sibling temp file; unlinks it on error or panic unless disarmed.
+///
+/// On Unix, retains a live open file handle through `Drop` cleanup so the OS cannot recycle
+/// `(dev, ino)` between creation and identity verification, and unlinks only when the parent
+/// establishes cross-UID isolation and `path` still matches the pinned inode.
 struct TempFileGuard {
     path: PathBuf,
     file: Option<File>,
-    #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    ino: u64,
     active: bool,
 }
 
@@ -611,7 +611,7 @@ impl TempFileGuard {
             // Fixed-length sibling name stays well under 255-byte component limits.
             let path = target.with_file_name(format!(".navo-hex-{pid}-{seq}.tmp"));
             match crate::create_staged_sibling(&path) {
-                Ok(file) => return Self::from_file(path, file),
+                Ok(file) => return Ok(Self::from_file(path, file)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
@@ -622,22 +622,12 @@ impl TempFileGuard {
         ))
     }
 
-    fn from_file(path: PathBuf, file: File) -> io::Result<Self> {
-        #[cfg(unix)]
-        let (dev, ino) = {
-            use std::os::unix::fs::MetadataExt;
-            let meta = file.metadata()?;
-            (meta.dev(), meta.ino())
-        };
-        Ok(Self {
+    fn from_file(path: PathBuf, file: File) -> Self {
+        Self {
             path,
             file: Some(file),
-            #[cfg(unix)]
-            dev,
-            #[cfg(unix)]
-            ino,
             active: true,
-        })
+        }
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -655,24 +645,46 @@ impl TempFileGuard {
     }
 
     fn take_file(&mut self) -> io::Result<File> {
-        self.file
-            .take()
-            .ok_or_else(|| io::Error::other("temp file already closed"))
+        #[cfg(unix)]
+        {
+            // Duplicate the descriptor for replacement while retaining `self.file` open so
+            // `(dev, ino)` remains pinned if `replace` fails and `Drop` runs cleanup.
+            self.file
+                .as_ref()
+                .ok_or_else(|| io::Error::other("temp file already closed"))?
+                .try_clone()
+        }
+        #[cfg(not(unix))]
+        {
+            self.file
+                .take()
+                .ok_or_else(|| io::Error::other("temp file already closed"))
+        }
     }
 
     fn disarm(&mut self) {
         self.active = false;
+        self.file.take();
     }
 }
 
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
-        self.file.take();
-        if self.active {
-            #[cfg(unix)]
-            crate::remove_staged_sibling_if_same(&self.path, self.dev, self.ino);
-            #[cfg(not(unix))]
-            let _ = fs::remove_file(&self.path);
+        #[cfg(unix)]
+        {
+            if self.active
+                && let Some(staged) = self.file.as_ref()
+            {
+                crate::remove_staged_sibling_if_same(&self.path, staged);
+            }
+            self.file.take();
+        }
+        #[cfg(not(unix))]
+        {
+            self.file.take();
+            if self.active {
+                let _ = fs::remove_file(&self.path);
+            }
         }
     }
 }

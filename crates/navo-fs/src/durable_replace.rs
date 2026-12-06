@@ -25,11 +25,16 @@ pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
     }
 }
 
-/// Safely removes a caller-staged sibling file on Unix ONLY when the parent directory prevents
-/// third-party entry swaps and `path` still refers to the caller's exact `(dev, ino)` regular file.
+/// Safely removes a caller-staged sibling file on Unix ONLY when the parent directory provides
+/// cross-UID isolation and `path` still refers to the exact `euid`-owned regular-file inode pinned
+/// by the still-open `staged` handle.
+///
+/// Retaining `staged` across cleanup prevents OS `(dev, ino)` recycling. Under POSIX, same-UID
+/// processes share discretionary privilege and no `unlinkat_by_inode` syscall exists; this checks
+/// cross-UID isolation plus live-handle inode pinning rather than excluding same-UID writers.
 #[cfg(unix)]
-pub fn remove_staged_sibling_if_same(path: &Path, expected_dev: u64, expected_ino: u64) {
-    unix::remove_staged_sibling_if_same(path, expected_dev, expected_ino);
+pub fn remove_staged_sibling_if_same(path: &Path, staged: &fs::File) {
+    unix::remove_staged_sibling_if_same(path, staged);
 }
 
 /// Replaces a target with a synced, create-new sibling on a local filesystem.

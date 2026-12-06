@@ -1,4 +1,4 @@
-//! Platform-specific exclusive `0700` staging-directory, ACL, and parent-safety verification.
+//! Platform-specific cross-UID `0700` staging-directory, ACL, and parent-safety verification.
 use std::{fs, io};
 
 use rustix::fs::{FileType, Mode, Stat, fstat};
@@ -18,6 +18,8 @@ pub(crate) const BTRFS_SUPER_MAGIC: u64 = 0x9123_683E;
 pub(crate) const XFS_SUPER_MAGIC: u64 = 0x5846_5342;
 #[cfg(target_os = "linux")]
 pub(crate) const F2FS_SUPER_MAGIC: u64 = 0xF2F5_2010;
+#[cfg(target_os = "linux")]
+pub(crate) const OVERLAYFS_SUPER_MAGIC: u64 = 0x794C_7630;
 
 /// Linux local kernel filesystems that enforce only POSIX mode bits plus optional kernel POSIX
 /// ACLs (`system.posix_acl_*`) and never implement an independent non-POSIX ACL engine.
@@ -31,14 +33,17 @@ fn is_local_posix_only_fs(fs_type: u64) -> bool {
             | BTRFS_SUPER_MAGIC
             | XFS_SUPER_MAGIC
             | F2FS_SUPER_MAGIC
+            | OVERLAYFS_SUPER_MAGIC
     )
 }
 
 /// Classifies one Linux `fgetxattr` query result for ACL exclusivity.
 ///
-/// Only `ENODATA` (supported absence) passes unconditionally. `EOPNOTSUPP`/`ENOSYS` is accepted
-/// ONLY when `fstatfs` proves a known local POSIX-only kernel filesystem; network, FUSE, ZFS,
-/// and unknown filesystems fail closed with `PermissionDenied`.
+/// Only whitelisted local POSIX-only kernel filesystems (`is_local_posix_only_fs`) may pass on
+/// `ENODATA` (absent attribute) or `EOPNOTSUPP`/`ENOSYS` (unsupported xattr query). Network,
+/// FUSE, ZFS, and unknown filesystems always fail closed with `PermissionDenied` — even on
+/// `ENODATA` — because they may enforce an alternate ACL representation not exposed under the
+/// queried xattr names.
 #[cfg(target_os = "linux")]
 pub(crate) fn classify_linux_acl_xattr(
     attr: &str,
@@ -50,12 +55,13 @@ pub(crate) fn classify_linux_acl_xattr(
             io::ErrorKind::PermissionDenied,
             format!("staging directory has extended ACL attribute {attr}"),
         )),
-        Err(Errno::NODATA) => Ok(()),
-        Err(Errno::OPNOTSUPP | Errno::NOSYS) if is_local_posix_only_fs(fs_type) => Ok(()),
-        Err(Errno::OPNOTSUPP | Errno::NOSYS) => Err(io::Error::new(
+        Err(Errno::NODATA | Errno::OPNOTSUPP | Errno::NOSYS) if is_local_posix_only_fs(fs_type) => {
+            Ok(())
+        }
+        Err(Errno::NODATA | Errno::OPNOTSUPP | Errno::NOSYS) => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             format!(
-                "filesystem {fs_type:#x} does not support ACL query {attr}; \
+                "filesystem {fs_type:#x} has unverified ACL semantics for {attr}; \
                  cannot verify exclusivity"
             ),
         )),
@@ -175,7 +181,8 @@ fn verify_no_extended_access_acl(parent_fd: &fs::File) -> io::Result<()> {
 }
 
 /// Verifies `stat` and `stage_fd` describe a same-filesystem directory owned by `euid` with
-/// `0700` access and no extended ACLs that could weaken exclusive control.
+/// `0700` access and no extended ACLs that could grant other UIDs access (cross-UID isolation;
+/// same-UID processes share discretionary privilege under POSIX).
 pub(super) fn verify_exclusive_stage_dir_stat(
     stat: &Stat,
     stage_fd: &fs::File,
@@ -190,16 +197,22 @@ pub(super) fn verify_exclusive_stage_dir_stat(
     if !exclusive {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "failed to establish exclusively controlled 0700 staging directory",
+            "failed to establish cross-UID isolated 0700 staging directory",
         ));
     }
     verify_no_extended_acl(stage_fd)
 }
 
-/// Returns `true` only when `parent_dir` prevents untrusted third-party users from renaming or
-/// replacing `euid`-owned entries inside it: either `parent_dir` is owned by `euid` with no
-/// group/other write bits, or it has the sticky bit (`S_ISVTX`) and is owned by `euid` or root,
-/// and in both cases carries no extended access ACLs.
+/// Returns `true` only when `parent_dir` prevents other UIDs from renaming or replacing
+/// `euid`-owned entries inside it: either `parent_dir` is owned by `euid` with no group/other
+/// write bits, or it has the sticky bit (`S_ISVTX`) and is owned by `euid` or root, and in both
+/// cases carries no extended access ACLs.
+///
+/// POSIX security boundary: this provides cross-UID isolation only. Same-UID processes share
+/// discretionary privilege over the user's `0700` directories and targets under POSIX and no
+/// `unlinkat_by_inode` syscall exists; callers combine this with live-handle `(dev, ino)` pinning
+/// and unique `O_EXCL`/`mkdirat` staging names rather than claiming mutual exclusion against
+/// concurrent same-UID writers.
 pub(crate) fn parent_prevents_foreign_swap(parent_dir: &fs::File) -> bool {
     let Ok(stat) = fstat(parent_dir) else {
         return false;

@@ -427,11 +427,19 @@ fn hex_patch_save_preserves_recreated_source_occupant_on_restore_collision() {
     let err2 = super::save_patched_file_with_replace_hooks(&target2, &stamp2, &patches, &mut hooks)
         .expect_err("restoration collision must fail");
     let msg = err2.to_string();
-    let (_, preserved) = msg
-        .rsplit_once("preserved at ")
-        .unwrap_or_else(|| panic!("expected preserved path in hex save error: {msg}"));
+    let (_, rest) = msg
+        .rsplit_once("preserved relative to pinned parent directory as ")
+        .unwrap_or_else(|| panic!("expected qualified preserved path in hex save error: {msg}"));
+    let (rel_path, qualifier) = rest
+        .split_once(" (originally under ")
+        .unwrap_or_else(|| panic!("expected original-parent qualifier in hex save error: {msg}"));
+    assert!(
+        qualifier.contains("current path may differ if an ancestor directory was renamed"),
+        "expected ancestor-rename caveat in hex save error: {msg}"
+    );
+    let preserved = dir2.path().join(rel_path);
     assert_eq!(
-        fs::read(preserved).expect("quarantined patched hex file must survive"),
+        fs::read(&preserved).expect("quarantined patched hex file must survive"),
         b"Zriginal-collide"
     );
     let recreated_final = recreated_path.into_inner();
@@ -442,5 +450,78 @@ fn hex_patch_save_preserves_recreated_source_occupant_on_restore_collision() {
     assert_eq!(
         fs::symlink_metadata(&recreated_final).expect("meta").ino(),
         recreated_ino
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hex_patch_temp_guard_retains_live_handle_through_cleanup_and_disarm() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // 1. Retained handle pins (dev, ino) across take_file() + Drop so unlinking and recreating
+    // the path cannot recycle the inode and Drop skips unlinking the replacement.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let mut guard = super::TempFileGuard::create(&target).expect("create temp guard");
+    guard.write_all(b"original-staged").expect("write staged");
+    let path = guard.path.clone();
+    let cloned = guard.take_file().expect("take cloned handle");
+    drop(cloned);
+    let pinned = guard
+        .file
+        .as_ref()
+        .expect("Unix guard must retain live handle after take_file");
+    let pinned_meta = pinned.metadata().expect("fstat pinned handle");
+    let (orig_dev, orig_ino) = (pinned_meta.dev(), pinned_meta.ino());
+
+    fs::remove_file(&path).expect("unlink original staged path");
+    fs::write(&path, b"new-occupant-bytes").expect("recreate path with new file");
+    let new_meta = fs::symlink_metadata(&path).expect("new occupant meta");
+    assert_ne!(
+        (new_meta.dev(), new_meta.ino()),
+        (orig_dev, orig_ino),
+        "retained open handle must prevent OS inode recycling before Drop cleanup"
+    );
+    drop(guard);
+    assert_eq!(
+        fs::read(&path).expect("replacement occupant must survive inode-mismatch Drop"),
+        b"new-occupant-bytes"
+    );
+
+    // 2. Normal Drop in a 0700 parent removes the matching temp file.
+    let clean_guard = super::TempFileGuard::create(&target).expect("create clean guard");
+    let clean_path = clean_guard.path.clone();
+    assert!(clean_path.exists());
+    drop(clean_guard);
+    assert!(
+        !clean_path.exists(),
+        "matching temp file in 0700 parent must be unlinked on Drop"
+    );
+
+    // 3. Untrusted non-sticky 0777 parent skips unlink even when inode matches.
+    let shared = dir.path().join("shared-777");
+    fs::create_dir(&shared).expect("create shared");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+    let shared_target = shared.join("target.bin");
+    let shared_guard = super::TempFileGuard::create(&shared_target).expect("create shared guard");
+    let shared_path = shared_guard.path.clone();
+    drop(shared_guard);
+    assert!(
+        shared_path.exists(),
+        "Drop must conservatively skip unlink in untrusted 0777 parent"
+    );
+
+    // 4. Disarm releases the retained handle without unlinking the file.
+    let mut disarmed = super::TempFileGuard::create(&target).expect("create disarmed guard");
+    let disarmed_path = disarmed.path.clone();
+    disarmed.disarm();
+    assert!(
+        disarmed.file.is_none(),
+        "disarm must drop the retained handle immediately"
+    );
+    drop(disarmed);
+    assert!(
+        disarmed_path.exists(),
+        "disarmed guard must NOT unlink the staged file"
     );
 }

@@ -427,3 +427,82 @@ fn unix_draft_save_preserves_foreign_source_occupant_on_substitution_and_restore
         b"draft-bytes"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_draft_temp_guard_retains_live_handle_through_cleanup_and_disarm() {
+    use std::io::Write as _;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // 1. Retained handle pins (dev, ino) across take_file() + Drop so unlinking and recreating
+    // the path cannot recycle the inode and Drop skips unlinking the replacement.
+    let dir = tempdir().unwrap();
+    let final_path = dir.path().join("sample.draft");
+    let mut guard = super::TempGuard::create(&final_path).expect("create draft temp guard");
+    guard
+        .file
+        .as_mut()
+        .expect("open draft temp")
+        .write_all(b"original-draft-staged")
+        .expect("write staged");
+    let path = guard.path.clone();
+    let cloned = guard.take_file().expect("take cloned handle");
+    drop(cloned);
+    let pinned = guard
+        .file
+        .as_ref()
+        .expect("Unix TempGuard must retain live handle after take_file");
+    let pinned_meta = pinned.metadata().expect("fstat pinned handle");
+    let (orig_dev, orig_ino) = (pinned_meta.dev(), pinned_meta.ino());
+
+    fs::remove_file(&path).expect("unlink original temp path");
+    fs::write(&path, b"recreated-draft-bytes").expect("recreate temp path");
+    let new_meta = fs::symlink_metadata(&path).expect("new occupant meta");
+    assert_ne!(
+        (new_meta.dev(), new_meta.ino()),
+        (orig_dev, orig_ino),
+        "retained open handle must prevent OS inode recycling before Drop cleanup"
+    );
+    drop(guard);
+    assert_eq!(
+        fs::read(&path).expect("replacement occupant must survive inode-mismatch Drop"),
+        b"recreated-draft-bytes"
+    );
+
+    // 2. Normal Drop in a 0700 parent removes the matching temp file.
+    let clean_guard = super::TempGuard::create(&final_path).expect("create clean guard");
+    let clean_path = clean_guard.path.clone();
+    assert!(clean_path.exists());
+    drop(clean_guard);
+    assert!(
+        !clean_path.exists(),
+        "matching draft temp file in 0700 parent must be unlinked on Drop"
+    );
+
+    // 3. Untrusted non-sticky 0777 parent skips unlink even when inode matches.
+    let shared = dir.path().join("shared-777");
+    fs::create_dir(&shared).expect("create shared");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+    let shared_target = shared.join("sample.draft");
+    let shared_guard = super::TempGuard::create(&shared_target).expect("create shared guard");
+    let shared_path = shared_guard.path.clone();
+    drop(shared_guard);
+    assert!(
+        shared_path.exists(),
+        "Drop must conservatively skip unlink in untrusted 0777 parent"
+    );
+
+    // 4. Disarm releases the retained handle without unlinking the file.
+    let mut disarmed = super::TempGuard::create(&final_path).expect("create disarmed guard");
+    let disarmed_path = disarmed.path.clone();
+    disarmed.disarm();
+    assert!(
+        disarmed.file.is_none(),
+        "disarm must drop the retained handle immediately"
+    );
+    drop(disarmed);
+    assert!(
+        disarmed_path.exists(),
+        "disarmed TempGuard must NOT unlink the staged file"
+    );
+}

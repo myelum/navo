@@ -390,13 +390,13 @@ fn fire_pre_replace(_hook: &mut dyn FnMut(()) -> io::Result<()>) -> io::Result<(
 }
 
 /// RAII guard for a sibling temp file; cleans up the file on error or panic unless disarmed.
+///
+/// On Unix, retains a live open file handle through `Drop` cleanup so the OS cannot recycle
+/// `(dev, ino)` between creation and identity verification, and unlinks only when the parent
+/// establishes cross-UID isolation and `path` still matches the pinned inode.
 struct TempGuard {
     path: PathBuf,
     file: Option<fs::File>,
-    #[cfg(unix)]
-    dev: u64,
-    #[cfg(unix)]
-    ino: u64,
     active: bool,
 }
 
@@ -406,42 +406,54 @@ impl TempGuard {
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = target.with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()));
         let file = navo_fs::create_staged_sibling(&path)?;
-        #[cfg(unix)]
-        let (dev, ino) = {
-            use std::os::unix::fs::MetadataExt;
-            let meta = file.metadata()?;
-            (meta.dev(), meta.ino())
-        };
         Ok(Self {
             path,
             file: Some(file),
-            #[cfg(unix)]
-            dev,
-            #[cfg(unix)]
-            ino,
             active: true,
         })
     }
 
     fn take_file(&mut self) -> io::Result<fs::File> {
-        self.file
-            .take()
-            .ok_or_else(|| io::Error::other("temp file already closed"))
+        #[cfg(unix)]
+        {
+            // Duplicate the descriptor for replacement while retaining `self.file` open so
+            // `(dev, ino)` remains pinned if `replace` fails and `Drop` runs cleanup.
+            self.file
+                .as_ref()
+                .ok_or_else(|| io::Error::other("temp file already closed"))?
+                .try_clone()
+        }
+        #[cfg(not(unix))]
+        {
+            self.file
+                .take()
+                .ok_or_else(|| io::Error::other("temp file already closed"))
+        }
     }
 
     fn disarm(&mut self) {
         self.active = false;
+        self.file.take();
     }
 }
 
 impl Drop for TempGuard {
     fn drop(&mut self) {
-        self.file.take();
-        if self.active {
-            #[cfg(unix)]
-            navo_fs::remove_staged_sibling_if_same(&self.path, self.dev, self.ino);
-            #[cfg(not(unix))]
-            let _ = fs::remove_file(&self.path);
+        #[cfg(unix)]
+        {
+            if self.active
+                && let Some(staged) = self.file.as_ref()
+            {
+                navo_fs::remove_staged_sibling_if_same(&self.path, staged);
+            }
+            self.file.take();
+        }
+        #[cfg(not(unix))]
+        {
+            self.file.take();
+            if self.active {
+                let _ = fs::remove_file(&self.path);
+            }
         }
     }
 }

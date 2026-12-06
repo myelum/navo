@@ -1,4 +1,4 @@
-//! Unix handle-verified durable replacement through an exclusively controlled `0700` staging dir.
+//! Unix handle-verified durable replacement through a cross-UID isolated `0700` staging dir.
 use std::ffi::OsStr;
 use std::path::Path;
 use std::{fs, io};
@@ -17,8 +17,8 @@ mod stage;
 use acl::parent_prevents_foreign_swap;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use acl::{
-    BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, F2FS_SUPER_MAGIC, RAMFS_MAGIC, TMPFS_MAGIC,
-    XFS_SUPER_MAGIC, classify_linux_acl_xattr,
+    BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, F2FS_SUPER_MAGIC, OVERLAYFS_SUPER_MAGIC, RAMFS_MAGIC,
+    TMPFS_MAGIC, XFS_SUPER_MAGIC, classify_linux_acl_xattr,
 };
 #[cfg(test)]
 pub(crate) use acl::{
@@ -69,10 +69,24 @@ pub(super) fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
     Ok(open(path, flags, mode)?.into())
 }
 
-/// Safely removes a caller-staged sibling file on Unix ONLY when the parent directory prevents
-/// third-party entry swaps and `path` still resolves (without following symlinks) to the exact
-/// `euid`-owned `(expected_dev, expected_ino)` inode created by the caller.
-pub(super) fn remove_staged_sibling_if_same(path: &Path, expected_dev: u64, expected_ino: u64) {
+/// Safely removes a caller-staged sibling file on Unix ONLY when the parent directory provides
+/// cross-UID isolation and `path` still resolves (without following symlinks) to the exact
+/// `euid`-owned regular-file inode pinned by the still-open `staged` handle.
+///
+/// Keeping `staged` open across this call prevents OS `(dev, ino)` recycling between creation and
+/// identity verification. Under POSIX, processes sharing the same effective UID operate in the
+/// same discretionary trust domain and no `unlinkat_by_inode` syscall exists; this establishes
+/// cross-UID isolation plus live-handle inode pinning, not mutual exclusion against concurrent
+/// same-UID writers.
+pub(super) fn remove_staged_sibling_if_same(path: &Path, staged: &fs::File) {
+    let Ok(expected) = fstat(staged) else {
+        return;
+    };
+    if FileType::from_raw_mode(expected.st_mode) != FileType::RegularFile
+        || Uid::from_raw(expected.st_uid) != geteuid()
+    {
+        return;
+    }
     let Some(name) = path.file_name() else {
         return;
     };
@@ -89,7 +103,7 @@ pub(super) fn remove_staged_sibling_if_same(path: &Path, expected_dev: u64, expe
     let Ok(stat) = statat(&parent_dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
         return;
     };
-    let matches = stat_identity(&stat) == (i128::from(expected_dev), i128::from(expected_ino))
+    let matches = stat_identity(&stat) == stat_identity(&expected)
         && Uid::from_raw(stat.st_uid) == geteuid()
         && FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile;
     if matches {
@@ -204,10 +218,13 @@ fn handle_post_rename_error(
     }
 }
 
-/// Quarantines `source` inside an exclusively controlled `0700` directory on the target parent
-/// filesystem and verifies its `(dev, ino)` against `staged` BEFORE touching `target`, then
-/// atomically renames from that protected directory onto `target` and syncs the staging directory.
-/// The caller (`replace_with_ops`) subsequently syncs `parent_dir`.
+/// Quarantines `source` inside a cross-UID isolated `0700` directory on the target parent
+/// filesystem and verifies its `(dev, ino)` against the live `staged` handle BEFORE touching
+/// `target`, then atomically renames from that staging directory onto `target` and syncs the
+/// staging directory. The caller (`replace_with_ops`) subsequently syncs `parent_dir`.
+///
+/// POSIX security boundary: cross-UID isolation (mode/owner/sticky/ACL checks) + live-handle
+/// `(dev, ino)` pinning + unique staging names; same-UID processes share discretionary privilege.
 pub(super) fn replace_staged(
     parent_dir: &fs::File,
     staged: &UnixStaged,
