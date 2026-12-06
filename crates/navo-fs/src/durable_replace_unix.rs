@@ -1,28 +1,35 @@
 //! Unix handle-verified durable replacement through an exclusively controlled `0700` staging dir.
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 use std::{fs, io};
 
 use rustix::fs::{
-    AtFlags, FileType, Mode, OFlags, Stat, fstat, mkdirat, open, openat, renameat, statat, unlinkat,
+    AtFlags, FileType, Mode, OFlags, Stat, fstat, open, openat, renameat, statat, unlinkat,
 };
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use rustix::fs::{RenameFlags, renameat_with};
 use rustix::io::Errno;
+use rustix::process::{Uid, geteuid};
 
 #[path = "durable_replace_unix_acl.rs"]
 mod acl;
+#[path = "durable_replace_unix_stage.rs"]
+mod stage;
 
+use acl::parent_prevents_foreign_swap;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use acl::{
+    BTRFS_SUPER_MAGIC, EXT4_SUPER_MAGIC, F2FS_SUPER_MAGIC, RAMFS_MAGIC, TMPFS_MAGIC,
+    XFS_SUPER_MAGIC, classify_linux_acl_xattr,
+};
 #[cfg(test)]
-pub(super) use acl::verify_exclusive_stage_dir;
-use acl::verify_exclusive_stage_dir_stat;
+pub(crate) use acl::{
+    classify_macos_acl_null_errno,
+    parent_prevents_foreign_swap as test_parent_prevents_foreign_swap, verify_exclusive_stage_dir,
+};
+#[cfg(test)]
+pub(crate) use stage::restore_entry_via_linkat;
+use stage::{ExclusiveStageDir, RestoreTarget};
 
 pub(super) const STAGED_ENTRY: &str = "staged";
-const MAX_STAGE_DIR_ATTEMPTS: usize = 16;
-
-static STAGE_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Open regular-file handle and pinned `(dev, ino)` identity for a staged sibling on Unix.
 pub(super) struct UnixStaged {
@@ -34,15 +41,20 @@ pub(super) struct UnixStaged {
 type MoveHook<'a> = &'a mut dyn FnMut() -> io::Result<()>;
 type StagePathHook<'a> = &'a mut dyn FnMut(&Path) -> io::Result<()>;
 
-/// Optional deterministic hooks injected by tests around quarantine and post-replace boundaries.
+/// Optional deterministic hooks injected by tests around staging, quarantine, and cleanup.
 #[derive(Default)]
-pub(super) struct ReplaceHooks<'a> {
-    pub(super) before_quarantine_move: Option<MoveHook<'a>>,
-    pub(super) after_quarantine_move: Option<StagePathHook<'a>>,
-    pub(super) after_target_replace: Option<StagePathHook<'a>>,
+pub(crate) struct ReplaceHooks<'a> {
+    pub(crate) after_stage_mkdir: Option<StagePathHook<'a>>,
+    pub(crate) before_quarantine_move: Option<MoveHook<'a>>,
+    pub(crate) after_quarantine_move: Option<StagePathHook<'a>>,
+    pub(crate) before_post_rename_verify: Option<StagePathHook<'a>>,
+    pub(crate) after_target_replace: Option<StagePathHook<'a>>,
+    pub(crate) before_stage_dir_remove: Option<StagePathHook<'a>>,
+    pub(crate) sync_stage_dir: Option<MoveHook<'a>>,
+    pub(crate) sync_parent_dir: Option<MoveHook<'a>>,
 }
 
-fn stat_identity(stat: &Stat) -> (i128, i128) {
+pub(super) fn stat_identity(stat: &Stat) -> (i128, i128) {
     (i128::from(stat.st_dev), i128::from(stat.st_ino))
 }
 
@@ -55,6 +67,34 @@ pub(super) fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
     let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mode = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
     Ok(open(path, flags, mode)?.into())
+}
+
+/// Safely removes a caller-staged sibling file on Unix ONLY when the parent directory prevents
+/// third-party entry swaps and `path` still resolves (without following symlinks) to the exact
+/// `euid`-owned `(expected_dev, expected_ino)` inode created by the caller.
+pub(super) fn remove_staged_sibling_if_same(path: &Path, expected_dev: u64, expected_ino: u64) {
+    let Some(name) = path.file_name() else {
+        return;
+    };
+    let parent = match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let Ok(parent_dir) = open_barrier(parent) else {
+        return;
+    };
+    if !parent_prevents_foreign_swap(&parent_dir) {
+        return;
+    }
+    let Ok(stat) = statat(&parent_dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
+        return;
+    };
+    let matches = stat_identity(&stat) == (i128::from(expected_dev), i128::from(expected_ino))
+        && Uid::from_raw(stat.st_uid) == geteuid()
+        && FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile;
+    if matches {
+        let _ = unlinkat(&parent_dir, name, AtFlags::empty());
+    }
 }
 
 /// Opens the target parent directory fd used both to anchor `*at` calls and to fsync metadata.
@@ -110,209 +150,6 @@ fn verify_entry_identity(dir: &fs::File, name: &OsStr, staged: &UnixStaged) -> i
     Ok(())
 }
 
-struct ExclusiveStageDir<'a> {
-    parent_dir: &'a fs::File,
-    name: String,
-    fd: Option<fs::File>,
-    dev: i128,
-    ino: i128,
-    active: bool,
-}
-
-impl<'a> ExclusiveStageDir<'a> {
-    fn create(parent_dir: &'a fs::File, parent_dev: i128) -> io::Result<Self> {
-        let name = create_unique_dir(parent_dir)?;
-        let fd: fs::File = openat(
-            parent_dir,
-            &name,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?
-        .into();
-        let stat = fstat(&fd)?;
-        let (dev, ino) = stat_identity(&stat);
-        let guard = Self {
-            parent_dir,
-            name,
-            fd: Some(fd),
-            dev,
-            ino,
-            active: true,
-        };
-        verify_exclusive_stage_dir_stat(&stat, guard.fd()?, parent_dev)?;
-        Ok(guard)
-    }
-
-    fn fd(&self) -> io::Result<&fs::File> {
-        self.fd
-            .as_ref()
-            .ok_or_else(|| io::Error::other("staging directory already closed"))
-    }
-
-    fn path_under(&self, sibling: &Path) -> PathBuf {
-        sibling.parent().map_or_else(
-            || PathBuf::from(&self.name),
-            |parent| parent.join(&self.name),
-        )
-    }
-
-    fn is_same_parent_entry(&self) -> io::Result<bool> {
-        match statat(self.parent_dir, &self.name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) => Ok(stat_identity(&stat) == (self.dev, self.ino)),
-            Err(Errno::NOENT) => Ok(false),
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    /// Disarms `Drop` cleanup and syncs the staging and parent directories so a quarantined
-    /// entry that could not be restored remains durably recoverable.
-    fn preserve(mut self) -> String {
-        self.active = false;
-        if let Some(fd) = self.fd.take() {
-            let _ = fd.sync_all();
-        }
-        let _ = self.parent_dir.sync_all();
-        std::mem::take(&mut self.name)
-    }
-
-    fn sync_and_cleanup_best_effort(mut self) {
-        if let Some(fd) = self.fd.take() {
-            let _ = fd.sync_all();
-        }
-        self.active = false;
-        if self.is_same_parent_entry().unwrap_or(false) {
-            let _ = unlinkat(self.parent_dir, &self.name, AtFlags::REMOVEDIR);
-        }
-    }
-
-    fn sync_and_remove_after_replace(mut self) -> io::Result<()> {
-        if let Some(fd) = self.fd.take() {
-            fd.sync_all()?;
-        }
-        self.active = false;
-        if !self.is_same_parent_entry()? {
-            // Another writer moved or replaced the staging directory name after `target`
-            // already landed; never unlink a foreign directory or report a false failure.
-            return Ok(());
-        }
-        match unlinkat(self.parent_dir, &self.name, AtFlags::REMOVEDIR) {
-            Ok(()) | Err(Errno::NOENT) => Ok(()),
-            Err(Errno::NOTEMPTY | Errno::EXIST | Errno::NOTDIR)
-                if !self.is_same_parent_entry().unwrap_or(true) =>
-            {
-                Ok(())
-            }
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    fn restore_or_preserve(
-        self,
-        source: &Path,
-        src_name: &OsStr,
-        is_dir: bool,
-        primary_err: io::Error,
-    ) -> io::Error {
-        let restore_res = self
-            .fd()
-            .and_then(|fd| restore_entry_noreplace(fd, self.parent_dir, src_name, is_dir));
-        match restore_res {
-            Ok(()) => {
-                self.sync_and_cleanup_best_effort();
-                primary_err
-            }
-            Err(restore_err) => {
-                let stage_name = self.preserve();
-                let preserved = source.parent().map_or_else(
-                    || PathBuf::from(&stage_name).join(STAGED_ENTRY),
-                    |parent| parent.join(&stage_name).join(STAGED_ENTRY),
-                );
-                io::Error::new(
-                    primary_err.kind(),
-                    format!(
-                        "{primary_err}; could not restore quarantined entry ({restore_err}); preserved at {}",
-                        preserved.display()
-                    ),
-                )
-            }
-        }
-    }
-}
-
-impl Drop for ExclusiveStageDir<'_> {
-    fn drop(&mut self) {
-        self.fd.take();
-        if self.active && self.is_same_parent_entry().unwrap_or(false) {
-            let _ = unlinkat(self.parent_dir, &self.name, AtFlags::REMOVEDIR);
-        }
-    }
-}
-
-fn create_unique_dir(parent_dir: &fs::File) -> io::Result<String> {
-    let pid = std::process::id();
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    for _ in 0..MAX_STAGE_DIR_ATTEMPTS {
-        let seq = STAGE_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let name = format!(".navo-stage-{pid}-{seq}-{nonce:08x}");
-        match mkdirat(parent_dir, &name, Mode::RWXU) {
-            Ok(()) => return Ok(name),
-            Err(Errno::EXIST) => continue,
-            Err(err) => return Err(err.into()),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "could not allocate unique 0700 staging directory",
-    ))
-}
-
-/// Restores a non-directory quarantined entry via `linkat`, unlinking `STAGED_ENTRY` ONLY after
-/// `linkat` succeeds so a collision or link failure never deletes the quarantined entry.
-pub(super) fn restore_entry_via_linkat(
-    stage_fd: &fs::File,
-    parent_dir: &fs::File,
-    src_name: &OsStr,
-) -> io::Result<()> {
-    rustix::fs::linkat(
-        stage_fd,
-        STAGED_ENTRY,
-        parent_dir,
-        src_name,
-        AtFlags::empty(),
-    )?;
-    unlinkat(stage_fd, STAGED_ENTRY, AtFlags::empty())?;
-    Ok(())
-}
-
-fn restore_entry_noreplace(
-    stage_fd: &fs::File,
-    parent_dir: &fs::File,
-    src_name: &OsStr,
-    is_dir: bool,
-) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    match renameat_with(
-        stage_fd,
-        STAGED_ENTRY,
-        parent_dir,
-        src_name,
-        RenameFlags::NOREPLACE,
-    ) {
-        Ok(()) => return Ok(()),
-        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {}
-        Err(err) => return Err(err.into()),
-    }
-    if is_dir {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "cannot restore quarantined directory without RENAME_NOREPLACE",
-        ));
-    }
-    restore_entry_via_linkat(stage_fd, parent_dir, src_name)
-}
-
 /// If `target` was already a hard link to the same inode as `staged`, POSIX `renameat` succeeds
 /// as a no-op and leaves `STAGED_ENTRY` behind in the staging directory. After confirming
 /// `target` points to `(staged.dev, staged.ino)`, unlink the duplicate link only if it still
@@ -328,6 +165,42 @@ fn unlink_same_inode_leftover(stage_fd: &fs::File, staged: &UnixStaged) -> io::R
         }
         Ok(_) => Err(substituted_error()),
         Err(err) => Err(err.into()),
+    }
+}
+
+/// Routes a post-rename error through restoration/preservation whenever `STAGED_ENTRY` may still
+/// reside inside `stage_dir` (for example after a same-inode no-op `renameat` followed by a
+/// concurrent target substitution).
+fn handle_post_rename_error(
+    stage_dir: ExclusiveStageDir<'_>,
+    source: &Path,
+    src_name: &OsStr,
+    primary_err: io::Error,
+    hooks: &mut ReplaceHooks<'_>,
+) -> io::Error {
+    let leftover =
+        stage_dir.fd().and_then(
+            |fd| match statat(fd, STAGED_ENTRY, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) => Ok(Some(stat)),
+                Err(Errno::NOENT) => Ok(None),
+                Err(err) => Err(err.into()),
+            },
+        );
+    match leftover {
+        Ok(Some(stat)) => {
+            let is_dir = FileType::from_raw_mode(stat.st_mode) == FileType::Directory;
+            let restore = RestoreTarget {
+                source,
+                src_name,
+                is_dir,
+            };
+            stage_dir.restore_or_preserve(restore, primary_err, hooks)
+        }
+        Ok(None) => {
+            stage_dir.sync_and_cleanup_best_effort(source, hooks);
+            primary_err
+        }
+        Err(_) => stage_dir.preserve_with_error(source, primary_err, hooks),
     }
 }
 
@@ -368,7 +241,7 @@ pub(super) fn replace_staged_with_hooks(
     }
     verify_entry_identity(parent_dir, src_name, staged)?;
 
-    let stage_dir = ExclusiveStageDir::create(parent_dir, parent_dev)?;
+    let stage_dir = ExclusiveStageDir::create(parent_dir, parent_dev, source, hooks)?;
     if let Some(hook) = hooks.before_quarantine_move.as_deref_mut() {
         hook()?;
     }
@@ -380,27 +253,60 @@ pub(super) fn replace_staged_with_hooks(
     if let Some(hook) = hooks.after_quarantine_move.as_deref_mut() {
         let stage_path = stage_dir.path_under(source);
         if let Err(err) = hook(&stage_path) {
-            return Err(stage_dir.restore_or_preserve(source, src_name, false, err));
+            let restore = RestoreTarget {
+                source,
+                src_name,
+                is_dir: false,
+            };
+            return Err(stage_dir.restore_or_preserve(restore, err, hooks));
         }
     }
     let quarantined = match statat(stage_dir.fd()?, STAGED_ENTRY, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) => stat,
         Err(err) => {
-            return Err(stage_dir.restore_or_preserve(source, src_name, false, err.into()));
+            let restore = RestoreTarget {
+                source,
+                src_name,
+                is_dir: false,
+            };
+            return Err(stage_dir.restore_or_preserve(restore, err.into(), hooks));
         }
     };
     if stat_identity(&quarantined) != (staged.dev, staged.ino) {
-        let is_dir = FileType::from_raw_mode(quarantined.st_mode) == FileType::Directory;
-        return Err(stage_dir.restore_or_preserve(source, src_name, is_dir, substituted_error()));
+        let restore = RestoreTarget {
+            source,
+            src_name,
+            is_dir: FileType::from_raw_mode(quarantined.st_mode) == FileType::Directory,
+        };
+        return Err(stage_dir.restore_or_preserve(restore, substituted_error(), hooks));
     }
     if let Err(err) = renameat(stage_dir.fd()?, STAGED_ENTRY, parent_dir, dst_name) {
-        return Err(stage_dir.restore_or_preserve(source, src_name, false, err.into()));
+        let restore = RestoreTarget {
+            source,
+            src_name,
+            is_dir: false,
+        };
+        return Err(stage_dir.restore_or_preserve(restore, err.into(), hooks));
     }
-    verify_entry_identity(parent_dir, dst_name, staged)?;
-    unlink_same_inode_leftover(stage_dir.fd()?, staged)?;
+    if let Some(hook) = hooks.before_post_rename_verify.as_deref_mut() {
+        let stage_path = stage_dir.path_under(source);
+        if let Err(err) = hook(&stage_path) {
+            return Err(handle_post_rename_error(
+                stage_dir, source, src_name, err, hooks,
+            ));
+        }
+    }
+    if let Err(err) = verify_entry_identity(parent_dir, dst_name, staged) {
+        return Err(handle_post_rename_error(
+            stage_dir, source, src_name, err, hooks,
+        ));
+    }
+    if let Err(err) = unlink_same_inode_leftover(stage_dir.fd()?, staged) {
+        return Err(stage_dir.preserve_with_error(source, err, hooks));
+    }
     if let Some(hook) = hooks.after_target_replace.as_deref_mut() {
         let stage_path = stage_dir.path_under(source);
         hook(&stage_path)?;
     }
-    stage_dir.sync_and_remove_after_replace()
+    stage_dir.sync_and_remove_after_replace(source, hooks)
 }

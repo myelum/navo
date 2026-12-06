@@ -424,7 +424,13 @@ pub fn save_patched_file(
     expected: &HexFileStamp,
     patches: &BTreeMap<u64, u8>,
 ) -> Result<HexFileStamp, HexSaveError> {
-    save_patched_inner(target, expected, patches, &mut |_| Ok(()))
+    save_patched_inner(
+        target,
+        expected,
+        patches,
+        &mut |_| Ok(()),
+        &mut |staged, src, dst| crate::native_replace_user_durable_file(staged, src, dst),
+    )
 }
 
 #[cfg(test)]
@@ -434,7 +440,32 @@ pub(crate) fn save_patched_file_with_hook(
     patches: &BTreeMap<u64, u8>,
     hook: FaultHook<'_>,
 ) -> Result<HexFileStamp, HexSaveError> {
-    save_patched_inner(target, expected, patches, hook)
+    save_patched_inner(target, expected, patches, hook, &mut |staged, src, dst| {
+        crate::native_replace_user_durable_file(staged, src, dst)
+    })
+}
+
+#[cfg(all(unix, test))]
+pub(crate) fn save_patched_file_with_replace_hooks(
+    target: &Path,
+    expected: &HexFileStamp,
+    patches: &BTreeMap<u64, u8>,
+    replace_hooks: &mut crate::durable_replace::unix::ReplaceHooks<'_>,
+) -> Result<HexFileStamp, HexSaveError> {
+    save_patched_inner(
+        target,
+        expected,
+        patches,
+        &mut |_| Ok(()),
+        &mut |staged, src, dst| {
+            crate::durable_replace::native_replace_user_durable_file_with_hooks(
+                staged,
+                src,
+                dst,
+                replace_hooks,
+            )
+        },
+    )
 }
 
 fn save_patched_inner(
@@ -442,6 +473,7 @@ fn save_patched_inner(
     expected: &HexFileStamp,
     patches: &BTreeMap<u64, u8>,
     hook: FaultHook<'_>,
+    replace: &mut dyn FnMut(File, &Path, &Path) -> io::Result<()>,
 ) -> Result<HexFileStamp, HexSaveError> {
     ensure_regular_non_symlink(target)?;
     let mut source = File::open(target)?;
@@ -467,7 +499,7 @@ fn save_patched_inner(
     }
     fire_before_replace(hook)?;
     let staged = temp.take_file()?;
-    crate::native_replace_user_durable_file(staged, &temp.path, target)?;
+    replace(staged, &temp.path, target)?;
     temp.disarm();
     Ok(HexFileStamp::from_path(target)?)
 }
@@ -564,6 +596,10 @@ fn fire_before_replace(_hook: FaultHook<'_>) -> io::Result<()> {
 struct TempFileGuard {
     path: PathBuf,
     file: Option<File>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
     active: bool,
 }
 
@@ -575,13 +611,7 @@ impl TempFileGuard {
             // Fixed-length sibling name stays well under 255-byte component limits.
             let path = target.with_file_name(format!(".navo-hex-{pid}-{seq}.tmp"));
             match crate::create_staged_sibling(&path) {
-                Ok(file) => {
-                    return Ok(Self {
-                        path,
-                        file: Some(file),
-                        active: true,
-                    });
-                }
+                Ok(file) => return Self::from_file(path, file),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
@@ -590,6 +620,24 @@ impl TempFileGuard {
             io::ErrorKind::AlreadyExists,
             "could not allocate unique hex save temp file",
         ))
+    }
+
+    fn from_file(path: PathBuf, file: File) -> io::Result<Self> {
+        #[cfg(unix)]
+        let (dev, ino) = {
+            use std::os::unix::fs::MetadataExt;
+            let meta = file.metadata()?;
+            (meta.dev(), meta.ino())
+        };
+        Ok(Self {
+            path,
+            file: Some(file),
+            #[cfg(unix)]
+            dev,
+            #[cfg(unix)]
+            ino,
+            active: true,
+        })
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
@@ -621,6 +669,9 @@ impl Drop for TempFileGuard {
     fn drop(&mut self) {
         self.file.take();
         if self.active {
+            #[cfg(unix)]
+            crate::remove_staged_sibling_if_same(&self.path, self.dev, self.ino);
+            #[cfg(not(unix))]
             let _ = fs::remove_file(&self.path);
         }
     }

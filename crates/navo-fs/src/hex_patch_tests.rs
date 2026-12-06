@@ -296,6 +296,8 @@ fn hex_patch_save_preserves_target_when_staged_file_is_substituted_on_unix() {
     let mut patches = BTreeMap::new();
     patches.insert(0, b'X');
     let shared_ref = shared.clone();
+    let mut substituted_path = std::path::PathBuf::new();
+    let mut attacker_ino = 0u64;
     let err = save_patched_file_with_hook(&target, &stamp, &patches, &mut |stage| {
         if stage == SaveFaultStage::BeforeReplace {
             let staged = fs::read_dir(&shared_ref)?
@@ -306,6 +308,8 @@ fn hex_patch_save_preserves_target_when_staged_file_is_substituted_on_unix() {
             let attacker = shared_ref.join(".attacker.tmp");
             fs::write(&attacker, b"attacker-payload")?;
             fs::rename(&attacker, &staged)?;
+            attacker_ino = fs::symlink_metadata(&staged)?.ino();
+            substituted_path = staged;
         }
         Ok(())
     })
@@ -318,10 +322,125 @@ fn hex_patch_save_preserves_target_when_staged_file_is_substituted_on_unix() {
         old_ino,
         "original destination inode must survive staging substitution"
     );
+    assert_eq!(
+        fs::read(&substituted_path).expect("substituted source occupant must survive guard Drop"),
+        b"attacker-payload"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&substituted_path)
+            .expect("substituted source meta")
+            .ino(),
+        attacker_ino
+    );
     let stage_dirs: Vec<_> = fs::read_dir(&shared)
         .expect("read shared dir")
         .filter_map(|e| e.ok())
         .filter(|e| e.file_name().to_string_lossy().starts_with(".navo-stage-"))
         .collect();
     assert!(stage_dirs.is_empty(), "staging dir leaked: {stage_dirs:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn hex_patch_save_preserves_substituted_source_occupant_in_private_dir() {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("doc.bin");
+    fs::write(&target, b"original-doc-bytes").expect("write target");
+    let stamp = HexFileStamp::from_path(&target).expect("initial stamp");
+    let mut patches = BTreeMap::new();
+    patches.insert(0, b'Z');
+
+    let dir_ref = dir.path().to_path_buf();
+    let mut foreign_path = PathBuf::new();
+    let mut foreign_ino = 0u64;
+    let err = save_patched_file_with_hook(&target, &stamp, &patches, &mut |stage| {
+        if stage == SaveFaultStage::BeforeReplace {
+            let staged = fs::read_dir(&dir_ref)?
+                .filter_map(|e| e.ok())
+                .find(|e| e.file_name().to_string_lossy().starts_with(".navo-hex-"))
+                .map(|e| e.path())
+                .ok_or_else(|| io::Error::other("staged hex file missing"))?;
+            let replacement = dir_ref.join(".concurrent-writer.tmp");
+            fs::write(&replacement, b"concurrent-hex-occupant")?;
+            fs::rename(&replacement, &staged)?;
+            foreign_ino = fs::symlink_metadata(&staged)?.ino();
+            foreign_path = staged;
+        }
+        Ok(())
+    })
+    .expect_err("substitution must fail");
+    assert!(matches!(err, HexSaveError::Io(_)), "got {err:?}");
+    assert_eq!(
+        fs::read(&target).expect("target intact"),
+        b"original-doc-bytes"
+    );
+    assert_eq!(
+        fs::read(&foreign_path).expect("concurrent source occupant must survive in 0700 dir"),
+        b"concurrent-hex-occupant"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&foreign_path).expect("meta").ino(),
+        foreign_ino
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn hex_patch_save_preserves_recreated_source_occupant_on_restore_collision() {
+    use std::os::unix::fs::MetadataExt;
+    use std::path::PathBuf;
+
+    let dir2 = tempfile::tempdir().expect("tempdir");
+    let target2 = dir2.path().join("collide.bin");
+    fs::write(&target2, b"original-collide").expect("write target2");
+    let stamp2 = HexFileStamp::from_path(&target2).expect("stamp2");
+    let mut patches = BTreeMap::new();
+    patches.insert(0, b'Z');
+
+    let recreated_path = std::cell::RefCell::new(PathBuf::new());
+    let mut recreated_ino = 0u64;
+    let mut capture_temp = || {
+        let found = fs::read_dir(dir2.path())?
+            .filter_map(|e| e.ok())
+            .find(|e| e.file_name().to_string_lossy().starts_with(".navo-hex-"))
+            .map(|e| e.path())
+            .ok_or_else(|| io::Error::other("hex temp missing before quarantine"))?;
+        *recreated_path.borrow_mut() = found;
+        Ok(())
+    };
+    let mut trigger_collision = |_stage_path: &Path| {
+        let temp = recreated_path.borrow().clone();
+        fs::write(&temp, b"recreated-during-quarantine")?;
+        recreated_ino = fs::symlink_metadata(&temp)?.ino();
+        fs::remove_file(&target2)?;
+        fs::create_dir(&target2)?;
+        Ok(())
+    };
+    let mut hooks = crate::durable_replace::unix::ReplaceHooks {
+        before_quarantine_move: Some(&mut capture_temp),
+        after_quarantine_move: Some(&mut trigger_collision),
+        ..crate::durable_replace::unix::ReplaceHooks::default()
+    };
+    let err2 = super::save_patched_file_with_replace_hooks(&target2, &stamp2, &patches, &mut hooks)
+        .expect_err("restoration collision must fail");
+    let msg = err2.to_string();
+    let (_, preserved) = msg
+        .rsplit_once("preserved at ")
+        .unwrap_or_else(|| panic!("expected preserved path in hex save error: {msg}"));
+    assert_eq!(
+        fs::read(preserved).expect("quarantined patched hex file must survive"),
+        b"Zriginal-collide"
+    );
+    let recreated_final = recreated_path.into_inner();
+    assert_eq!(
+        fs::read(&recreated_final).expect("recreated source occupant MUST survive guard Drop"),
+        b"recreated-during-quarantine"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&recreated_final).expect("meta").ino(),
+        recreated_ino
+    );
 }

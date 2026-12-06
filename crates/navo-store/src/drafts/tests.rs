@@ -338,3 +338,92 @@ fn lexical_normalization_preserves_prefix_and_normalizes_drive_case() {
         canonical_key(Path::new("/work/src"))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_draft_save_preserves_foreign_source_occupant_on_substitution_and_restore_collision() {
+    use std::os::unix::fs::MetadataExt;
+
+    // 1. Substitution before replace in a protected 0700 drafts directory: TempGuard::drop must
+    // verify (dev, ino) and never delete the concurrent writer's file occupying the temp name.
+    let dir = tempdir().unwrap();
+    let store = DraftStore::new(dir.path().join("drafts"));
+    let target = Path::new("/workspace/project/notes.rs");
+    store.save(target, b"existing-durable-draft", None).unwrap();
+
+    let drafts_root = store.root().to_path_buf();
+    let mut substituted_path = PathBuf::new();
+    let mut substituted_ino = 0u64;
+    let mut swap_temp = |stage: WriteStage| {
+        if stage == WriteStage::BeforeReplace {
+            let temp = fs::read_dir(&drafts_root)?
+                .filter_map(|e| e.ok())
+                .find(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+                .map(|e| e.path())
+                .ok_or_else(|| io::Error::other("draft temp file missing"))?;
+            let concurrent = drafts_root.join(".concurrent-draft.tmp");
+            fs::write(&concurrent, b"concurrent-draft-occupant")?;
+            fs::rename(&concurrent, &temp)?;
+            substituted_ino = fs::symlink_metadata(&temp)?.ino();
+            substituted_path = temp;
+        }
+        Ok(())
+    };
+    let err = store
+        .save_with_hook(
+            target,
+            b"updated-draft",
+            None,
+            1_760_000_200,
+            &mut swap_temp,
+        )
+        .expect_err("substituted draft temp file must fail");
+    assert!(matches!(err, DraftError::Io(_)), "got {err:?}");
+    assert_eq!(
+        store.load(target).unwrap().expect("existing draft").content,
+        b"existing-durable-draft"
+    );
+    assert_eq!(
+        fs::read(&substituted_path).expect("substituted temp occupant must survive TempGuard Drop"),
+        b"concurrent-draft-occupant"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&substituted_path).unwrap().ino(),
+        substituted_ino
+    );
+
+    // 2. Restoration collision: replace moves our staged file into quarantine, a concurrent writer
+    // recreates the temp name, and replace returns a preservation error. TempGuard::drop must NOT
+    // delete the recreated occupant at the temp name.
+    let dir2 = tempdir().unwrap();
+    let final_path = dir2.path().join("sample.draft");
+    let quarantine_path = dir2.path().join("quarantined.draft");
+    let mut recreated_path = PathBuf::new();
+    let mut recreated_ino = 0u64;
+    let err2 = super::write_durable_with_replace(
+        &final_path,
+        b"draft-bytes",
+        &mut |_| Ok(()),
+        &mut |_staged, src, _dst| {
+            fs::rename(src, &quarantine_path)?;
+            fs::write(src, b"recreated-draft-occupant")?;
+            recreated_path = src.to_path_buf();
+            recreated_ino = fs::symlink_metadata(src)?.ino();
+            Err(io::Error::other("simulated restoration collision"))
+        },
+    )
+    .expect_err("restoration collision must fail");
+    assert!(err2.to_string().contains("restoration collision"));
+    assert_eq!(
+        fs::read(&recreated_path).expect("recreated draft occupant MUST survive TempGuard Drop"),
+        b"recreated-draft-occupant"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&recreated_path).unwrap().ino(),
+        recreated_ino
+    );
+    assert_eq!(
+        fs::read(&quarantine_path).expect("quarantined draft must survive"),
+        b"draft-bytes"
+    );
+}

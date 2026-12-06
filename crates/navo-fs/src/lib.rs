@@ -26,6 +26,8 @@ pub mod view;
 mod watch;
 
 pub use code_page::{ansi_code_page, encoding_for_code_page};
+#[cfg(unix)]
+pub use durable_replace::remove_staged_sibling_if_same;
 pub use durable_replace::{
     create_staged_sibling, native_replace_durable, native_replace_durable_file,
     native_replace_user_durable, native_replace_user_durable_file,

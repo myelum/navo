@@ -25,6 +25,13 @@ pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
     }
 }
 
+/// Safely removes a caller-staged sibling file on Unix ONLY when the parent directory prevents
+/// third-party entry swaps and `path` still refers to the caller's exact `(dev, ino)` regular file.
+#[cfg(unix)]
+pub fn remove_staged_sibling_if_same(path: &Path, expected_dev: u64, expected_ino: u64) {
+    unix::remove_staged_sibling_if_same(path, expected_dev, expected_ino);
+}
+
 /// Replaces a target with a synced, create-new sibling on a local filesystem.
 /// Caller stages a unique sibling and excludes symlinks/reparse redirection; prefer
 /// `native_replace_durable_file` when retaining the creation handle. Errors include flush
@@ -244,9 +251,27 @@ impl DurableFsOps for SystemDurableFs {
     }
 }
 
+#[cfg(all(unix, test))]
+pub(crate) fn native_replace_user_durable_file_with_hooks(
+    staged: fs::File,
+    source: &Path,
+    target: &Path,
+    hooks: &mut unix::ReplaceHooks<'_>,
+) -> io::Result<()> {
+    let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if source.parent() != Some(parent) || source == target {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let parent_dir = unix::open_barrier(parent)?;
+    let staged = unix::adopt_staged(staged)?;
+    unix::flush_staged(&staged)?;
+    unix::replace_staged_with_hooks(&parent_dir, &staged, source, target, hooks)?;
+    parent_dir.sync_all()
+}
+
 #[cfg(unix)]
 #[path = "durable_replace_unix.rs"]
-mod unix;
+pub(crate) mod unix;
 
 #[cfg(windows)]
 #[path = "durable_replace_windows.rs"]

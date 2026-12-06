@@ -922,7 +922,9 @@ fn macos_exclusive_stage_dir_rejects_inherited_permissive_acl() {
         fs::symlink_metadata(&target).expect("meta").ino(),
         old_target_ino
     );
-    assert!(list_stage_dirs(&inherited_parent).is_empty());
+    assert_eq!(fs::read(&source).expect("source intact"), b"new");
+    // Because `inherited_parent` grants `everyone` `delete_child`, conservative retention applies
+    // rather than risking a TOCTOU removal in an untrusted parent.
 }
 
 #[cfg(unix)]
@@ -947,7 +949,503 @@ fn unix_exclusive_stage_dir_rejects_non_0700_permissions() {
     fs::create_dir(&private).expect("create private subdir");
     fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
     let fd = unix::open_barrier(&private).expect("open private subdir");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     unix::verify_exclusive_stage_dir(&fd, parent_dev).expect("0700 owned dir must pass");
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let err = unix::verify_exclusive_stage_dir(&fd, parent_dev)
+            .expect_err("other Unix platforms must fail closed without ACL verification");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_acl_classifier_fails_closed_on_unsupported_and_unexpected_errors() {
+    // macOS ACL classifier: ONLY ENOENT proves supported absence; ENOTSUP/EOPNOTSUPP fail closed.
+    const DARWIN_ENOENT: i32 = 2;
+    const DARWIN_ENOTSUP: i32 = 45;
+    const DARWIN_EOPNOTSUPP: i32 = 102;
+    const DARWIN_EIO: i32 = 5;
+    const DARWIN_EACCES: i32 = 13;
+
+    unix::classify_macos_acl_null_errno(io::Error::from_raw_os_error(DARWIN_ENOENT), DARWIN_ENOENT)
+        .expect("ENOENT is supported absence on macOS");
+    for code in [DARWIN_ENOTSUP, DARWIN_EOPNOTSUPP, DARWIN_EIO, DARWIN_EACCES] {
+        let err =
+            unix::classify_macos_acl_null_errno(io::Error::from_raw_os_error(code), DARWIN_ENOENT)
+                .expect_err("unsupported or unexpected macOS ACL query must fail closed");
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    }
+    let no_code = unix::classify_macos_acl_null_errno(io::Error::other("synthetic"), DARWIN_ENOENT)
+        .expect_err("error without errno must fail closed");
+    assert_eq!(no_code.kind(), io::ErrorKind::PermissionDenied);
+
+    // Linux xattr classifier: ENODATA passes; OPNOTSUPP/NOSYS passes ONLY on local POSIX-only FS.
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::io::Errno;
+
+        const FUSE_SUPER_MAGIC: u64 = 0x6573_5546;
+        const NFS_SUPER_MAGIC: u64 = 0x0000_6969;
+        const SMB2_SUPER_MAGIC: u64 = 0xFE53_4D42;
+        const ZFS_SUPER_MAGIC: u64 = 0x2FC1_2FC1;
+        const UNKNOWN_MAGIC: u64 = 0xDEAD_BEEF;
+
+        let present = unix::classify_linux_acl_xattr(
+            "system.posix_acl_access",
+            Ok(28),
+            unix::EXT4_SUPER_MAGIC,
+        )
+        .expect_err("present ACL must fail closed");
+        assert_eq!(present.kind(), io::ErrorKind::PermissionDenied);
+
+        unix::classify_linux_acl_xattr(
+            "system.posix_acl_access",
+            Err(Errno::NODATA),
+            UNKNOWN_MAGIC,
+        )
+        .expect("ENODATA is supported absence even on unfamiliar FS");
+
+        for local_fs in [
+            unix::EXT4_SUPER_MAGIC,
+            unix::TMPFS_MAGIC,
+            unix::RAMFS_MAGIC,
+            unix::BTRFS_SUPER_MAGIC,
+            unix::XFS_SUPER_MAGIC,
+            unix::F2FS_SUPER_MAGIC,
+        ] {
+            unix::classify_linux_acl_xattr("system.nfs4_acl", Err(Errno::OPNOTSUPP), local_fs)
+                .expect("known local POSIX-only FS may return OPNOTSUPP for non-POSIX ACL xattr");
+        }
+
+        for remote_or_unknown in [
+            FUSE_SUPER_MAGIC,
+            NFS_SUPER_MAGIC,
+            SMB2_SUPER_MAGIC,
+            ZFS_SUPER_MAGIC,
+            UNKNOWN_MAGIC,
+        ] {
+            for errno in [Errno::OPNOTSUPP, Errno::NOSYS] {
+                let err = unix::classify_linux_acl_xattr(
+                    "system.posix_acl_access",
+                    Err(errno),
+                    remote_or_unknown,
+                )
+                .expect_err("unsupported ACL query on non-local/unknown FS must fail closed");
+                assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+            }
+        }
+
+        for unexpected in [Errno::IO, Errno::ACCESS, Errno::INVAL] {
+            let err = unix::classify_linux_acl_xattr(
+                "system.posix_acl_access",
+                Err(unexpected),
+                unix::EXT4_SUPER_MAGIC,
+            )
+            .expect_err("unexpected xattr query error must fail closed even on ext4");
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_parent_safety_classification_and_sticky_dir_cleanup() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, mode, expected) in [
+        ("private-700", 0o700, true),
+        ("owner-write-755", 0o755, true),
+        ("sticky-1777", 0o1777, true),
+        ("shared-777", 0o777, false),
+        ("group-write-775", 0o775, false),
+    ] {
+        let p = dir.path().join(name);
+        fs::create_dir(&p).expect("create dir");
+        fs::set_permissions(&p, fs::Permissions::from_mode(mode)).expect("chmod");
+        let fd = unix::open_barrier(&p).expect("open dir");
+        assert_eq!(
+            unix::test_parent_prevents_foreign_swap(&fd),
+            expected,
+            "unexpected parent safety classification for {name} ({mode:o})"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{XattrFlags, fsetxattr};
+        let acl_parent = dir.path().join("parent-755-with-access-acl");
+        fs::create_dir(&acl_parent).expect("create acl parent");
+        fs::set_permissions(&acl_parent, fs::Permissions::from_mode(0o755)).expect("chmod 0755");
+        let acl_fd = unix::open_barrier(&acl_parent).expect("open acl parent");
+        let access_acl = posix_acl_xattr_with_extra_user(65_534, 7);
+        fsetxattr(
+            &acl_fd,
+            "system.posix_acl_access",
+            &access_acl,
+            XattrFlags::empty(),
+        )
+        .expect("attach POSIX access ACL to parent");
+        assert!(
+            !unix::test_parent_prevents_foreign_swap(&acl_fd),
+            "0755 parent carrying an extended access ACL must be treated as untrusted"
+        );
+    }
+
+    // Sticky directory owned by euid safely removes its empty stage dir after replace.
+    let sticky = dir.path().join("sticky-1777");
+    let sticky_target = sticky.join("target.bin");
+    let sticky_source = sticky.join(".staged.tmp");
+    fs::write(&sticky_target, b"old").expect("write target");
+    fs::write(&sticky_source, b"new").expect("write source");
+    native_replace_durable(&sticky_source, &sticky_target).expect("sticky replace");
+    assert!(list_stage_dirs(&sticky).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_stage_dir_cleanup_never_deletes_foreign_dir_swapped_between_verify_and_remove() {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let shared = dir.path().join("shared-777");
+    fs::create_dir(&shared).expect("create shared");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+    let parent_fd = unix::open_barrier(&shared).expect("open shared");
+
+    // 1. After-replace cleanup in non-sticky 0777 parent: swap BETWEEN verify and remove.
+    let target = shared.join("target.bin");
+    let source = shared.join(".staged.tmp");
+    let moved_stage = shared.join("moved-after-replace");
+    fs::write(&target, b"old").expect("write target");
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"new-shared").expect("write staged");
+    file.sync_all().expect("sync staged");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    let mut foreign_path = PathBuf::new();
+    let mut foreign_ino = 0u64;
+    let mut swap_between = |stage_path: &Path| {
+        fs::rename(stage_path, &moved_stage)?;
+        fs::create_dir(stage_path)?;
+        foreign_path = stage_path.to_path_buf();
+        foreign_ino = fs::symlink_metadata(stage_path)?.ino();
+        Ok(())
+    };
+    let mut hooks = unix::ReplaceHooks {
+        before_stage_dir_remove: Some(&mut swap_between),
+        ..unix::ReplaceHooks::default()
+    };
+    unix::replace_staged_with_hooks(&parent_fd, &staged, &source, &target, &mut hooks)
+        .expect("replace succeeds");
+    assert_eq!(fs::read(&target).expect("target"), b"new-shared");
+    assert_eq!(
+        fs::symlink_metadata(&foreign_path)
+            .expect("empty foreign dir swapped between verify and remove MUST survive")
+            .ino(),
+        foreign_ino
+    );
+
+    // 2. Best-effort cleanup (after target error + successful restore) in non-sticky 0777 parent.
+    let target_dir = shared.join("target-is-dir");
+    let source2 = shared.join(".staged2.tmp");
+    let moved_stage2 = shared.join("moved-best-effort");
+    fs::create_dir(&target_dir).expect("create target dir");
+    let mut file2 = create_staged_sibling(&source2).expect("create staged2");
+    file2.write_all(b"restore-me").expect("write staged2");
+    file2.sync_all().expect("sync staged2");
+    let staged2 = unix::adopt_staged(file2).expect("adopt staged2");
+
+    let mut foreign_path2 = PathBuf::new();
+    let mut foreign_ino2 = 0u64;
+    let mut swap_between2 = |stage_path: &Path| {
+        fs::rename(stage_path, &moved_stage2)?;
+        fs::create_dir(stage_path)?;
+        foreign_path2 = stage_path.to_path_buf();
+        foreign_ino2 = fs::symlink_metadata(stage_path)?.ino();
+        Ok(())
+    };
+    let mut hooks2 = unix::ReplaceHooks {
+        before_stage_dir_remove: Some(&mut swap_between2),
+        ..unix::ReplaceHooks::default()
+    };
+    let _ =
+        unix::replace_staged_with_hooks(&parent_fd, &staged2, &source2, &target_dir, &mut hooks2)
+            .expect_err("replacing dir fails");
+    assert_eq!(fs::read(&source2).expect("source2 restored"), b"restore-me");
+    assert_eq!(
+        fs::symlink_metadata(&foreign_path2)
+            .expect("empty foreign dir swapped before best-effort remove MUST survive")
+            .ino(),
+        foreign_ino2
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_stage_dir_drop_conservatively_retains_in_untrusted_non_sticky_parent() {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let shared = dir.path().join("shared-777");
+    fs::create_dir(&shared).expect("create shared");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+    let parent_fd = unix::open_barrier(&shared).expect("open shared");
+
+    let target = shared.join("target.bin");
+    let source = shared.join(".staged3.tmp");
+    fs::write(&target, b"old").expect("write target");
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"drop-path").expect("write staged");
+    file.sync_all().expect("sync staged");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    let mut created_stage = PathBuf::new();
+    let mut record_stage = |stage_path: &Path| {
+        created_stage = stage_path.to_path_buf();
+        Ok(())
+    };
+    let mut fail_before_move = || Err(io::Error::other("injected pre-move error"));
+    let mut hooks = unix::ReplaceHooks {
+        after_stage_mkdir: Some(&mut record_stage),
+        before_quarantine_move: Some(&mut fail_before_move),
+        ..unix::ReplaceHooks::default()
+    };
+    let _ = unix::replace_staged_with_hooks(&parent_fd, &staged, &source, &target, &mut hooks)
+        .expect_err("injected error must fail");
+    assert!(
+        created_stage.is_dir(),
+        "Drop must conservatively retain stage dir in non-sticky 0777 parent"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_preservation_reports_moved_stage_dir_and_sync_errors_honestly() {
+    use std::io::Write;
+
+    // A. Moved staging directory + source collision must NOT report a nonexistent `preserved at` path.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target_dir = dir.path().join("target-is-dir");
+    let source = dir.path().join(".staged.tmp");
+    let moved_stage = dir.path().join("moved-quarantine");
+    fs::create_dir(&target_dir).expect("create target dir");
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"genuine-payload").expect("write staged");
+    file.sync_all().expect("sync staged");
+    let parent_fd = unix::open_barrier(dir.path()).expect("open parent");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    let mut move_and_collide = |stage_path: &Path| {
+        fs::rename(stage_path, &moved_stage)?;
+        fs::write(&source, b"concurrent-occupant")
+    };
+    let mut hooks = unix::ReplaceHooks {
+        after_quarantine_move: Some(&mut move_and_collide),
+        ..unix::ReplaceHooks::default()
+    };
+    let err =
+        unix::replace_staged_with_hooks(&parent_fd, &staged, &source, &target_dir, &mut hooks)
+            .expect_err("target dir + restore collision must fail");
+    let msg = err.to_string();
+    assert!(
+        !msg.contains("preserved at "),
+        "must NOT claim a nonexistent preserved path when stage dir moved: {msg}"
+    );
+    assert!(
+        msg.contains("moved or replaced") && msg.contains("cannot be guaranteed"),
+        "expected honest moved-dir report: {msg}"
+    );
+    assert_eq!(fs::read(&source).expect("occupant"), b"concurrent-occupant");
+    assert_eq!(
+        fs::read(moved_stage.join(unix::STAGED_ENTRY)).expect("quarantined bytes"),
+        b"genuine-payload"
+    );
+
+    // B. Injected stage/parent sync failures during preservation must be surfaced, never discarded.
+    let dir2 = tempfile::tempdir().expect("tempdir");
+    let target_dir2 = dir2.path().join("target-is-dir");
+    let source2 = dir2.path().join(".staged.tmp");
+    fs::create_dir(&target_dir2).expect("create target dir");
+    let mut file2 = create_staged_sibling(&source2).expect("create staged");
+    file2.write_all(b"sync-fail-payload").expect("write staged");
+    file2.sync_all().expect("sync staged");
+    let parent_fd2 = unix::open_barrier(dir2.path()).expect("open parent");
+    let staged2 = unix::adopt_staged(file2).expect("adopt staged");
+
+    let mut collide = |_stage_path: &Path| fs::write(&source2, b"concurrent-occupant-2");
+    let mut fail_stage_sync = || Err(io::Error::other("injected stage sync EIO"));
+    let mut fail_parent_sync = || Err(io::Error::other("injected parent sync EIO"));
+    let mut hooks2 = unix::ReplaceHooks {
+        after_quarantine_move: Some(&mut collide),
+        sync_stage_dir: Some(&mut fail_stage_sync),
+        sync_parent_dir: Some(&mut fail_parent_sync),
+        ..unix::ReplaceHooks::default()
+    };
+    let err2 =
+        unix::replace_staged_with_hooks(&parent_fd2, &staged2, &source2, &target_dir2, &mut hooks2)
+            .expect_err("collision with sync failures must fail");
+    let msg2 = err2.to_string();
+    assert!(
+        msg2.contains("durability not guaranteed")
+            && msg2.contains("injected stage sync EIO")
+            && msg2.contains("injected parent sync EIO"),
+        "sync failures must be surfaced in preservation error: {msg2}"
+    );
+    let preserved = extract_preserved_path(&err2);
+    assert_eq!(
+        fs::read(&preserved).expect("preserved file readable"),
+        b"sync-fail-payload"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_same_inode_post_rename_target_substitution_restores_or_preserves_leftover() {
+    // A. Same-inode no-op rename + target replaced before post-rename verify (source free):
+    // leftover STAGED_ENTRY is restored to source and stage dir is cleaned up.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let source = dir.path().join(".staged.tmp");
+    let attacker = dir.path().join(".attacker.tmp");
+    fs::write(&target, b"shared-bytes").expect("write target");
+    fs::hard_link(&target, &source).expect("hard link");
+    fs::write(&attacker, b"concurrent-target").expect("write attacker");
+
+    let parent_fd = unix::open_barrier(dir.path()).expect("open parent");
+    let open_src = fs::File::open(&source).expect("open source");
+    let staged = unix::adopt_staged(open_src).expect("adopt staged");
+
+    let mut swap_target = |_stage_path: &Path| fs::rename(&attacker, &target);
+    let mut hooks = unix::ReplaceHooks {
+        before_post_rename_verify: Some(&mut swap_target),
+        ..unix::ReplaceHooks::default()
+    };
+    let err = unix::replace_staged_with_hooks(&parent_fd, &staged, &source, &target, &mut hooks)
+        .expect_err("target substitution after same-inode no-op must fail");
+    assert!(err.to_string().contains("substituted"), "err: {err}");
+    assert_eq!(
+        fs::read(&source).expect("leftover restored to source"),
+        b"shared-bytes"
+    );
+    assert!(
+        list_stage_dirs(dir.path()).is_empty(),
+        "stage dir must not remain stranded after leftover restoration"
+    );
+
+    // B. Same-inode no-op rename + target replaced + source collision:
+    // leftover STAGED_ENTRY is preserved and its verified recovery path is reported.
+    let dir2 = tempfile::tempdir().expect("tempdir");
+    let target2 = dir2.path().join("target.bin");
+    let source2 = dir2.path().join(".staged.tmp");
+    let attacker2 = dir2.path().join(".attacker.tmp");
+    fs::write(&target2, b"shared-bytes-2").expect("write target");
+    fs::hard_link(&target2, &source2).expect("hard link");
+    fs::write(&attacker2, b"concurrent-target-2").expect("write attacker");
+
+    let parent_fd2 = unix::open_barrier(dir2.path()).expect("open parent");
+    let open_src2 = fs::File::open(&source2).expect("open source");
+    let staged2 = unix::adopt_staged(open_src2).expect("adopt staged");
+
+    let mut swap_target_and_collide = |_stage_path: &Path| {
+        fs::rename(&attacker2, &target2)?;
+        fs::write(&source2, b"concurrent-source-2")
+    };
+    let mut hooks2 = unix::ReplaceHooks {
+        before_post_rename_verify: Some(&mut swap_target_and_collide),
+        ..unix::ReplaceHooks::default()
+    };
+    let err2 =
+        unix::replace_staged_with_hooks(&parent_fd2, &staged2, &source2, &target2, &mut hooks2)
+            .expect_err("target substitution + source collision must fail and preserve");
+    assert!(err2.to_string().contains("substituted"), "err2: {err2}");
+    assert_eq!(
+        fs::read(&source2).expect("concurrent source intact"),
+        b"concurrent-source-2"
+    );
+    let preserved = extract_preserved_path(&err2);
+    assert_eq!(
+        fs::read(&preserved).expect("preserved leftover readable"),
+        b"shared-bytes-2"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_stage_dir_cleans_up_after_post_mkdir_open_failure_respecting_parent_safety() {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // A. Protected 0700 parent: chmod 0300 right after mkdirat simulates restrictive umask stripping
+    // owner read permission -> kernel openat(O_RDONLY) fails with EACCES -> stage dir cleaned up.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let source = dir.path().join(".staged.tmp");
+    fs::write(&target, b"old").expect("write target");
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"new").expect("write staged");
+    file.sync_all().expect("sync staged");
+    let parent_fd = unix::open_barrier(dir.path()).expect("open parent");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    let mut restrict_mode =
+        |stage_path: &Path| fs::set_permissions(stage_path, fs::Permissions::from_mode(0o300));
+    let mut hooks = unix::ReplaceHooks {
+        after_stage_mkdir: Some(&mut restrict_mode),
+        ..unix::ReplaceHooks::default()
+    };
+    let err = unix::replace_staged_with_hooks(&parent_fd, &staged, &source, &target, &mut hooks)
+        .expect_err("unreadable 0300 stage dir must fail openat");
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+    assert_eq!(fs::read(&source).expect("source intact"), b"new");
+    assert!(
+        list_stage_dirs(dir.path()).is_empty(),
+        "newly created stage dir must not leak when openat fails in protected parent"
+    );
+
+    // B. Untrusted non-sticky 0777 parent: post-mkdir failure must NOT unlink a swapped foreign dir.
+    let shared = dir.path().join("shared-777");
+    fs::create_dir(&shared).expect("create shared");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+    let target2 = shared.join("target.bin");
+    let source2 = shared.join(".staged.tmp");
+    let moved = shared.join("moved-unverified");
+    fs::write(&target2, b"old").expect("write target");
+    let mut file2 = create_staged_sibling(&source2).expect("create staged");
+    file2.write_all(b"new").expect("write staged");
+    file2.sync_all().expect("sync staged");
+    let parent_fd2 = unix::open_barrier(&shared).expect("open shared");
+    let staged2 = unix::adopt_staged(file2).expect("adopt staged");
+
+    let mut foreign_path = PathBuf::new();
+    let mut foreign_ino = 0u64;
+    let mut swap_and_fail = |stage_path: &Path| {
+        fs::rename(stage_path, &moved)?;
+        fs::create_dir(stage_path)?;
+        foreign_path = stage_path.to_path_buf();
+        foreign_ino = fs::symlink_metadata(stage_path)?.ino();
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "injected post-mkdir failure",
+        ))
+    };
+    let mut hooks2 = unix::ReplaceHooks {
+        after_stage_mkdir: Some(&mut swap_and_fail),
+        ..unix::ReplaceHooks::default()
+    };
+    let _ = unix::replace_staged_with_hooks(&parent_fd2, &staged2, &source2, &target2, &mut hooks2)
+        .expect_err("post-mkdir hook error must fail");
+    assert_eq!(
+        fs::symlink_metadata(&foreign_path)
+            .expect("foreign dir swapped in 0777 parent must survive post-mkdir failure")
+            .ino(),
+        foreign_ino
+    );
 }
 
 #[cfg(unix)]

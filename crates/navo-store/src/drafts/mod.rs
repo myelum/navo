@@ -318,6 +318,17 @@ fn write_durable(
     bytes: &[u8],
     hook: &mut dyn FnMut(HookStage) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_durable_with_replace(final_path, bytes, hook, &mut |staged, src, dst| {
+        navo_fs::native_replace_user_durable_file(staged, src, dst)
+    })
+}
+
+fn write_durable_with_replace(
+    final_path: &Path,
+    bytes: &[u8],
+    hook: &mut dyn FnMut(HookStage) -> io::Result<()>,
+    replace: &mut dyn FnMut(fs::File, &Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let mut temp = TempGuard::create(final_path)?;
     write_all_with_hook(&mut temp.file, bytes, hook)?;
     if let Some(handle) = temp.file.as_ref() {
@@ -326,7 +337,7 @@ fn write_durable(
     fire_post_sync(hook)?;
     fire_pre_replace(hook)?;
     let staged = temp.take_file()?;
-    navo_fs::native_replace_user_durable_file(staged, &temp.path, final_path)?;
+    replace(staged, &temp.path, final_path)?;
     temp.disarm();
     Ok(())
 }
@@ -382,6 +393,10 @@ fn fire_pre_replace(_hook: &mut dyn FnMut(()) -> io::Result<()>) -> io::Result<(
 struct TempGuard {
     path: PathBuf,
     file: Option<fs::File>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
     active: bool,
 }
 
@@ -391,9 +406,19 @@ impl TempGuard {
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = target.with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()));
         let file = navo_fs::create_staged_sibling(&path)?;
+        #[cfg(unix)]
+        let (dev, ino) = {
+            use std::os::unix::fs::MetadataExt;
+            let meta = file.metadata()?;
+            (meta.dev(), meta.ino())
+        };
         Ok(Self {
             path,
             file: Some(file),
+            #[cfg(unix)]
+            dev,
+            #[cfg(unix)]
+            ino,
             active: true,
         })
     }
@@ -413,6 +438,9 @@ impl Drop for TempGuard {
     fn drop(&mut self) {
         self.file.take();
         if self.active {
+            #[cfg(unix)]
+            navo_fs::remove_staged_sibling_if_same(&self.path, self.dev, self.ino);
+            #[cfg(not(unix))]
             let _ = fs::remove_file(&self.path);
         }
     }

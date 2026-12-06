@@ -1,41 +1,127 @@
-//! Platform-specific exclusive `0700` staging-directory and extended-ACL verification on Unix.
+//! Platform-specific exclusive `0700` staging-directory, ACL, and parent-safety verification.
 use std::{fs, io};
 
-#[cfg(test)]
-use rustix::fs::fstat;
-use rustix::fs::{FileType, Mode, Stat};
+use rustix::fs::{FileType, Mode, Stat, fstat};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use rustix::io::Errno;
 use rustix::process::{Uid, geteuid};
+
+#[cfg(target_os = "linux")]
+pub(crate) const EXT4_SUPER_MAGIC: u64 = 0x0000_EF53;
+#[cfg(target_os = "linux")]
+pub(crate) const TMPFS_MAGIC: u64 = 0x0102_1994;
+#[cfg(target_os = "linux")]
+pub(crate) const RAMFS_MAGIC: u64 = 0x8584_58F6;
+#[cfg(target_os = "linux")]
+pub(crate) const BTRFS_SUPER_MAGIC: u64 = 0x9123_683E;
+#[cfg(target_os = "linux")]
+pub(crate) const XFS_SUPER_MAGIC: u64 = 0x5846_5342;
+#[cfg(target_os = "linux")]
+pub(crate) const F2FS_SUPER_MAGIC: u64 = 0xF2F5_2010;
+
+/// Linux local kernel filesystems that enforce only POSIX mode bits plus optional kernel POSIX
+/// ACLs (`system.posix_acl_*`) and never implement an independent non-POSIX ACL engine.
+#[cfg(target_os = "linux")]
+fn is_local_posix_only_fs(fs_type: u64) -> bool {
+    matches!(
+        fs_type,
+        EXT4_SUPER_MAGIC
+            | TMPFS_MAGIC
+            | RAMFS_MAGIC
+            | BTRFS_SUPER_MAGIC
+            | XFS_SUPER_MAGIC
+            | F2FS_SUPER_MAGIC
+    )
+}
+
+/// Classifies one Linux `fgetxattr` query result for ACL exclusivity.
+///
+/// Only `ENODATA` (supported absence) passes unconditionally. `EOPNOTSUPP`/`ENOSYS` is accepted
+/// ONLY when `fstatfs` proves a known local POSIX-only kernel filesystem; network, FUSE, ZFS,
+/// and unknown filesystems fail closed with `PermissionDenied`.
+#[cfg(target_os = "linux")]
+pub(crate) fn classify_linux_acl_xattr(
+    attr: &str,
+    query: Result<usize, Errno>,
+    fs_type: u64,
+) -> io::Result<()> {
+    match query {
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("staging directory has extended ACL attribute {attr}"),
+        )),
+        Err(Errno::NODATA) => Ok(()),
+        Err(Errno::OPNOTSUPP | Errno::NOSYS) if is_local_posix_only_fs(fs_type) => Ok(()),
+        Err(Errno::OPNOTSUPP | Errno::NOSYS) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "filesystem {fs_type:#x} does not support ACL query {attr}; \
+                 cannot verify exclusivity"
+            ),
+        )),
+        Err(err) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("could not verify staging directory ACL exclusivity ({attr}): {err}"),
+        )),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn verify_linux_acl_xattrs(fd: &fs::File, attrs: &[&str]) -> io::Result<()> {
+    let statfs = rustix::fs::fstatfs(fd).map_err(|err| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("could not inspect filesystem type for ACL verification: {err}"),
+        )
+    })?;
+    #[cfg(target_pointer_width = "64")]
+    let fs_type = statfs.f_type as u64;
+    #[cfg(target_pointer_width = "32")]
+    let fs_type = u64::from(statfs.f_type as u32);
+    for attr in attrs {
+        classify_linux_acl_xattr(attr, rustix::fs::fgetxattr_query(fd, *attr), fs_type)?;
+    }
+    Ok(())
+}
 
 /// Verifies `stage_fd` has no extended ACLs that could grant another principal access despite
 /// `0700` mode bits. Fails closed with `PermissionDenied` if any ACL is present or unverifiable.
 #[cfg(target_os = "linux")]
 fn verify_no_extended_acl(stage_fd: &fs::File) -> io::Result<()> {
-    const ACL_XATTRS: [&str; 4] = [
+    const STAGE_ACL_XATTRS: [&str; 4] = [
         "system.posix_acl_access",
         "system.posix_acl_default",
         "system.nfs4_acl",
         "system.richacl",
     ];
-    for attr in ACL_XATTRS {
-        match rustix::fs::fgetxattr_query(stage_fd, attr) {
-            Ok(_) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("staging directory has extended ACL attribute {attr}"),
-                ));
-            }
-            Err(Errno::NODATA | Errno::OPNOTSUPP | Errno::NOSYS) => {}
-            Err(err) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("could not verify staging directory ACL exclusivity: {err}"),
-                ));
-            }
-        }
+    verify_linux_acl_xattrs(stage_fd, &STAGE_ACL_XATTRS)
+}
+
+/// Verifies `parent_fd` carries no extended access ACLs (excluding `system.posix_acl_default`,
+/// which only applies to newly created children and does not grant write access on `parent_fd`).
+#[cfg(target_os = "linux")]
+fn verify_no_extended_access_acl(parent_fd: &fs::File) -> io::Result<()> {
+    const ACCESS_ACL_XATTRS: [&str; 3] = [
+        "system.posix_acl_access",
+        "system.nfs4_acl",
+        "system.richacl",
+    ];
+    verify_linux_acl_xattrs(parent_fd, &ACCESS_ACL_XATTRS)
+}
+
+/// Classifies `errno` after a NULL return from Darwin `acl_get_fd_np(fd, ACL_TYPE_EXTENDED)`.
+///
+/// Only `ENOENT` (supported absence) proves no extended ACL exists; `ENOTSUP`, `EOPNOTSUPP`,
+/// and all other errors fail closed with `PermissionDenied`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn classify_macos_acl_null_errno(err: io::Error, enoent: i32) -> io::Result<()> {
+    if err.raw_os_error() == Some(enoent) {
+        return Ok(());
     }
-    Ok(())
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("could not verify staging directory ACL exclusivity: {err}"),
+    ))
 }
 
 /// Verifies `stage_fd` has no Darwin extended ACL via `acl_get_fd_np(fd, ACL_TYPE_EXTENDED)`.
@@ -67,18 +153,12 @@ fn verify_no_extended_acl(stage_fd: &fs::File) -> io::Result<()> {
             "staging directory has an extended ACL",
         ));
     }
-    let err = io::Error::last_os_error();
-    let code = err.raw_os_error();
-    if code == Some(Errno::NOENT.raw_os_error())
-        || code == Some(Errno::NOTSUP.raw_os_error())
-        || code == Some(Errno::OPNOTSUPP.raw_os_error())
-    {
-        return Ok(());
-    }
-    Err(io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        format!("could not verify staging directory ACL exclusivity: {err}"),
-    ))
+    classify_macos_acl_null_errno(io::Error::last_os_error(), Errno::NOENT.raw_os_error())
+}
+
+#[cfg(target_os = "macos")]
+fn verify_no_extended_access_acl(parent_fd: &fs::File) -> io::Result<()> {
+    verify_no_extended_acl(parent_fd)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -87,6 +167,11 @@ fn verify_no_extended_acl(_stage_fd: &fs::File) -> io::Result<()> {
         io::ErrorKind::PermissionDenied,
         "cannot verify staging directory ACL exclusivity on this Unix platform",
     ))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn verify_no_extended_access_acl(parent_fd: &fs::File) -> io::Result<()> {
+    verify_no_extended_acl(parent_fd)
 }
 
 /// Verifies `stat` and `stage_fd` describe a same-filesystem directory owned by `euid` with
@@ -109,6 +194,28 @@ pub(super) fn verify_exclusive_stage_dir_stat(
         ));
     }
     verify_no_extended_acl(stage_fd)
+}
+
+/// Returns `true` only when `parent_dir` prevents untrusted third-party users from renaming or
+/// replacing `euid`-owned entries inside it: either `parent_dir` is owned by `euid` with no
+/// group/other write bits, or it has the sticky bit (`S_ISVTX`) and is owned by `euid` or root,
+/// and in both cases carries no extended access ACLs.
+pub(crate) fn parent_prevents_foreign_swap(parent_dir: &fs::File) -> bool {
+    let Ok(stat) = fstat(parent_dir) else {
+        return false;
+    };
+    if FileType::from_raw_mode(stat.st_mode) != FileType::Directory {
+        return false;
+    }
+    let mode = Mode::from_raw_mode(stat.st_mode);
+    let uid = Uid::from_raw(stat.st_uid);
+    let euid = geteuid();
+    let owner_only_write = uid == euid && !mode.intersects(Mode::WGRP | Mode::WOTH);
+    let sticky_protected = mode.contains(Mode::SVTX) && (uid == euid || uid.is_root());
+    if !owner_only_write && !sticky_protected {
+        return false;
+    }
+    verify_no_extended_access_acl(parent_dir).is_ok()
 }
 
 #[cfg(test)]
