@@ -1,24 +1,84 @@
 //! Strict replacement and persistence barriers for synced sibling files.
 use std::{fs, io, path::Path};
 
-/// Replaces a target with a synced, create-new sibling on a local filesystem.
-/// Caller excludes symlinks/reparse redirection; errors include post-replace flush failures.
-pub fn native_replace_durable(source: &Path, target: &Path) -> io::Result<()> {
-    let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    if source.parent() != Some(parent) || source == target {
-        return Err(io::ErrorKind::InvalidInput.into());
+/// Creates a new sibling staging file configured for handle-bound durable replacement.
+///
+/// On Windows, opens with `FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | DELETE | SYNCHRONIZE` and
+/// `FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_WRITE_THROUGH` so callers retain one live handle
+/// from creation through `native_replace_*_file` with zero close/reopen substitution window.
+/// On Unix, creates with `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`.
+pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
+    #[cfg(windows)]
+    {
+        windows::create_staged_sibling(path)
     }
-    // On Windows File::sync_all calls FlushFileBuffers on the volume handle.
-    replace_with(
-        open_barrier(parent),
-        || replace(source, target),
-        |h| h.sync_all(),
-    )
+    #[cfg(unix)]
+    {
+        unix::create_staged_sibling(path)
+    }
+    #[cfg(all(not(windows), not(unix)))]
+    {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+    }
+}
+
+/// Safely removes a caller-staged sibling file ONLY when the platform can verify `path` still
+/// refers to the exact regular file pinned by the still-open `staged` handle without risking a
+/// substituted occupant or a concurrently renamed live destination.
+///
+/// - On Unix, enforces cross-UID parent isolation (owner-only `0700` or sticky parent owned by
+///   `euid`, ACL-verified) plus live-handle `fstat` `(dev, ino)` pinning; retaining `staged`
+///   across cleanup prevents OS `(dev, ino)` recycling. Under POSIX, same-UID processes share
+///   discretionary privilege and no `unlinkat_by_inode` syscall exists; this checks cross-UID
+///   isolation plus live-handle inode pinning rather than excluding same-UID writers.
+/// - On Windows and other non-Unix platforms, conservatively retains the staged sibling as a
+///   no-op without issuing path-based `remove_file` or `FileDispositionInfo`. Because Windows
+///   staged handles created by [`create_staged_sibling`] permit `FILE_SHARE_DELETE`, userspace
+///   cannot atomically exclude concurrent renames between identity verification and
+///   `FileDispositionInfo` across process termination, and post-disposition queries or rollback on
+///   the same handle are unsupported; retaining avoids ever deleting a substituted occupant or a
+///   concurrently renamed live destination. Successful replaces still move the staged file
+///   atomically onto the destination with zero leftover files.
+pub fn remove_staged_sibling_if_same(path: &Path, staged: &fs::File) {
+    #[cfg(unix)]
+    {
+        unix::remove_staged_sibling_if_same(path, staged);
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, staged);
+    }
+}
+
+/// Replaces a target with a synced, create-new sibling on a local filesystem.
+/// Caller stages a unique sibling and excludes symlinks/reparse redirection; prefer
+/// `native_replace_durable_file` when retaining the creation handle. Errors include flush
+/// failures and detected concurrent substitution before target mutation.
+pub fn native_replace_durable(source: &Path, target: &Path) -> io::Result<()> {
+    let mut fs = SystemDurableFs { preopened: None };
+    replace_with_ops(&mut fs, source, target, false)
+}
+
+/// Replaces a target using the caller's already-open `staged` handle (created via
+/// `create_staged_sibling`) without closing or reopening by path.
+pub fn native_replace_durable_file(
+    staged: fs::File,
+    source: &Path,
+    target: &Path,
+) -> io::Result<()> {
+    let mut fs = SystemDurableFs {
+        preopened: Some(staged),
+    };
+    replace_with_ops(&mut fs, source, target, false)
 }
 
 /// Replaces a target with a synced, create-new sibling for non-elevated user-space callers.
-/// Caller excludes symlinks/reparse redirection. On Windows, falls back to direct replacement
-/// without a raw-volume flush when opening the volume handle fails with `PermissionDenied`.
+/// Always flushes the staged file handle before atomic replacement; on Windows, tolerates
+/// `PermissionDenied` on raw-volume barrier open only when write-through NTFS `FileRenameInfoEx`
+/// succeeds and commits the renamed file handle via `FlushFileBuffers`.
 pub fn native_replace_user_durable(source: &Path, target: &Path) -> io::Result<()> {
     #[cfg(not(windows))]
     {
@@ -26,281 +86,217 @@ pub fn native_replace_user_durable(source: &Path, target: &Path) -> io::Result<(
     }
     #[cfg(windows)]
     {
-        let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        if source.parent() != Some(parent) || source == target {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        // Raw volume write handles require Administrator privileges on Windows; skip only the
-        // volume flush barrier when open_barrier returns PermissionDenied so normal users still
-        // get verbatim-path POSIX/write-through replacement with full target ACL enforcement.
-        replace_user_with(
-            open_barrier(parent),
-            || replace(source, target),
-            |h| h.sync_all(),
-        )
+        let mut fs = SystemDurableFs { preopened: None };
+        replace_with_ops(&mut fs, source, target, true)
     }
 }
 
-/// Acquires a barrier handle, replaces once, then persists; any failure stops work.
-fn replace_with<H>(
-    handle: io::Result<H>,
-    replace: impl FnOnce() -> io::Result<()>,
-    flush: impl FnOnce(H) -> io::Result<()>,
+/// Replaces a target for non-elevated callers using the already-open `staged` handle (created via
+/// `create_staged_sibling`) so no close/reopen window exists between write and atomic replacement.
+pub fn native_replace_user_durable_file(
+    staged: fs::File,
+    source: &Path,
+    target: &Path,
 ) -> io::Result<()> {
-    let handle = handle?;
-    replace()?;
-    flush(handle)
+    #[cfg(not(windows))]
+    {
+        native_replace_durable_file(staged, source, target)
+    }
+    #[cfg(windows)]
+    {
+        let mut fs = SystemDurableFs {
+            preopened: Some(staged),
+        };
+        replace_with_ops(&mut fs, source, target, true)
+    }
 }
 
-/// Acquires an optional barrier handle, replaces once, and flushes only when a handle was
-/// acquired. Tolerates `PermissionDenied` from barrier acquisition while propagating all
-/// other barrier faults and every replace or flush error.
-#[cfg(any(windows, test))]
-fn replace_user_with<H>(
-    barrier: io::Result<H>,
-    replace: impl FnOnce() -> io::Result<()>,
-    flush: impl FnOnce(H) -> io::Result<()>,
+/// Low-level filesystem primitives backing crash-consistent atomic replacement.
+trait DurableFsOps {
+    type Barrier;
+    type Staged;
+
+    /// Opens the Unix parent directory or Windows containing volume barrier handle.
+    fn open_barrier(&mut self, parent: &Path) -> io::Result<Self::Barrier>;
+
+    /// Opens or adopts the staged source file without following symlinks or reparse points.
+    fn open_staged(
+        &mut self,
+        barrier: Option<&Self::Barrier>,
+        source: &Path,
+    ) -> io::Result<Self::Staged>;
+
+    /// Flushes staged file data and metadata to non-volatile storage before replacement.
+    fn flush_staged(&mut self, staged: &mut Self::Staged) -> io::Result<()>;
+
+    /// Atomically replaces `target` with `staged`, preserving or verifying the staged identity.
+    fn replace_staged(
+        &mut self,
+        barrier: Option<&Self::Barrier>,
+        staged: &mut Self::Staged,
+        source: &Path,
+        target: &Path,
+    ) -> io::Result<()>;
+
+    /// Commits post-rename metadata on the still-open renamed handle when volume barrier was denied.
+    fn flush_after_rename(&mut self, staged: &mut Self::Staged) -> io::Result<()>;
+
+    /// Flushes the acquired barrier handle after replacement.
+    fn flush_barrier(&mut self, barrier: Self::Barrier) -> io::Result<()>;
+}
+
+/// Runs the strict replacement state machine: validate -> barrier -> open/adopt staged ->
+/// flush staged -> atomic replace -> post-replace persistence barrier.
+fn replace_with_ops<O: DurableFsOps>(
+    ops: &mut O,
+    source: &Path,
+    target: &Path,
+    allow_barrier_permission_denied: bool,
 ) -> io::Result<()> {
+    let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if source.parent() != Some(parent) || source == target {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let barrier = match ops.open_barrier(parent) {
+        Ok(handle) => Some(handle),
+        Err(error)
+            if allow_barrier_permission_denied
+                && error.kind() == io::ErrorKind::PermissionDenied =>
+        {
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    let mut staged = ops.open_staged(barrier.as_ref(), source)?;
+    ops.flush_staged(&mut staged)?;
+    ops.replace_staged(barrier.as_ref(), &mut staged, source, target)?;
     match barrier {
-        Ok(handle) => {
-            replace()?;
-            flush(handle)
+        Some(handle) => {
+            drop(staged);
+            ops.flush_barrier(handle)
         }
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => replace(),
-        Err(error) => Err(error),
+        None => ops.flush_after_rename(&mut staged),
     }
 }
 
-#[cfg(not(windows))]
-use fs::rename as replace;
+struct SystemDurableFs {
+    preopened: Option<fs::File>,
+}
 
-/// Opens the Unix parent before replacement so its rename can be persisted.
-#[cfg(not(windows))]
-fn open_barrier(parent: &Path) -> io::Result<fs::File> {
-    fs::File::open(parent.join("."))
+#[cfg(unix)]
+impl DurableFsOps for SystemDurableFs {
+    type Barrier = fs::File;
+    type Staged = unix::UnixStaged;
+
+    fn open_barrier(&mut self, parent: &Path) -> io::Result<Self::Barrier> {
+        unix::open_barrier(parent)
+    }
+
+    fn open_staged(
+        &mut self,
+        barrier: Option<&Self::Barrier>,
+        source: &Path,
+    ) -> io::Result<Self::Staged> {
+        if let Some(file) = self.preopened.take() {
+            return unix::adopt_staged(file);
+        }
+        let parent_dir = barrier.ok_or(io::ErrorKind::InvalidInput)?;
+        unix::open_staged(parent_dir, source)
+    }
+
+    fn flush_staged(&mut self, staged: &mut Self::Staged) -> io::Result<()> {
+        unix::flush_staged(staged)
+    }
+
+    fn replace_staged(
+        &mut self,
+        barrier: Option<&Self::Barrier>,
+        staged: &mut Self::Staged,
+        source: &Path,
+        target: &Path,
+    ) -> io::Result<()> {
+        let parent_dir = barrier.ok_or(io::ErrorKind::InvalidInput)?;
+        unix::replace_staged(parent_dir, staged, source, target)
+    }
+
+    fn flush_after_rename(&mut self, _staged: &mut Self::Staged) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn flush_barrier(&mut self, barrier: Self::Barrier) -> io::Result<()> {
+        barrier.sync_all()
+    }
 }
 
 #[cfg(windows)]
-use windows::{open_barrier, replace};
+impl DurableFsOps for SystemDurableFs {
+    type Barrier = fs::File;
+    type Staged = windows::StagedFile;
 
-#[cfg(windows)]
-#[allow(
-    unsafe_code,
-    reason = "Windows volume, POSIX rename, and write-through APIs lack safe wrappers"
-)]
-mod windows {
-    use super::*;
-    use std::ffi::OsString;
-    use std::mem::offset_of;
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use std::os::windows::fs::OpenOptionsExt;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{
-        ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED,
-    };
-    use windows_sys::Win32::Storage::FileSystem::{
-        DELETE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FileRenameInfoEx, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
-        MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW, SYNCHRONIZE,
-        SetFileInformationByHandle,
-    };
+    fn open_barrier(&mut self, parent: &Path) -> io::Result<Self::Barrier> {
+        windows::open_barrier(parent)
+    }
 
-    /// `FILE_RENAME_FLAG_REPLACE_IF_EXISTS` — overwrite an existing target name.
-    const RENAME_REPLACE_IF_EXISTS: u32 = 0x0000_0001;
-    /// `FILE_RENAME_FLAG_POSIX_SEMANTICS` — atomically unlink an open target shared with DELETE.
-    const RENAME_POSIX_SEMANTICS: u32 = 0x0000_0002;
-
-    /// Opens the actual containing local volume for flushing; lookup/access failures stop replacement.
-    pub(super) fn open_barrier(parent: &Path) -> io::Result<fs::File> {
-        let name = wide_nul(&fs::canonicalize(parent.join("."))?)?;
-        let mut mount = vec![0; name.len() + 1];
-        let capacity = u32::try_from(mount.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
-        let mut guid = [0; 50];
-        // SAFETY: input is absolute and NUL-terminated; output buffers match the supplied capacities.
-        unsafe {
-            checked(GetVolumePathNameW(
-                name.as_ptr(),
-                mount.as_mut_ptr(),
-                capacity,
-            ))?;
-            checked(GetVolumeNameForVolumeMountPointW(
-                mount.as_ptr(),
-                guid.as_mut_ptr(),
-                50,
-            ))?;
+    fn open_staged(
+        &mut self,
+        _barrier: Option<&Self::Barrier>,
+        source: &Path,
+    ) -> io::Result<Self::Staged> {
+        if let Some(file) = self.preopened.take() {
+            return windows::adopt_staged(file);
         }
-        let mut guid: Vec<u16> = guid.into_iter().take_while(|&unit| unit != 0).collect();
-        guid.pop(); // A volume handle must omit the root directory's trailing backslash.
-        fs::File::options()
-            .write(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .open(OsString::from_wide(&guid))
+        windows::open_staged(source)
     }
 
-    /// Replaces `target` with `source` using verbatim (`\\?\`) paths so long names (>260 chars)
-    /// succeed even with `LongPathsEnabled=0`. Uses NTFS POSIX rename (`FileRenameInfoEx`) so
-    /// targets with open `FILE_SHARE_DELETE` readers (such as `PagedFile`) replace atomically;
-    /// falls back to `MoveFileExW` only when the filesystem does not support `FileRenameInfoEx`.
-    pub(super) fn replace(source: &Path, target: &Path) -> io::Result<()> {
-        let source_units = verbatim_units(source)?;
-        let target_units = verbatim_units(target)?;
-        match posix_rename(&source_units, &target_units) {
-            Ok(()) => Ok(()),
-            Err(error) if is_posix_rename_unsupported(&error) => {
-                move_file_ex(&source_units, &target_units)
-            }
-            Err(error) => Err(error),
-        }
+    fn flush_staged(&mut self, staged: &mut Self::Staged) -> io::Result<()> {
+        staged.flush()
     }
 
-    fn is_posix_rename_unsupported(error: &io::Error) -> bool {
-        let Some(code) = error.raw_os_error().and_then(|raw| u32::try_from(raw).ok()) else {
-            return false;
-        };
-        matches!(
-            code,
-            ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED | ERROR_INVALID_PARAMETER
-        )
+    fn replace_staged(
+        &mut self,
+        barrier: Option<&Self::Barrier>,
+        staged: &mut Self::Staged,
+        _source: &Path,
+        target: &Path,
+    ) -> io::Result<()> {
+        windows::replace_staged(staged, target, barrier.is_some())
     }
 
-    fn posix_rename(source_units: &[u16], target_units: &[u16]) -> io::Result<()> {
-        let source_path = OsString::from_wide(source_units);
-        let handle = fs::OpenOptions::new()
-            .access_mode(DELETE | SYNCHRONIZE)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(source_path)?;
-
-        let name_bytes = target_units
-            .len()
-            .checked_mul(size_of::<u16>())
-            .and_then(|bytes| u32::try_from(bytes).ok())
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        let header_size = offset_of!(FILE_RENAME_INFO, FileName);
-        let total_bytes = header_size
-            .checked_add(target_units.len().saturating_add(1) * size_of::<u16>())
-            .ok_or(io::ErrorKind::InvalidInput)?;
-        let total_len = u32::try_from(total_bytes).map_err(|_| io::ErrorKind::InvalidInput)?;
-        let mut storage = vec![0u64; total_bytes.div_ceil(size_of::<u64>())];
-        let base = storage.as_mut_ptr().cast::<u8>();
-
-        // SAFETY: `storage` is 8-byte aligned (matching `FILE_RENAME_INFO`), zeroed, and sized to
-        // hold the header plus `target_units` and a trailing NUL code unit.
-        unsafe {
-            let info = base.cast::<FILE_RENAME_INFO>();
-            (*info).Anonymous.Flags = RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS;
-            (*info).RootDirectory = std::ptr::null_mut();
-            (*info).FileNameLength = name_bytes;
-            let dest = base.add(header_size).cast::<u16>();
-            std::ptr::copy_nonoverlapping(target_units.as_ptr(), dest, target_units.len());
-            checked(SetFileInformationByHandle(
-                handle.as_raw_handle(),
-                FileRenameInfoEx,
-                base.cast(),
-                total_len,
-            ))
-        }
+    fn flush_after_rename(&mut self, staged: &mut Self::Staged) -> io::Result<()> {
+        staged.flush()
     }
 
-    fn move_file_ex(source_units: &[u16], target_units: &[u16]) -> io::Result<()> {
-        let mut src = Vec::with_capacity(source_units.len() + 1);
-        src.extend_from_slice(source_units);
-        src.push(0);
-        let mut dst = Vec::with_capacity(target_units.len() + 1);
-        dst.extend_from_slice(target_units);
-        dst.push(0);
-        // SAFETY: both buffers are NUL-terminated and live through the synchronous Win32 call.
-        checked(unsafe {
-            MoveFileExW(
-                src.as_ptr(),
-                dst.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-            )
-        })
-    }
-
-    /// Encodes `path` as a verbatim UTF-16 sequence (`\\?\...` or `\\?\UNC\...`) without trailing NUL.
-    fn verbatim_units(path: &Path) -> io::Result<Vec<u16>> {
-        let absolute = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            std::path::absolute(path)?
-        };
-        let units: Vec<u16> = absolute.as_os_str().encode_wide().collect();
-        if units.contains(&0) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        Ok(to_verbatim_utf16(&units))
-    }
-
-    /// Encodes a Windows path as NUL-terminated UTF-16, rejecting embedded NULs.
-    fn wide_nul(path: &Path) -> io::Result<Vec<u16>> {
-        let mut units = verbatim_units(path)?;
-        units.push(0);
-        Ok(units)
-    }
-
-    fn to_verbatim_utf16(units: &[u16]) -> Vec<u16> {
-        const BACKSLASH: u16 = b'\\' as u16;
-        const SLASH: u16 = b'/' as u16;
-        const QUESTION: u16 = b'?' as u16;
-        const DOT: u16 = b'.' as u16;
-        const COLON: u16 = b':' as u16;
-        let is_sep = |u: u16| u == BACKSLASH || u == SLASH;
-
-        match units {
-            [a, b, mark, c, ..]
-                if is_sep(*a)
-                    && is_sep(*b)
-                    && (*mark == QUESTION || *mark == DOT)
-                    && is_sep(*c) =>
-            {
-                units.to_vec()
-            }
-            [a, b, rest @ ..] if is_sep(*a) && is_sep(*b) => {
-                let mut out: Vec<u16> = r"\\?\UNC\".encode_utf16().collect();
-                append_normalized(&mut out, rest, 2);
-                out
-            }
-            [drive, COLON, sep, rest @ ..]
-                if u8::try_from(*drive).is_ok_and(|b| b.is_ascii_alphabetic()) && is_sep(*sep) =>
-            {
-                let mut out: Vec<u16> = r"\\?\".encode_utf16().collect();
-                out.extend([*drive, COLON, BACKSLASH]);
-                append_normalized(&mut out, rest, 0);
-                out
-            }
-            _ => units.to_vec(),
-        }
-    }
-
-    fn append_normalized(out: &mut Vec<u16>, rest: &[u16], fixed: usize) {
-        const BACKSLASH: u16 = b'\\' as u16;
-        const SLASH: u16 = b'/' as u16;
-        const DOT: u16 = b'.' as u16;
-        let mut segments: Vec<&[u16]> = Vec::new();
-        for segment in rest.split(|&u| u == BACKSLASH || u == SLASH) {
-            match segment {
-                [DOT, DOT] if segments.len() > fixed => {
-                    segments.pop();
-                }
-                [] | [DOT] | [DOT, DOT] => {}
-                _ => segments.push(segment),
-            }
-        }
-        for (index, segment) in segments.iter().enumerate() {
-            if index > 0 {
-                out.push(BACKSLASH);
-            }
-            out.extend_from_slice(segment);
-        }
-    }
-
-    /// Converts a failed Windows API call to its original system error.
-    fn checked(ok: i32) -> io::Result<()> {
-        (ok != 0).then_some(()).ok_or_else(io::Error::last_os_error)
+    fn flush_barrier(&mut self, barrier: Self::Barrier) -> io::Result<()> {
+        // On Windows File::sync_all calls FlushFileBuffers on the volume handle.
+        barrier.sync_all()
     }
 }
+
+#[cfg(all(unix, test))]
+pub(crate) fn native_replace_user_durable_file_with_hooks(
+    staged: fs::File,
+    source: &Path,
+    target: &Path,
+    hooks: &mut unix::ReplaceHooks<'_>,
+) -> io::Result<()> {
+    let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if source.parent() != Some(parent) || source == target {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let parent_dir = unix::open_barrier(parent)?;
+    let staged = unix::adopt_staged(staged)?;
+    unix::flush_staged(&staged)?;
+    unix::replace_staged_with_hooks(&parent_dir, &staged, source, target, hooks)?;
+    parent_dir.sync_all()
+}
+
+#[cfg(unix)]
+#[path = "durable_replace_unix.rs"]
+pub(crate) mod unix;
+
+#[cfg(windows)]
+#[path = "durable_replace_windows.rs"]
+mod windows;
 
 #[cfg(test)]
 #[path = "durable_replace_tests.rs"]

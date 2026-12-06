@@ -5,7 +5,7 @@
 
 mod codec;
 
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -318,15 +318,26 @@ fn write_durable(
     bytes: &[u8],
     hook: &mut dyn FnMut(HookStage) -> io::Result<()>,
 ) -> io::Result<()> {
+    write_durable_with_replace(final_path, bytes, hook, &mut |staged, src, dst| {
+        navo_fs::native_replace_user_durable_file(staged, src, dst)
+    })
+}
+
+fn write_durable_with_replace(
+    final_path: &Path,
+    bytes: &[u8],
+    hook: &mut dyn FnMut(HookStage) -> io::Result<()>,
+    replace: &mut dyn FnMut(fs::File, &Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let mut temp = TempGuard::create(final_path)?;
     write_all_with_hook(&mut temp.file, bytes, hook)?;
     if let Some(handle) = temp.file.as_ref() {
         handle.sync_all()?;
     }
-    let temp_path = temp.close_file();
     fire_post_sync(hook)?;
     fire_pre_replace(hook)?;
-    navo_fs::native_replace_user_durable(&temp_path, final_path)?;
+    let staged = temp.take_file()?;
+    replace(staged, &temp.path, final_path)?;
     temp.disarm();
     Ok(())
 }
@@ -378,7 +389,15 @@ fn fire_pre_replace(_hook: &mut dyn FnMut(()) -> io::Result<()>) -> io::Result<(
     Ok(())
 }
 
-/// RAII guard for a sibling temp file; cleans up the file on error or panic unless disarmed.
+/// RAII guard for a sibling temp file; cleans up on error or panic unless disarmed.
+///
+/// Never issues path-based `fs::remove_file` in `Drop`. Retains the live open creation handle
+/// through `Drop` cleanup and delegates to [`navo_fs::remove_staged_sibling_if_same`]: on Unix,
+/// cross-UID isolated `unlinkat` with live-handle `(dev, ino)` pinning removes the matching temp
+/// file; on Windows and other non-Unix platforms, conservatively retains the staged sibling so a
+/// substituted occupant or concurrently renamed live destination can never be deleted. Successful
+/// replaces move the staged file atomically onto the destination and call `disarm()`, releasing
+/// the handle immediately with zero leftover temp files.
 struct TempGuard {
     path: PathBuf,
     file: Option<fs::File>,
@@ -390,10 +409,7 @@ impl TempGuard {
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = target.with_file_name(format!(".{name}.tmp-{}-{seq}", std::process::id()));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        let file = navo_fs::create_staged_sibling(&path)?;
         Ok(Self {
             path,
             file: Some(file),
@@ -401,22 +417,29 @@ impl TempGuard {
         })
     }
 
-    fn close_file(&mut self) -> PathBuf {
-        self.file.take();
-        self.path.clone()
+    fn take_file(&mut self) -> io::Result<fs::File> {
+        // Duplicate the handle for replacement while retaining `self.file` open so file
+        // identity stays pinned if `replace` fails and `Drop` runs handle-bound cleanup.
+        self.file
+            .as_ref()
+            .ok_or_else(|| io::Error::other("temp file already closed"))?
+            .try_clone()
     }
 
     fn disarm(&mut self) {
         self.active = false;
+        self.file.take();
     }
 }
 
 impl Drop for TempGuard {
     fn drop(&mut self) {
-        self.file.take();
-        if self.active {
-            let _ = fs::remove_file(&self.path);
+        if self.active
+            && let Some(staged) = self.file.as_ref()
+        {
+            navo_fs::remove_staged_sibling_if_same(&self.path, staged);
         }
+        self.file.take();
     }
 }
 

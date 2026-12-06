@@ -60,15 +60,11 @@ fn write_with(
             navo_fs::native_replace_durable(&temporary, &pending)?;
         }
     }
-    let mut file = fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
+    let mut file = navo_fs::create_staged_sibling(&temporary)?;
     file.write_all(bytes.as_bytes())?;
     step(1)?;
     file.sync_all()?;
-    drop(file);
-    navo_fs::native_replace_durable(&temporary, &pending)?;
+    navo_fs::native_replace_durable_file(file, &temporary, &pending)?;
     fs::hard_link(&pending, &temporary)?;
     step(2)?;
     navo_fs::native_replace_durable(&temporary, &sibling(path, ".rebuilding"))?;

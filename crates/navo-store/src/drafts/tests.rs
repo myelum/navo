@@ -147,16 +147,37 @@ fn fault_mid_write_and_replace_failure_preserves_existing_draft() {
         let loaded = store.load(target).unwrap().expect("old draft intact");
         assert_eq!(loaded.content, original);
 
-        // No temp files left behind after the failed write.
+        // On Unix, Drop unlinks the verified staged sibling so no temp files remain; on Windows
+        // and other non-Unix platforms, staged siblings are conservatively retained while the
+        // existing draft remains untouched.
         let entries: Vec<_> = fs::read_dir(store.root())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
+        #[cfg(unix)]
         assert_eq!(
             entries.len(),
             1,
             "unexpected leftover files after {fail_stage:?}: {entries:?}"
         );
+        #[cfg(not(unix))]
+        {
+            let draft_name = draft_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            assert!(
+                entries.iter().any(|name| name == &draft_name),
+                "existing draft missing after {fail_stage:?}: {entries:?}"
+            );
+            assert!(
+                entries
+                    .iter()
+                    .all(|name| name == &draft_name || name.contains(".tmp-")),
+                "unexpected non-staged files after {fail_stage:?}: {entries:?}"
+            );
+        }
     }
 }
 
@@ -336,5 +357,369 @@ fn lexical_normalization_preserves_prefix_and_normalizes_drive_case() {
     assert_eq!(
         canonical_key(Path::new("/work/src/")),
         canonical_key(Path::new("/work/src"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_draft_save_preserves_foreign_source_occupant_on_substitution_and_restore_collision() {
+    use std::os::unix::fs::MetadataExt;
+
+    // 1. Substitution before replace in a protected 0700 drafts directory: TempGuard::drop must
+    // verify (dev, ino) and never delete the concurrent writer's file occupying the temp name.
+    let dir = tempdir().unwrap();
+    let store = DraftStore::new(dir.path().join("drafts"));
+    let target = Path::new("/workspace/project/notes.rs");
+    store.save(target, b"existing-durable-draft", None).unwrap();
+
+    let drafts_root = store.root().to_path_buf();
+    let mut substituted_path = PathBuf::new();
+    let mut substituted_ino = 0u64;
+    let mut swap_temp = |stage: WriteStage| {
+        if stage == WriteStage::BeforeReplace {
+            let temp = fs::read_dir(&drafts_root)?
+                .filter_map(|e| e.ok())
+                .find(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+                .map(|e| e.path())
+                .ok_or_else(|| io::Error::other("draft temp file missing"))?;
+            let concurrent = drafts_root.join(".concurrent-draft.tmp");
+            fs::write(&concurrent, b"concurrent-draft-occupant")?;
+            fs::rename(&concurrent, &temp)?;
+            substituted_ino = fs::symlink_metadata(&temp)?.ino();
+            substituted_path = temp;
+        }
+        Ok(())
+    };
+    let err = store
+        .save_with_hook(
+            target,
+            b"updated-draft",
+            None,
+            1_760_000_200,
+            &mut swap_temp,
+        )
+        .expect_err("substituted draft temp file must fail");
+    assert!(matches!(err, DraftError::Io(_)), "got {err:?}");
+    assert_eq!(
+        store.load(target).unwrap().expect("existing draft").content,
+        b"existing-durable-draft"
+    );
+    assert_eq!(
+        fs::read(&substituted_path).expect("substituted temp occupant must survive TempGuard Drop"),
+        b"concurrent-draft-occupant"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&substituted_path).unwrap().ino(),
+        substituted_ino
+    );
+
+    // 2. Restoration collision: replace moves our staged file into quarantine, a concurrent writer
+    // recreates the temp name, and replace returns a preservation error. TempGuard::drop must NOT
+    // delete the recreated occupant at the temp name.
+    let dir2 = tempdir().unwrap();
+    let final_path = dir2.path().join("sample.draft");
+    let quarantine_path = dir2.path().join("quarantined.draft");
+    let mut recreated_path = PathBuf::new();
+    let mut recreated_ino = 0u64;
+    let err2 = super::write_durable_with_replace(
+        &final_path,
+        b"draft-bytes",
+        &mut |_| Ok(()),
+        &mut |_staged, src, _dst| {
+            fs::rename(src, &quarantine_path)?;
+            fs::write(src, b"recreated-draft-occupant")?;
+            recreated_path = src.to_path_buf();
+            recreated_ino = fs::symlink_metadata(src)?.ino();
+            Err(io::Error::other("simulated restoration collision"))
+        },
+    )
+    .expect_err("restoration collision must fail");
+    assert!(err2.to_string().contains("restoration collision"));
+    assert_eq!(
+        fs::read(&recreated_path).expect("recreated draft occupant MUST survive TempGuard Drop"),
+        b"recreated-draft-occupant"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&recreated_path).unwrap().ino(),
+        recreated_ino
+    );
+    assert_eq!(
+        fs::read(&quarantine_path).expect("quarantined draft must survive"),
+        b"draft-bytes"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_draft_temp_guard_retains_live_handle_through_cleanup_and_disarm() {
+    use std::io::Write as _;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    // 1. Retained handle pins (dev, ino) across take_file() + Drop so unlinking and recreating
+    // the path cannot recycle the inode and Drop skips unlinking the replacement.
+    let dir = tempdir().unwrap();
+    let final_path = dir.path().join("sample.draft");
+    let mut guard = super::TempGuard::create(&final_path).expect("create draft temp guard");
+    guard
+        .file
+        .as_mut()
+        .expect("open draft temp")
+        .write_all(b"original-draft-staged")
+        .expect("write staged");
+    let path = guard.path.clone();
+    let cloned = guard.take_file().expect("take cloned handle");
+    drop(cloned);
+    let pinned = guard
+        .file
+        .as_ref()
+        .expect("Unix TempGuard must retain live handle after take_file");
+    let pinned_meta = pinned.metadata().expect("fstat pinned handle");
+    let (orig_dev, orig_ino) = (pinned_meta.dev(), pinned_meta.ino());
+
+    fs::remove_file(&path).expect("unlink original temp path");
+    fs::write(&path, b"recreated-draft-bytes").expect("recreate temp path");
+    let new_meta = fs::symlink_metadata(&path).expect("new occupant meta");
+    assert_ne!(
+        (new_meta.dev(), new_meta.ino()),
+        (orig_dev, orig_ino),
+        "retained open handle must prevent OS inode recycling before Drop cleanup"
+    );
+    drop(guard);
+    assert_eq!(
+        fs::read(&path).expect("replacement occupant must survive inode-mismatch Drop"),
+        b"recreated-draft-bytes"
+    );
+
+    // 2. Normal Drop in a 0700 parent removes the matching temp file.
+    let clean_guard = super::TempGuard::create(&final_path).expect("create clean guard");
+    let clean_path = clean_guard.path.clone();
+    assert!(clean_path.exists());
+    drop(clean_guard);
+    assert!(
+        !clean_path.exists(),
+        "matching draft temp file in 0700 parent must be unlinked on Drop"
+    );
+
+    // 3. Untrusted non-sticky 0777 parent skips unlink even when inode matches.
+    let shared = dir.path().join("shared-777");
+    fs::create_dir(&shared).expect("create shared");
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o777)).expect("chmod 0777");
+    let shared_target = shared.join("sample.draft");
+    let shared_guard = super::TempGuard::create(&shared_target).expect("create shared guard");
+    let shared_path = shared_guard.path.clone();
+    drop(shared_guard);
+    assert!(
+        shared_path.exists(),
+        "Drop must conservatively skip unlink in untrusted 0777 parent"
+    );
+
+    // 4. Disarm releases the retained handle without unlinking the file.
+    let mut disarmed = super::TempGuard::create(&final_path).expect("create disarmed guard");
+    let disarmed_path = disarmed.path.clone();
+    disarmed.disarm();
+    assert!(
+        disarmed.file.is_none(),
+        "disarm must drop the retained handle immediately"
+    );
+    drop(disarmed);
+    assert!(
+        disarmed_path.exists(),
+        "disarmed TempGuard must NOT unlink the staged file"
+    );
+}
+
+#[cfg(windows)]
+fn assert_windows_handle_still_open(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let err = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect_err("exclusive share_mode(0) open must fail while a staged handle is still live");
+    assert_eq!(
+        err.raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION),
+        "expected ERROR_SHARING_VIOLATION while staged handle is open, got: {err:?}"
+    );
+}
+
+#[cfg(windows)]
+fn assert_windows_no_open_handles(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let probe = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("exclusive share_mode(0) open must succeed once all staged handles are closed");
+    drop(probe);
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_draft_temp_guard_conservatively_retains_staged_and_preserves_substituted() {
+    use std::io::Write as _;
+
+    let dir = tempdir().unwrap();
+    let final_path = dir.path().join("sample.draft");
+
+    // 1. Normal Drop conservatively retains the staged draft temp file without issuing
+    // path-based deletion or `FileDispositionInfo`, and closes its handle cleanly.
+    let mut clean_guard = super::TempGuard::create(&final_path).expect("create clean guard");
+    clean_guard
+        .file
+        .as_mut()
+        .expect("open draft temp")
+        .write_all(b"clean-draft-staged")
+        .expect("write");
+    let clean_path = clean_guard.path.clone();
+    assert!(clean_guard.file.is_some());
+    assert_windows_handle_still_open(&clean_path);
+    drop(clean_guard);
+    assert_windows_no_open_handles(&clean_path);
+    assert_eq!(
+        fs::read(&clean_path).expect("staged draft temp must be conservatively retained"),
+        b"clean-draft-staged"
+    );
+    fs::remove_file(&clean_path).expect("clean up retained staged draft");
+
+    // 2. Substitution after take_file() leaves both replacement occupant and moved-aside staged
+    // draft intact on Drop, with no leaked open handle.
+    let mut guard = super::TempGuard::create(&final_path).expect("create sub guard");
+    guard
+        .file
+        .as_mut()
+        .expect("open draft temp")
+        .write_all(b"original-draft-staged")
+        .expect("write");
+    let path = guard.path.clone();
+    let cloned = guard.take_file().expect("take duplicated handle");
+    drop(cloned);
+    assert!(
+        guard.file.is_some(),
+        "Windows TempGuard must retain live handle after take_file"
+    );
+    assert_windows_handle_still_open(&path);
+
+    let moved_aside = dir.path().join(".draft-moved-aside.tmp");
+    fs::rename(&path, &moved_aside).expect("move staged path aside");
+    fs::write(&path, b"substituted-draft-occupant").expect("create replacement occupant");
+    assert_windows_handle_still_open(&moved_aside);
+    drop(guard);
+    assert_windows_no_open_handles(&moved_aside);
+    assert_eq!(
+        fs::read(&path).expect("substituted occupant must survive TempGuard Drop"),
+        b"substituted-draft-occupant"
+    );
+    assert_eq!(
+        fs::read(&moved_aside).expect("moved-aside staged draft must remain untouched"),
+        b"original-draft-staged"
+    );
+    fs::remove_file(&moved_aside).expect("clean up moved-aside staged draft");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_draft_temp_guard_disarm_and_post_rename_drop_preserve_target() {
+    use std::io::Write as _;
+
+    let dir = tempdir().unwrap();
+    let final_path = dir.path().join("sample.draft");
+    fs::write(&final_path, b"old-draft").expect("write initial draft");
+
+    // 1. Live replace succeeds via cloned handle while TempGuard retains the original handle;
+    // disarm() closes the retained handle immediately with zero stray temp files and zero
+    // dangling handle on `final_path`.
+    let mut guard = super::TempGuard::create(&final_path).expect("create guard");
+    guard
+        .file
+        .as_mut()
+        .expect("open draft temp")
+        .write_all(b"draft-live-bytes")
+        .expect("write staged");
+    let staged_path = guard.path.clone();
+    let cloned = guard.take_file().expect("take cloned handle");
+    navo_fs::native_replace_user_durable_file(cloned, &staged_path, &final_path)
+        .expect("replace must succeed while TempGuard retains creation handle");
+    assert_windows_handle_still_open(&final_path);
+    guard.disarm();
+    assert!(
+        guard.file.is_none(),
+        "disarm must release the retained handle immediately"
+    );
+    assert_windows_no_open_handles(&final_path);
+    drop(guard);
+    let entries: Vec<_> = fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["sample.draft".to_owned()]);
+    assert_eq!(
+        fs::read(&final_path).expect("read replaced draft"),
+        b"draft-live-bytes"
+    );
+    assert_windows_no_open_handles(&final_path);
+    fs::remove_file(&final_path).expect("clean up disarmed draft");
+
+    // 2. Post-rename Drop without disarm (simulated replace error after rename) must NOT
+    // delete the live renamed destination or leak its handle.
+    let final_path2 = dir.path().join("sample2.draft");
+    fs::write(&final_path2, b"old-draft-2").expect("write initial draft2");
+    let err = super::write_durable_with_replace(
+        &final_path2,
+        b"post-rename-draft-live",
+        &mut |_| Ok(()),
+        &mut |staged, src, dst| {
+            navo_fs::native_replace_user_durable_file(staged, src, dst)?;
+            assert_windows_handle_still_open(dst);
+            Err(io::Error::other("simulated post-rename error"))
+        },
+    )
+    .expect_err("simulated post-rename error must propagate");
+    assert!(err.to_string().contains("simulated post-rename error"));
+    assert_windows_no_open_handles(&final_path2);
+    assert_eq!(
+        fs::read(&final_path2).expect("live renamed draft must survive post-rename TempGuard Drop"),
+        b"post-rename-draft-live"
+    );
+    fs::remove_file(&final_path2).expect("clean up post-rename draft");
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_draft_write_durable_error_preserves_substituted_temp_occupant() {
+    let dir = tempdir().expect("tempdir");
+    let final_path = dir.path().join("sample.draft");
+    let moved_aside = dir.path().join("moved-aside.draft");
+    let mut substituted_path = PathBuf::new();
+
+    let err = super::write_durable_with_replace(
+        &final_path,
+        b"draft-bytes",
+        &mut |_| Ok(()),
+        &mut |staged, src, _dst| {
+            drop(staged);
+            fs::rename(src, &moved_aside)?;
+            fs::write(src, b"recreated-draft-occupant")?;
+            assert_windows_handle_still_open(&moved_aside);
+            substituted_path = src.to_path_buf();
+            Err(io::Error::other("simulated windows replace failure"))
+        },
+    )
+    .expect_err("simulated failure must propagate");
+    assert!(
+        err.to_string()
+            .contains("simulated windows replace failure")
+    );
+    assert_windows_no_open_handles(&moved_aside);
+    assert_eq!(
+        fs::read(&substituted_path).expect("substituted temp occupant must survive TempGuard Drop"),
+        b"recreated-draft-occupant"
+    );
+    assert_eq!(
+        fs::read(&moved_aside).expect("moved-aside staged file must survive"),
+        b"draft-bytes"
     );
 }

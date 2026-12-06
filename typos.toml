@@ -36,3 +36,6 @@ ba = "ba"
 
 [type.rust.extend-identifiers]
 ALPH = "ALPH"
+# POSIX `O_WRONLY` and `S_IWOTH` flag names exposed by `rustix::fs`.
+WRONLY = "WRONLY"
+WOTH = "WOTH"

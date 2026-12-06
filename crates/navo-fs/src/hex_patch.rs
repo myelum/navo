@@ -2,7 +2,7 @@
 //! Never reads the whole target file into memory: reads are windowed and saves stream in fixed chunks.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -424,7 +424,13 @@ pub fn save_patched_file(
     expected: &HexFileStamp,
     patches: &BTreeMap<u64, u8>,
 ) -> Result<HexFileStamp, HexSaveError> {
-    save_patched_inner(target, expected, patches, &mut |_| Ok(()))
+    save_patched_inner(
+        target,
+        expected,
+        patches,
+        &mut |_| Ok(()),
+        &mut |staged, src, dst| crate::native_replace_user_durable_file(staged, src, dst),
+    )
 }
 
 #[cfg(test)]
@@ -434,7 +440,32 @@ pub(crate) fn save_patched_file_with_hook(
     patches: &BTreeMap<u64, u8>,
     hook: FaultHook<'_>,
 ) -> Result<HexFileStamp, HexSaveError> {
-    save_patched_inner(target, expected, patches, hook)
+    save_patched_inner(target, expected, patches, hook, &mut |staged, src, dst| {
+        crate::native_replace_user_durable_file(staged, src, dst)
+    })
+}
+
+#[cfg(all(unix, test))]
+pub(crate) fn save_patched_file_with_replace_hooks(
+    target: &Path,
+    expected: &HexFileStamp,
+    patches: &BTreeMap<u64, u8>,
+    replace_hooks: &mut crate::durable_replace::unix::ReplaceHooks<'_>,
+) -> Result<HexFileStamp, HexSaveError> {
+    save_patched_inner(
+        target,
+        expected,
+        patches,
+        &mut |_| Ok(()),
+        &mut |staged, src, dst| {
+            crate::durable_replace::native_replace_user_durable_file_with_hooks(
+                staged,
+                src,
+                dst,
+                replace_hooks,
+            )
+        },
+    )
 }
 
 fn save_patched_inner(
@@ -442,6 +473,7 @@ fn save_patched_inner(
     expected: &HexFileStamp,
     patches: &BTreeMap<u64, u8>,
     hook: FaultHook<'_>,
+    replace: &mut dyn FnMut(File, &Path, &Path) -> io::Result<()>,
 ) -> Result<HexFileStamp, HexSaveError> {
     ensure_regular_non_symlink(target)?;
     let mut source = File::open(target)?;
@@ -458,7 +490,7 @@ fn save_patched_inner(
     if copied != current.len {
         return Err(HexSaveError::FileChangedOnDisk);
     }
-    temp.sync_and_close()?;
+    temp.sync()?;
 
     // Re-check right before replace so an external edit during streaming cannot be clobbered.
     let rechecked = HexFileStamp::from_path(target)?;
@@ -466,7 +498,8 @@ fn save_patched_inner(
         return Err(HexSaveError::FileChangedOnDisk);
     }
     fire_before_replace(hook)?;
-    crate::native_replace_user_durable(&temp.path, target)?;
+    let staged = temp.take_file()?;
+    replace(staged, &temp.path, target)?;
     temp.disarm();
     Ok(HexFileStamp::from_path(target)?)
 }
@@ -559,7 +592,15 @@ fn fire_before_replace(_hook: FaultHook<'_>) -> io::Result<()> {
     Ok(())
 }
 
-/// RAII guard for a create-new sibling temp file; unlinks it on error or panic unless disarmed.
+/// RAII guard for a create-new sibling temp file; cleans up on error or panic unless disarmed.
+///
+/// Never issues path-based `fs::remove_file` in `Drop`. Retains the live open creation handle
+/// through `Drop` cleanup and delegates to [`crate::remove_staged_sibling_if_same`]: on Unix,
+/// cross-UID isolated `unlinkat` with live-handle `(dev, ino)` pinning removes the matching temp
+/// file; on Windows and other non-Unix platforms, conservatively retains the staged sibling so a
+/// substituted occupant or concurrently renamed live destination can never be deleted. Successful
+/// replaces move the staged file atomically onto the destination and call `disarm()`, releasing
+/// the handle immediately with zero leftover temp files.
 struct TempFileGuard {
     path: PathBuf,
     file: Option<File>,
@@ -573,14 +614,8 @@ impl TempFileGuard {
             let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
             // Fixed-length sibling name stays well under 255-byte component limits.
             let path = target.with_file_name(format!(".navo-hex-{pid}-{seq}.tmp"));
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(file) => {
-                    return Ok(Self {
-                        path,
-                        file: Some(file),
-                        active: true,
-                    });
-                }
+            match crate::create_staged_sibling(&path) {
+                Ok(file) => return Ok(Self::from_file(path, file)),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
@@ -591,6 +626,14 @@ impl TempFileGuard {
         ))
     }
 
+    fn from_file(path: PathBuf, file: File) -> Self {
+        Self {
+            path,
+            file: Some(file),
+            active: true,
+        }
+    }
+
     fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
         let Some(file) = self.file.as_mut() else {
             return Err(io::Error::other("temp file already closed"));
@@ -598,24 +641,36 @@ impl TempFileGuard {
         file.write_all(bytes)
     }
 
-    fn sync_and_close(&mut self) -> io::Result<()> {
-        if let Some(file) = self.file.take() {
+    fn sync(&self) -> io::Result<()> {
+        if let Some(file) = self.file.as_ref() {
             file.sync_all()?;
         }
         Ok(())
     }
 
+    fn take_file(&mut self) -> io::Result<File> {
+        // Duplicate the handle for replacement while retaining `self.file` open so file
+        // identity stays pinned if `replace` fails and `Drop` runs handle-bound cleanup.
+        self.file
+            .as_ref()
+            .ok_or_else(|| io::Error::other("temp file already closed"))?
+            .try_clone()
+    }
+
     fn disarm(&mut self) {
         self.active = false;
+        self.file.take();
     }
 }
 
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
-        self.file.take();
-        if self.active {
-            let _ = fs::remove_file(&self.path);
+        if self.active
+            && let Some(staged) = self.file.as_ref()
+        {
+            crate::remove_staged_sibling_if_same(&self.path, staged);
         }
+        self.file.take();
     }
 }
 
