@@ -370,7 +370,8 @@ fn create_test_fifo(path: &Path, mode: u32) {
 #[test]
 fn unix_durable_replace_rejects_fifo_without_blocking() {
     use std::os::unix::fs::MetadataExt;
-    use std::time::Instant;
+    use std::sync::mpsc;
+    use std::time::Duration;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let target = dir.path().join("target.bin");
@@ -380,16 +381,21 @@ fn unix_durable_replace_rejects_fifo_without_blocking() {
     for (name, mode) in [(".staged-rw.fifo", 0o600), (".staged-wo.fifo", 0o200)] {
         let fifo = dir.path().join(name);
         create_test_fifo(&fifo, mode);
-        let start = Instant::now();
-        let err = native_replace_durable(&fifo, &target)
-            .expect_err("FIFO source must be rejected without blocking");
-        assert!(
-            start.elapsed().as_secs() < 2,
-            "FIFO ({mode:#o}) rejection took too long: {:?}",
-            start.elapsed()
-        );
+        let (tx, rx) = mpsc::channel();
+        let fifo_arg = fifo.clone();
+        let target_arg = target.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = tx.send(native_replace_durable(&fifo_arg, &target_arg));
+        });
+        let result = rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| panic!("FIFO ({mode:#o}) replace blocked past 2s timeout"));
+        worker.join().expect("FIFO worker thread must not panic");
+        let err = result.expect_err("FIFO source must be rejected without blocking");
         if mode == 0o600 {
             assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        } else {
+            assert_ne!(err.kind(), io::ErrorKind::NotFound);
         }
         assert_eq!(fs::read(&target).expect("target intact"), b"old");
         assert_eq!(
@@ -397,6 +403,25 @@ fn unix_durable_replace_rejects_fifo_without_blocking() {
             old_target_ino
         );
     }
+}
+
+#[cfg(unix)]
+fn extract_preserved_path(err: &io::Error) -> PathBuf {
+    let msg = err.to_string();
+    let (_, path) = msg
+        .rsplit_once("preserved at ")
+        .unwrap_or_else(|| panic!("expected preserved path in error: {msg}"));
+    PathBuf::from(path)
+}
+
+#[cfg(unix)]
+fn list_stage_dirs(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .expect("read dir")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".navo-stage-"))
+        .map(|e| e.path())
+        .collect()
 }
 
 #[cfg(unix)]
@@ -421,10 +446,13 @@ fn unix_quarantine_detects_mid_protocol_substitution_without_touching_target() {
     let staged = unix::adopt_staged(file).expect("adopt staged");
 
     // Pre-check sees the genuine `source`; swap happens right before the quarantine move.
-    let err = unix::replace_staged_with_hook(&parent_dir, &staged, &source, &target, &mut || {
-        fs::rename(&attacker, &source)
-    })
-    .expect_err("mid-protocol substitution must fail inside quarantine dir");
+    let mut swap = || fs::rename(&attacker, &source);
+    let mut hooks = unix::ReplaceHooks {
+        before_quarantine_move: Some(&mut swap),
+        ..unix::ReplaceHooks::default()
+    };
+    let err = unix::replace_staged_with_hooks(&parent_dir, &staged, &source, &target, &mut hooks)
+        .expect_err("mid-protocol substitution must fail inside quarantine dir");
     assert!(err.to_string().contains("substituted"));
     assert_eq!(
         fs::read(&target).expect("original target survives mid-protocol substitution"),
@@ -438,12 +466,463 @@ fn unix_quarantine_detects_mid_protocol_substitution_without_touching_target() {
         fs::read(&source).expect("foreign entry restored without clobbering"),
         b"attacker-swapped-mid-race"
     );
-    let stage_dirs: Vec<_> = fs::read_dir(dir.path())
-        .expect("read dir")
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().starts_with(".navo-stage-"))
-        .collect();
+    let stage_dirs = list_stage_dirs(dir.path());
     assert!(stage_dirs.is_empty(), "staging dir leaked: {stage_dirs:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_quarantine_preserves_substituted_file_and_dir_when_restore_collides() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+
+    for is_dir in [false, true] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("target.bin");
+        let source = dir.path().join(".staged.tmp");
+        let attacker = dir.path().join(".attacker.tmp");
+        fs::write(&target, b"old").expect("write target");
+        let old_target_ino = fs::symlink_metadata(&target).expect("target meta").ino();
+
+        let mut file = create_staged_sibling(&source).expect("create staged");
+        file.write_all(b"trusted").expect("write staged");
+        file.sync_all().expect("sync staged");
+        if is_dir {
+            fs::create_dir(&attacker).expect("create attacker dir");
+            fs::write(attacker.join("child.txt"), b"keep-me").expect("write attacker child");
+        } else {
+            fs::write(&attacker, b"attacker-file-bytes").expect("write attacker");
+        }
+
+        let parent_dir = unix::open_barrier(dir.path()).expect("open parent");
+        let staged = unix::adopt_staged(file).expect("adopt staged");
+
+        let mut swap = || {
+            fs::remove_file(&source)?;
+            fs::rename(&attacker, &source)
+        };
+        let mut recreate = |_stage_path: &Path| fs::write(&source, b"new-occupant");
+        let mut hooks = unix::ReplaceHooks {
+            before_quarantine_move: Some(&mut swap),
+            after_quarantine_move: Some(&mut recreate),
+            ..unix::ReplaceHooks::default()
+        };
+        let err =
+            unix::replace_staged_with_hooks(&parent_dir, &staged, &source, &target, &mut hooks)
+                .expect_err("substituted collision must fail and preserve quarantined entry");
+        assert!(err.to_string().contains("substituted"), "err: {err}");
+        assert_eq!(fs::read(&target).expect("target intact"), b"old");
+        assert_eq!(
+            fs::symlink_metadata(&target).expect("target meta").ino(),
+            old_target_ino
+        );
+        assert_eq!(
+            fs::read(&source).expect("new occupant intact"),
+            b"new-occupant"
+        );
+
+        let preserved = extract_preserved_path(&err);
+        if is_dir {
+            assert_eq!(
+                fs::read(preserved.join("child.txt")).expect("preserved dir child intact"),
+                b"keep-me"
+            );
+        } else {
+            assert_eq!(
+                fs::read(&preserved).expect("preserved quarantined file intact"),
+                b"attacker-file-bytes"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_target_rename_failure_preserves_genuine_staged_file_when_restore_collides() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target_dir = dir.path().join("target-is-dir");
+    let source = dir.path().join(".staged.tmp");
+    fs::create_dir(&target_dir).expect("create target dir");
+
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"genuine-staged-payload")
+        .expect("write staged");
+    file.sync_all().expect("sync staged");
+
+    let parent_dir = unix::open_barrier(dir.path()).expect("open parent");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    let mut recreate = |_stage_path: &Path| fs::write(&source, b"concurrent-new-source");
+    let mut hooks = unix::ReplaceHooks {
+        after_quarantine_move: Some(&mut recreate),
+        ..unix::ReplaceHooks::default()
+    };
+    let err =
+        unix::replace_staged_with_hooks(&parent_dir, &staged, &source, &target_dir, &mut hooks)
+            .expect_err("target dir replace with restore collision must preserve genuine staged");
+    assert!(target_dir.is_dir(), "target directory must remain intact");
+    assert_eq!(
+        fs::read(&source).expect("concurrent occupant must not be clobbered"),
+        b"concurrent-new-source"
+    );
+    let preserved = extract_preserved_path(&err);
+    assert_eq!(
+        fs::read(&preserved).expect("genuine staged file must survive restore collision"),
+        b"genuine-staged-payload"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_restore_via_linkat_never_unlinks_quarantined_entry_on_collision() {
+    use std::ffi::OsStr;
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let stage = dir.path().join(".stage");
+    fs::create_dir(&stage).expect("create stage");
+    let quarantined = stage.join(unix::STAGED_ENTRY);
+    let source = dir.path().join(".staged.tmp");
+    fs::write(&quarantined, b"quarantined-bytes").expect("write quarantined");
+    fs::write(&source, b"existing-source").expect("write existing source");
+    let quarantined_ino = fs::symlink_metadata(&quarantined).expect("meta").ino();
+
+    let parent_fd = unix::open_barrier(dir.path()).expect("open parent");
+    let stage_fd = unix::open_barrier(&stage).expect("open stage");
+
+    let err = unix::restore_entry_via_linkat(&stage_fd, &parent_fd, OsStr::new(".staged.tmp"))
+        .expect_err("linkat collision must fail");
+    assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        fs::read(&quarantined).expect("quarantined file must NOT be unlinked on linkat error"),
+        b"quarantined-bytes"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&quarantined).expect("meta").ino(),
+        quarantined_ino
+    );
+    assert_eq!(
+        fs::read(&source).expect("existing source intact"),
+        b"existing-source"
+    );
+
+    fs::remove_file(&source).expect("clear collision");
+    unix::restore_entry_via_linkat(&stage_fd, &parent_fd, OsStr::new(".staged.tmp"))
+        .expect("linkat restore succeeds when source name is free");
+    assert!(
+        !quarantined.exists(),
+        "staged entry unlinked only after linkat succeeded"
+    );
+    assert_eq!(
+        fs::read(&source).expect("restored bytes"),
+        b"quarantined-bytes"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&source).expect("meta").ino(),
+        quarantined_ino
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_durable_replace_handles_hard_linked_source_and_target_same_inode() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let source = dir.path().join(".staged-link.tmp");
+    fs::write(&target, b"shared-inode-bytes").expect("write target");
+    fs::hard_link(&target, &source).expect("hard link source to target");
+    let shared_ino = fs::symlink_metadata(&target).expect("target meta").ino();
+
+    native_replace_durable(&source, &target)
+        .expect("same-inode hard-linked source and target must succeed without leaking stage dir");
+    assert_eq!(
+        fs::read(&target).expect("target intact"),
+        b"shared-inode-bytes"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&target).expect("target meta").ino(),
+        shared_ino
+    );
+    assert!(!source.exists(), "duplicate staged link must be removed");
+    assert!(
+        list_stage_dirs(dir.path()).is_empty(),
+        "staging dir must not leak"
+    );
+
+    // Also verify handle-retaining entry point with hard-linked source and target.
+    fs::hard_link(&target, &source).expect("re-link source to target");
+    let open_source = fs::File::open(&source).expect("open hard-linked source");
+    native_replace_durable_file(open_source, &source, &target)
+        .expect("handle-retaining same-inode replace must succeed");
+    assert_eq!(
+        fs::read(&target).expect("target intact"),
+        b"shared-inode-bytes"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&target).expect("target meta").ino(),
+        shared_ino
+    );
+    assert!(!source.exists());
+    assert!(list_stage_dirs(dir.path()).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_stage_dir_cleanup_after_replace_verifies_identity_and_skips_foreign_dir() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let target = dir.path().join("target.bin");
+    let source = dir.path().join(".staged.tmp");
+    let moved_stage = dir.path().join("moved-stage");
+    fs::write(&target, b"old").expect("write target");
+
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"new-payload").expect("write staged");
+    file.sync_all().expect("sync staged");
+    let staged_ino = fs::symlink_metadata(&source).expect("source meta").ino();
+
+    let parent_dir = unix::open_barrier(dir.path()).expect("open parent");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    let mut foreign_path = PathBuf::new();
+    let mut foreign_ino = 0u64;
+    let mut hijack_stage_name = |stage_path: &Path| {
+        fs::rename(stage_path, &moved_stage)?;
+        fs::create_dir(stage_path)?;
+        foreign_path = stage_path.to_path_buf();
+        foreign_ino = fs::symlink_metadata(stage_path)?.ino();
+        Ok(())
+    };
+    let mut hooks = unix::ReplaceHooks {
+        after_target_replace: Some(&mut hijack_stage_name),
+        ..unix::ReplaceHooks::default()
+    };
+    unix::replace_staged_with_hooks(&parent_dir, &staged, &source, &target, &mut hooks)
+        .expect("moved/replaced stage dir after target landing must not fail replacement");
+    assert_eq!(fs::read(&target).expect("target replaced"), b"new-payload");
+    assert_eq!(
+        fs::symlink_metadata(&target).expect("target meta").ino(),
+        staged_ino
+    );
+    assert_eq!(
+        fs::symlink_metadata(&foreign_path)
+            .expect("foreign directory occupying stage name must NEVER be removed")
+            .ino(),
+        foreign_ino
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_stage_dir_drop_after_error_verifies_identity_and_skips_foreign_dir() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+
+    let drop_dir = tempfile::tempdir().expect("tempdir");
+    let target_dir = drop_dir.path().join("target-is-dir");
+    let drop_source = drop_dir.path().join(".staged.tmp");
+    let moved_drop_stage = drop_dir.path().join("moved-drop-stage");
+    fs::create_dir(&target_dir).expect("create target dir");
+    let mut drop_file = create_staged_sibling(&drop_source).expect("create staged");
+    drop_file.write_all(b"keep-source").expect("write staged");
+    drop_file.sync_all().expect("sync staged");
+    let drop_parent = unix::open_barrier(drop_dir.path()).expect("open parent");
+    let drop_staged = unix::adopt_staged(drop_file).expect("adopt staged");
+
+    let mut drop_foreign_path = PathBuf::new();
+    let mut drop_foreign_ino = 0u64;
+    let mut hijack_before_error = |stage_path: &Path| {
+        fs::rename(stage_path, &moved_drop_stage)?;
+        fs::create_dir(stage_path)?;
+        drop_foreign_path = stage_path.to_path_buf();
+        drop_foreign_ino = fs::symlink_metadata(stage_path)?.ino();
+        Ok(())
+    };
+    let mut drop_hooks = unix::ReplaceHooks {
+        after_quarantine_move: Some(&mut hijack_before_error),
+        ..unix::ReplaceHooks::default()
+    };
+    let err = unix::replace_staged_with_hooks(
+        &drop_parent,
+        &drop_staged,
+        &drop_source,
+        &target_dir,
+        &mut drop_hooks,
+    )
+    .expect_err("target dir replace must fail");
+    assert_ne!(err.kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        fs::read(&drop_source).expect("source restored"),
+        b"keep-source"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&drop_foreign_path)
+            .expect("Drop must NEVER delete a foreign directory occupying stage name")
+            .ino(),
+        drop_foreign_ino
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn posix_acl_xattr_with_extra_user(uid: u32, mask_perm: u16) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(4 + 5 * 8);
+    buf.extend_from_slice(&2u32.to_le_bytes());
+    for (tag, perm, id) in [
+        (0x01u16, 7u16, u32::MAX),      // ACL_USER_OBJ: rwx
+        (0x02u16, 7u16, uid),           // ACL_USER: rwx
+        (0x04u16, 0u16, u32::MAX),      // ACL_GROUP_OBJ: ---
+        (0x10u16, mask_perm, u32::MAX), // ACL_MASK
+        (0x20u16, 0u16, u32::MAX),      // ACL_OTHER: ---
+    ] {
+        buf.extend_from_slice(&tag.to_le_bytes());
+        buf.extend_from_slice(&perm.to_le_bytes());
+        buf.extend_from_slice(&id.to_le_bytes());
+    }
+    buf
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_exclusive_stage_dir_rejects_extended_and_inherited_posix_acls() {
+    use rustix::fs::{XattrFlags, fsetxattr};
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let parent_dev = i128::from(fs::symlink_metadata(dir.path()).expect("parent meta").dev());
+
+    // 1. Direct verification: a 0700 directory carrying `system.posix_acl_access` fails closed.
+    let acl_dir = dir.path().join("mode-700-with-acl");
+    fs::create_dir(&acl_dir).expect("create acl dir");
+    fs::set_permissions(&acl_dir, fs::Permissions::from_mode(0o700)).expect("chmod 0700");
+    let acl_fd = unix::open_barrier(&acl_dir).expect("open acl dir");
+    let access_acl = posix_acl_xattr_with_extra_user(65_534, 0);
+    fsetxattr(
+        &acl_fd,
+        "system.posix_acl_access",
+        &access_acl,
+        XattrFlags::empty(),
+    )
+    .expect("attach POSIX access ACL");
+    assert_eq!(
+        fs::symlink_metadata(&acl_dir).expect("meta").mode() & 0o777,
+        0o700,
+        "mode bits remain 0700 while extended ACL is attached"
+    );
+    let err = unix::verify_exclusive_stage_dir(&acl_fd, parent_dev)
+        .expect_err("0700 dir with POSIX ACL must fail closed");
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+
+    // 2. End-to-end inheritance: parent carries a permissive default ACL; staging dir inherits
+    // it at mkdirat time and replace fails closed before touching target or running hooks.
+    let inherited_parent = dir.path().join("inherited-parent");
+    fs::create_dir(&inherited_parent).expect("create inherited parent");
+    let parent_fd = unix::open_barrier(&inherited_parent).expect("open parent");
+    let default_acl = posix_acl_xattr_with_extra_user(65_534, 7);
+    fsetxattr(
+        &parent_fd,
+        "system.posix_acl_default",
+        &default_acl,
+        XattrFlags::empty(),
+    )
+    .expect("attach POSIX default ACL");
+
+    let target = inherited_parent.join("target.bin");
+    let source = inherited_parent.join(".staged.tmp");
+    fs::write(&target, b"old").expect("write target");
+    let old_target_ino = fs::symlink_metadata(&target).expect("target meta").ino();
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"new").expect("write staged");
+    file.sync_all().expect("sync staged");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+
+    let mut hook_ran = false;
+    let mut before_move = || {
+        hook_ran = true;
+        Ok(())
+    };
+    let mut hooks = unix::ReplaceHooks {
+        before_quarantine_move: Some(&mut before_move),
+        ..unix::ReplaceHooks::default()
+    };
+    let err = unix::replace_staged_with_hooks(&parent_fd, &staged, &source, &target, &mut hooks)
+        .expect_err("inherited ACL on staging dir must fail closed");
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(
+        !hook_ran,
+        "must reject ACL before moving source or touching target"
+    );
+    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+    assert_eq!(
+        fs::symlink_metadata(&target).expect("meta").ino(),
+        old_target_ino
+    );
+    assert_eq!(fs::read(&source).expect("source intact"), b"new");
+    assert!(
+        list_stage_dirs(&inherited_parent).is_empty(),
+        "rejected staging dir must be cleaned up"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_exclusive_stage_dir_rejects_inherited_permissive_acl() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    use std::process::Command;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let inherited_parent = dir.path().join("inherited-parent");
+    fs::create_dir(&inherited_parent).expect("create parent");
+
+    let status = Command::new("/bin/chmod")
+        .args([
+            "+a",
+            "everyone allow list,search,add_file,delete_child,directory_inherit",
+        ])
+        .arg(&inherited_parent)
+        .status()
+        .expect("spawn chmod +a");
+    assert!(status.success(), "chmod +a failed: {status}");
+
+    let target = inherited_parent.join("target.bin");
+    let source = inherited_parent.join(".staged.tmp");
+    fs::write(&target, b"old").expect("write target");
+    let old_target_ino = fs::symlink_metadata(&target).expect("target meta").ino();
+    let mut file = create_staged_sibling(&source).expect("create staged");
+    file.write_all(b"new").expect("write staged");
+    file.sync_all().expect("sync staged");
+
+    let parent_fd = unix::open_barrier(&inherited_parent).expect("open parent");
+    let staged = unix::adopt_staged(file).expect("adopt staged");
+    let mut hook_ran = false;
+    let mut before_move = || {
+        hook_ran = true;
+        Ok(())
+    };
+    let mut hooks = unix::ReplaceHooks {
+        before_quarantine_move: Some(&mut before_move),
+        ..unix::ReplaceHooks::default()
+    };
+    let err = unix::replace_staged_with_hooks(&parent_fd, &staged, &source, &target, &mut hooks)
+        .expect_err("inherited macOS ACL must fail closed");
+    assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+    assert!(
+        !hook_ran,
+        "must fail before quarantine move or target touch"
+    );
+    assert_eq!(fs::read(&target).expect("target intact"), b"old");
+    assert_eq!(
+        fs::symlink_metadata(&target).expect("meta").ino(),
+        old_target_ino
+    );
+    assert!(list_stage_dirs(&inherited_parent).is_empty());
 }
 
 #[cfg(unix)]
