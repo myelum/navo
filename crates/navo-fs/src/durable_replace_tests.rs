@@ -1751,6 +1751,35 @@ fn windows_user_durable_replace_rejects_directory_source() {
 }
 
 #[cfg(windows)]
+fn assert_windows_handle_still_open(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let err = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect_err("exclusive share_mode(0) open must fail while a staged handle is still live");
+    assert_eq!(
+        err.raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION),
+        "expected ERROR_SHARING_VIOLATION while staged handle is open, got: {err:?}"
+    );
+}
+
+#[cfg(windows)]
+fn assert_windows_no_open_handles(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let probe = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("exclusive share_mode(0) open must succeed once all staged handles are closed");
+    drop(probe);
+}
+
+#[cfg(windows)]
 #[test]
 fn windows_remove_staged_sibling_if_same_conservatively_retains_staged_substituted_and_renamed() {
     use std::io::Write;
@@ -1763,12 +1792,14 @@ fn windows_remove_staged_sibling_if_same_conservatively_retains_staged_substitut
     let mut staged = create_staged_sibling(&matching).expect("create matching staged");
     staged.write_all(b"matching-bytes").expect("write matching");
     remove_staged_sibling_if_same(&matching, &staged);
+    assert_windows_handle_still_open(&matching);
     drop(staged);
+    assert_windows_no_open_handles(&matching);
     assert_eq!(
         fs::read(&matching).expect("matching staged sibling must be conservatively retained"),
         b"matching-bytes"
     );
-    fs::remove_file(&matching).expect("no leaked handle remains on retained staged sibling");
+    fs::remove_file(&matching).expect("clean up retained staged sibling");
 
     // 2. Substituted path: moving the staged file aside and creating a brand-new file at the
     // original pathname leaves both files untouched.
@@ -1778,10 +1809,13 @@ fn windows_remove_staged_sibling_if_same_conservatively_retains_staged_substitut
     sub_staged
         .write_all(b"original-staged")
         .expect("write staged");
+    assert_windows_handle_still_open(&sub_path);
     fs::rename(&sub_path, &moved_aside).expect("move staged file aside while handle stays open");
     fs::write(&sub_path, b"substituted-occupant").expect("create replacement at original path");
     remove_staged_sibling_if_same(&sub_path, &sub_staged);
+    assert_windows_handle_still_open(&moved_aside);
     drop(sub_staged);
+    assert_windows_no_open_handles(&moved_aside);
     assert_eq!(
         fs::read(&sub_path).expect("substituted occupant must survive cleanup"),
         b"substituted-occupant"
@@ -1804,15 +1838,25 @@ fn windows_remove_staged_sibling_if_same_conservatively_retains_staged_substitut
     native_replace_user_durable_file(cloned, &live_src, &live_dst)
         .expect("replace succeeds while caller retains original handle");
     remove_staged_sibling_if_same(&live_src, &live_staged);
+    assert_windows_handle_still_open(&live_dst);
     drop(live_staged);
+    assert_windows_no_open_handles(&live_dst);
     assert!(!live_src.exists());
     assert_eq!(
         fs::read(&live_dst).expect("live destination must survive post-rename cleanup"),
         b"post-rename-live-bytes"
     );
-    fs::remove_file(&live_dst).expect("no dangling handle remains on live destination");
+    fs::remove_file(&live_dst).expect("clean up live destination");
+}
 
-    // 4. Hard-linked staged sibling and handles lacking `DELETE` access both survive untouched.
+#[cfg(windows)]
+#[test]
+fn windows_remove_staged_sibling_if_same_retains_hard_linked_and_no_delete_right() {
+    use std::io::Write;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // Hard-linked staged sibling and handles lacking `DELETE` access both survive untouched.
     let linked_src = dir.path().join(".hard-linked.tmp");
     let linked_alias = dir.path().join("linked-alias.bin");
     let mut linked_staged = create_staged_sibling(&linked_src).expect("create linked staged");
@@ -1821,7 +1865,9 @@ fn windows_remove_staged_sibling_if_same_conservatively_retains_staged_substitut
         .expect("write linked staged");
     fs::hard_link(&linked_src, &linked_alias).expect("create hard link");
     remove_staged_sibling_if_same(&linked_src, &linked_staged);
+    assert_windows_handle_still_open(&linked_src);
     drop(linked_staged);
+    assert_windows_no_open_handles(&linked_src);
     assert_eq!(
         fs::read(&linked_src).expect("original staged link must survive"),
         b"hard-linked-payload"
@@ -1835,7 +1881,9 @@ fn windows_remove_staged_sibling_if_same_conservatively_retains_staged_substitut
     fs::write(&readonly_path, b"retain-without-delete-right").expect("write readonly file");
     let readonly_handle = fs::File::open(&readonly_path).expect("open without DELETE access");
     remove_staged_sibling_if_same(&readonly_path, &readonly_handle);
+    assert_windows_handle_still_open(&readonly_path);
     drop(readonly_handle);
+    assert_windows_no_open_handles(&readonly_path);
     assert_eq!(
         fs::read(&readonly_path).expect("file must be retained when handle lacks DELETE access"),
         b"retain-without-delete-right"

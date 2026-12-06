@@ -529,6 +529,35 @@ fn unix_draft_temp_guard_retains_live_handle_through_cleanup_and_disarm() {
 }
 
 #[cfg(windows)]
+fn assert_windows_handle_still_open(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let err = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect_err("exclusive share_mode(0) open must fail while a staged handle is still live");
+    assert_eq!(
+        err.raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION),
+        "expected ERROR_SHARING_VIOLATION while staged handle is open, got: {err:?}"
+    );
+}
+
+#[cfg(windows)]
+fn assert_windows_no_open_handles(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let probe = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("exclusive share_mode(0) open must succeed once all staged handles are closed");
+    drop(probe);
+}
+
+#[cfg(windows)]
 #[test]
 fn windows_draft_temp_guard_conservatively_retains_staged_and_preserves_substituted() {
     use std::io::Write as _;
@@ -547,12 +576,14 @@ fn windows_draft_temp_guard_conservatively_retains_staged_and_preserves_substitu
         .expect("write");
     let clean_path = clean_guard.path.clone();
     assert!(clean_guard.file.is_some());
+    assert_windows_handle_still_open(&clean_path);
     drop(clean_guard);
+    assert_windows_no_open_handles(&clean_path);
     assert_eq!(
         fs::read(&clean_path).expect("staged draft temp must be conservatively retained"),
         b"clean-draft-staged"
     );
-    fs::remove_file(&clean_path).expect("dropped TempGuard must not leak an open handle");
+    fs::remove_file(&clean_path).expect("clean up retained staged draft");
 
     // 2. Substitution after take_file() leaves both replacement occupant and moved-aside staged
     // draft intact on Drop, with no leaked open handle.
@@ -570,11 +601,14 @@ fn windows_draft_temp_guard_conservatively_retains_staged_and_preserves_substitu
         guard.file.is_some(),
         "Windows TempGuard must retain live handle after take_file"
     );
+    assert_windows_handle_still_open(&path);
 
     let moved_aside = dir.path().join(".draft-moved-aside.tmp");
     fs::rename(&path, &moved_aside).expect("move staged path aside");
     fs::write(&path, b"substituted-draft-occupant").expect("create replacement occupant");
+    assert_windows_handle_still_open(&moved_aside);
     drop(guard);
+    assert_windows_no_open_handles(&moved_aside);
     assert_eq!(
         fs::read(&path).expect("substituted occupant must survive TempGuard Drop"),
         b"substituted-draft-occupant"
@@ -583,7 +617,7 @@ fn windows_draft_temp_guard_conservatively_retains_staged_and_preserves_substitu
         fs::read(&moved_aside).expect("moved-aside staged draft must remain untouched"),
         b"original-draft-staged"
     );
-    fs::remove_file(&moved_aside).expect("dropped TempGuard must not leak an open handle");
+    fs::remove_file(&moved_aside).expect("clean up moved-aside staged draft");
 }
 
 #[cfg(windows)]
@@ -609,11 +643,13 @@ fn windows_draft_temp_guard_disarm_and_post_rename_drop_preserve_target() {
     let cloned = guard.take_file().expect("take cloned handle");
     navo_fs::native_replace_user_durable_file(cloned, &staged_path, &final_path)
         .expect("replace must succeed while TempGuard retains creation handle");
+    assert_windows_handle_still_open(&final_path);
     guard.disarm();
     assert!(
         guard.file.is_none(),
         "disarm must release the retained handle immediately"
     );
+    assert_windows_no_open_handles(&final_path);
     drop(guard);
     let entries: Vec<_> = fs::read_dir(dir.path())
         .unwrap()
@@ -624,7 +660,8 @@ fn windows_draft_temp_guard_disarm_and_post_rename_drop_preserve_target() {
         fs::read(&final_path).expect("read replaced draft"),
         b"draft-live-bytes"
     );
-    fs::remove_file(&final_path).expect("disarmed draft must have no dangling handle");
+    assert_windows_no_open_handles(&final_path);
+    fs::remove_file(&final_path).expect("clean up disarmed draft");
 
     // 2. Post-rename Drop without disarm (simulated replace error after rename) must NOT
     // delete the live renamed destination or leak its handle.
@@ -636,16 +673,18 @@ fn windows_draft_temp_guard_disarm_and_post_rename_drop_preserve_target() {
         &mut |_| Ok(()),
         &mut |staged, src, dst| {
             navo_fs::native_replace_user_durable_file(staged, src, dst)?;
+            assert_windows_handle_still_open(dst);
             Err(io::Error::other("simulated post-rename error"))
         },
     )
     .expect_err("simulated post-rename error must propagate");
     assert!(err.to_string().contains("simulated post-rename error"));
+    assert_windows_no_open_handles(&final_path2);
     assert_eq!(
         fs::read(&final_path2).expect("live renamed draft must survive post-rename TempGuard Drop"),
         b"post-rename-draft-live"
     );
-    fs::remove_file(&final_path2).expect("post-rename Drop must not leak an open handle");
+    fs::remove_file(&final_path2).expect("clean up post-rename draft");
 }
 
 #[cfg(windows)]
@@ -660,9 +699,11 @@ fn windows_draft_write_durable_error_preserves_substituted_temp_occupant() {
         &final_path,
         b"draft-bytes",
         &mut |_| Ok(()),
-        &mut |_staged, src, _dst| {
+        &mut |staged, src, _dst| {
+            drop(staged);
             fs::rename(src, &moved_aside)?;
             fs::write(src, b"recreated-draft-occupant")?;
+            assert_windows_handle_still_open(&moved_aside);
             substituted_path = src.to_path_buf();
             Err(io::Error::other("simulated windows replace failure"))
         },
@@ -672,6 +713,7 @@ fn windows_draft_write_durable_error_preserves_substituted_temp_occupant() {
         err.to_string()
             .contains("simulated windows replace failure")
     );
+    assert_windows_no_open_handles(&moved_aside);
     assert_eq!(
         fs::read(&substituted_path).expect("substituted temp occupant must survive TempGuard Drop"),
         b"recreated-draft-occupant"

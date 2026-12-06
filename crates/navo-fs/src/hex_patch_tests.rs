@@ -551,6 +551,35 @@ fn hex_patch_temp_guard_retains_live_handle_through_cleanup_and_disarm() {
 }
 
 #[cfg(windows)]
+fn assert_windows_handle_still_open(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let err = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect_err("exclusive share_mode(0) open must fail while a staged handle is still live");
+    assert_eq!(
+        err.raw_os_error(),
+        Some(ERROR_SHARING_VIOLATION),
+        "expected ERROR_SHARING_VIOLATION while staged handle is open, got: {err:?}"
+    );
+}
+
+#[cfg(windows)]
+fn assert_windows_no_open_handles(path: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let probe = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("exclusive share_mode(0) open must succeed once all staged handles are closed");
+    drop(probe);
+}
+
+#[cfg(windows)]
 #[test]
 fn windows_hex_patch_temp_guard_conservatively_retains_staged_and_preserves_substituted() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -563,12 +592,14 @@ fn windows_hex_patch_temp_guard_conservatively_retains_staged_and_preserves_subs
     clean_guard.write_all(b"clean-hex-staged").expect("write");
     let clean_path = clean_guard.path.clone();
     assert!(clean_guard.file.is_some());
+    assert_windows_handle_still_open(&clean_path);
     drop(clean_guard);
+    assert_windows_no_open_handles(&clean_path);
     assert_eq!(
         fs::read(&clean_path).expect("staged temp file must be conservatively retained on Windows"),
         b"clean-hex-staged"
     );
-    fs::remove_file(&clean_path).expect("dropped guard must not leak an open handle");
+    fs::remove_file(&clean_path).expect("clean up retained staged file");
     assert_eq!(
         fs::read(&target).expect("target intact"),
         b"target-original"
@@ -585,11 +616,14 @@ fn windows_hex_patch_temp_guard_conservatively_retains_staged_and_preserves_subs
         guard.file.is_some(),
         "Windows TempFileGuard must retain live handle after take_file"
     );
+    assert_windows_handle_still_open(&path);
 
     let moved_aside = dir.path().join(".hex-moved-aside.tmp");
     fs::rename(&path, &moved_aside).expect("move staged path aside");
     fs::write(&path, b"substituted-hex-occupant").expect("create replacement occupant");
+    assert_windows_handle_still_open(&moved_aside);
     drop(guard);
+    assert_windows_no_open_handles(&moved_aside);
     assert_eq!(
         fs::read(&path).expect("substituted occupant must survive TempFileGuard Drop"),
         b"substituted-hex-occupant"
@@ -602,7 +636,7 @@ fn windows_hex_patch_temp_guard_conservatively_retains_staged_and_preserves_subs
         fs::read(&target).expect("target intact"),
         b"target-original"
     );
-    fs::remove_file(&moved_aside).expect("dropped guard must not leak an open handle");
+    fs::remove_file(&moved_aside).expect("clean up moved-aside staged file");
 }
 
 #[cfg(windows)]
@@ -621,18 +655,21 @@ fn windows_hex_patch_temp_guard_disarm_and_post_rename_drop_preserve_target() {
     let cloned = guard.take_file().expect("take cloned handle");
     crate::native_replace_user_durable_file(cloned, &staged_path, &target)
         .expect("replace must succeed while TempFileGuard retains creation handle");
+    assert_windows_handle_still_open(&target);
     guard.disarm();
     assert!(
         guard.file.is_none(),
         "disarm must release the retained handle immediately"
     );
+    assert_windows_no_open_handles(&target);
     drop(guard);
     assert_eq!(dir_entries(dir.path()), vec!["target.bin".to_owned()]);
     assert_eq!(
         fs::read(&target).expect("read replaced target"),
         b"patched-hex-live"
     );
-    fs::remove_file(&target).expect("disarmed target must have no dangling handle");
+    assert_windows_no_open_handles(&target);
+    fs::remove_file(&target).expect("clean up disarmed target");
 
     // 2. Post-rename Drop without disarm (e.g. post-rename flush failure) must NOT delete
     // the already-renamed live target or leak its handle.
@@ -646,21 +683,26 @@ fn windows_hex_patch_temp_guard_disarm_and_post_rename_drop_preserve_target() {
     let cloned2 = post_rename_guard.take_file().expect("take cloned handle2");
     crate::native_replace_user_durable_file(cloned2, &staged_path2, &target2)
         .expect("replace2 must succeed");
+    assert_windows_handle_still_open(&target2);
     drop(post_rename_guard);
+    assert_windows_no_open_handles(&target2);
     assert_eq!(
         fs::read(&target2).expect("live target2 must survive post-rename Drop"),
         b"post-rename-hex-live"
     );
-    fs::remove_file(&target2).expect("post-rename Drop must not leak an open handle");
+    fs::remove_file(&target2).expect("clean up post-rename target2");
 
-    // 3. Disarm without replace leaves the staged file intact on Drop.
+    // 3. Disarm without replace releases the handle immediately and leaves the staged file intact on Drop.
     let mut disarmed = super::TempFileGuard::create(&target).expect("create disarmed guard");
     let disarmed_path = disarmed.path.clone();
+    assert_windows_handle_still_open(&disarmed_path);
     disarmed.disarm();
     assert!(disarmed.file.is_none());
+    assert_windows_no_open_handles(&disarmed_path);
     drop(disarmed);
     assert!(
         disarmed_path.exists(),
         "disarmed TempFileGuard must NOT delete the staged file"
     );
+    assert_windows_no_open_handles(&disarmed_path);
 }
