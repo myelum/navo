@@ -25,37 +25,29 @@ pub fn create_staged_sibling(path: &Path) -> io::Result<fs::File> {
     }
 }
 
-/// Safely removes a caller-staged sibling file ONLY when `path` still refers to the exact
-/// regular file pinned by the still-open `staged` handle.
+/// Safely removes a caller-staged sibling file ONLY when the platform can verify `path` still
+/// refers to the exact regular file pinned by the still-open `staged` handle without risking a
+/// substituted occupant or a concurrently renamed live destination.
 ///
-/// - On Unix, verifies cross-UID parent isolation and `euid` ownership; retaining `staged`
+/// - On Unix, enforces cross-UID parent isolation (owner-only `0700` or sticky parent owned by
+///   `euid`, ACL-verified) plus live-handle `fstat` `(dev, ino)` pinning; retaining `staged`
 ///   across cleanup prevents OS `(dev, ino)` recycling. Under POSIX, same-UID processes share
 ///   discretionary privilege and no `unlinkat_by_inode` syscall exists; this checks cross-UID
 ///   isolation plus live-handle inode pinning rather than excluding same-UID writers.
-/// - On Windows, requires `staged` to be the live handle opened with `DELETE` access (as
-///   returned by `create_staged_sibling`; an arbitrary `File` lacking `DELETE` fails
-///   disposition safely and conservatively retains the file). Verifies unique-link
-///   (`nNumberOfLinks == 1`) identity on `staged` and a metadata-only
-///   `FILE_FLAG_OPEN_REPARSE_POINT` probe of `path`, captures the probe's normalized NT path via
-///   `GetFinalPathNameByHandleW(..., VOLUME_NAME_NT)`, closes the probe, then sets classic
-///   reversible `FileDispositionInfo { DeleteFile: true }` on `staged` (blocking new opens and
-///   NTFS renames via `STATUS_DELETE_PENDING`). While delete-pending is active, re-verifies
-///   `staged`'s unique-link identity and `VOLUME_NAME_NT` path; if either fails or differs (for
-///   example, `staged` was renamed or hard-linked between the probe and disposition),
-///   immediately cancels deletion via `FileDispositionInfo { DeleteFile: false }` before
-///   returning so any renamed live destination or substituted occupant survives intact.
-/// - On other platforms without handle-bound verification, conservatively retains `path`
-///   without issuing an unverified path-based `remove_file`.
+/// - On Windows and other non-Unix platforms, conservatively retains the staged sibling as a
+///   no-op without issuing path-based `remove_file` or `FileDispositionInfo`. Because Windows
+///   staged handles created by [`create_staged_sibling`] permit `FILE_SHARE_DELETE`, userspace
+///   cannot atomically exclude concurrent renames between identity verification and
+///   `FileDispositionInfo` across process termination, and post-disposition queries or rollback on
+///   the same handle are unsupported; retaining avoids ever deleting a substituted occupant or a
+///   concurrently renamed live destination. Successful replaces still move the staged file
+///   atomically onto the destination with zero leftover files.
 pub fn remove_staged_sibling_if_same(path: &Path, staged: &fs::File) {
     #[cfg(unix)]
     {
         unix::remove_staged_sibling_if_same(path, staged);
     }
-    #[cfg(windows)]
-    {
-        windows_cleanup::remove_staged_sibling_if_same(path, staged);
-    }
-    #[cfg(all(not(unix), not(windows)))]
+    #[cfg(not(unix))]
     {
         let _ = (path, staged);
     }
@@ -305,10 +297,6 @@ pub(crate) mod unix;
 #[cfg(windows)]
 #[path = "durable_replace_windows.rs"]
 mod windows;
-
-#[cfg(windows)]
-#[path = "durable_replace_windows_cleanup.rs"]
-mod windows_cleanup;
 
 #[cfg(test)]
 #[path = "durable_replace_tests.rs"]

@@ -592,12 +592,15 @@ fn fire_before_replace(_hook: FaultHook<'_>) -> io::Result<()> {
     Ok(())
 }
 
-/// RAII guard for a create-new sibling temp file; cleans it up on error or panic unless disarmed.
+/// RAII guard for a create-new sibling temp file; cleans up on error or panic unless disarmed.
 ///
-/// Retains the live open creation handle through `Drop` cleanup so file identity cannot be
-/// recycled between creation and verification, delegating to handle-bound
-/// [`crate::remove_staged_sibling_if_same`] (cross-UID isolated `unlinkat` on Unix,
-/// `FileDispositionInfo` on the pinned handle on Windows, conservative retention elsewhere).
+/// Never issues path-based `fs::remove_file` in `Drop`. Retains the live open creation handle
+/// through `Drop` cleanup and delegates to [`crate::remove_staged_sibling_if_same`]: on Unix,
+/// cross-UID isolated `unlinkat` with live-handle `(dev, ino)` pinning removes the matching temp
+/// file; on Windows and other non-Unix platforms, conservatively retains the staged sibling so a
+/// substituted occupant or concurrently renamed live destination can never be deleted. Successful
+/// replaces move the staged file atomically onto the destination and call `disarm()`, releasing
+/// the handle immediately with zero leftover temp files.
 struct TempFileGuard {
     path: PathBuf,
     file: Option<File>,

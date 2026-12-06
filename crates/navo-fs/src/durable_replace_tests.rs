@@ -1752,24 +1752,26 @@ fn windows_user_durable_replace_rejects_directory_source() {
 
 #[cfg(windows)]
 #[test]
-fn windows_remove_staged_sibling_if_same_deletes_matching_and_preserves_substituted_and_renamed() {
+fn windows_remove_staged_sibling_if_same_conservatively_retains_staged_substituted_and_renamed() {
     use std::io::Write;
 
     let dir = tempfile::tempdir().expect("tempdir");
 
-    // 1. Matching staged sibling is marked for deletion through its pinned handle on Drop.
+    // 1. Matching staged sibling is conservatively retained without arming `FileDispositionInfo`
+    // or leaking the open handle.
     let matching = dir.path().join(".matching.tmp");
     let mut staged = create_staged_sibling(&matching).expect("create matching staged");
     staged.write_all(b"matching-bytes").expect("write matching");
     remove_staged_sibling_if_same(&matching, &staged);
     drop(staged);
-    assert!(
-        !matching.exists(),
-        "matching staged sibling must be deleted when pinned handle closes"
+    assert_eq!(
+        fs::read(&matching).expect("matching staged sibling must be conservatively retained"),
+        b"matching-bytes"
     );
+    fs::remove_file(&matching).expect("no leaked handle remains on retained staged sibling");
 
     // 2. Substituted path: moving the staged file aside and creating a brand-new file at the
-    // original pathname must NEVER delete the substituted occupant.
+    // original pathname leaves both files untouched.
     let sub_path = dir.path().join(".substituted.tmp");
     let moved_aside = dir.path().join(".moved-aside.tmp");
     let mut sub_staged = create_staged_sibling(&sub_path).expect("create substituted staged");
@@ -1784,13 +1786,13 @@ fn windows_remove_staged_sibling_if_same_deletes_matching_and_preserves_substitu
         fs::read(&sub_path).expect("substituted occupant must survive cleanup"),
         b"substituted-occupant"
     );
-    assert!(
-        moved_aside.exists(),
-        "moved-aside file must not be deleted when path no longer matches"
+    assert_eq!(
+        fs::read(&moved_aside).expect("moved-aside staged file must survive cleanup"),
+        b"original-staged"
     );
 
     // 3. Post-rename live target: if rename already moved `staged` to `target` before an error
-    // triggered cleanup, `remove_staged_sibling_if_same` must NOT delete the live destination.
+    // triggered cleanup, `remove_staged_sibling_if_same` must NOT touch the live destination.
     let live_src = dir.path().join(".post-rename.tmp");
     let live_dst = dir.path().join("live-target.bin");
     fs::write(&live_dst, b"old-target").expect("write old target");
@@ -1809,100 +1811,26 @@ fn windows_remove_staged_sibling_if_same_deletes_matching_and_preserves_substitu
         b"post-rename-live-bytes"
     );
     fs::remove_file(&live_dst).expect("no dangling handle remains on live destination");
-}
 
-#[cfg(windows)]
-#[test]
-fn windows_remove_staged_sibling_if_same_preserves_file_renamed_after_probe_before_disposition() {
-    use std::io::Write;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    let temp_path = dir.path().join(".post-probe-race.tmp");
-    let live_dest_path = dir.path().join("live-destination.bin");
-    let sentinel = b"live-destination-sentinel-payload";
-    let substitute = b"substituted-temp-occupant";
-
-    let mut staged = create_staged_sibling(&temp_path).expect("create staged sibling");
-    staged.write_all(sentinel).expect("write sentinel payload");
-    staged.sync_all().expect("sync sentinel payload");
-
-    let hook_fired = Arc::new(AtomicBool::new(false));
-    let hook_fired_clone = Arc::clone(&hook_fired);
-    let hook_temp = temp_path.clone();
-    let hook_dest = live_dest_path.clone();
-    let _hook_guard = windows_cleanup::install_after_probe_hook(move || {
-        hook_fired_clone.store(true, Ordering::SeqCst);
-        fs::rename(&hook_temp, &hook_dest)
-            .expect("rename staged file to live destination after probe before disposition");
-        fs::write(&hook_temp, substitute)
-            .expect("place substituted file at original temp path before disposition");
-    });
-
-    remove_staged_sibling_if_same(&temp_path, &staged);
-    drop(staged);
-
-    assert!(
-        hook_fired.load(Ordering::SeqCst),
-        "post-probe rename hook must have executed before disposition"
+    // 4. Hard-linked staged sibling and handles lacking `DELETE` access both survive untouched.
+    let linked_src = dir.path().join(".hard-linked.tmp");
+    let linked_alias = dir.path().join("linked-alias.bin");
+    let mut linked_staged = create_staged_sibling(&linked_src).expect("create linked staged");
+    linked_staged
+        .write_all(b"hard-linked-payload")
+        .expect("write linked staged");
+    fs::hard_link(&linked_src, &linked_alias).expect("create hard link");
+    remove_staged_sibling_if_same(&linked_src, &linked_staged);
+    drop(linked_staged);
+    assert_eq!(
+        fs::read(&linked_src).expect("original staged link must survive"),
+        b"hard-linked-payload"
     );
     assert_eq!(
-        fs::read(&live_dest_path)
-            .expect("renamed live destination must survive via DeleteFile=false rollback"),
-        sentinel
-    );
-    assert_eq!(
-        fs::read(&temp_path)
-            .expect("substituted file at original temp path must also survive intact"),
-        substitute
-    );
-}
-
-#[cfg(windows)]
-#[test]
-fn windows_remove_staged_sibling_if_same_preserves_hard_linked_and_no_delete_handles() {
-    use std::io::Write;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    let dir = tempfile::tempdir().expect("tempdir");
-
-    // 1. Hard link added between probe and disposition triggers rollback via `nNumberOfLinks != 1`.
-    let temp_path = dir.path().join(".post-probe-hardlink.tmp");
-    let hard_link_path = dir.path().join("linked-alias.bin");
-    let payload = b"hard-linked-payload";
-    let mut staged = create_staged_sibling(&temp_path).expect("create staged sibling");
-    staged.write_all(payload).expect("write payload");
-    staged.sync_all().expect("sync payload");
-
-    let hook_fired = Arc::new(AtomicBool::new(false));
-    let hook_fired_clone = Arc::clone(&hook_fired);
-    let hook_temp = temp_path.clone();
-    let hook_link = hard_link_path.clone();
-    let _hook_guard = windows_cleanup::install_after_probe_hook(move || {
-        hook_fired_clone.store(true, Ordering::SeqCst);
-        fs::hard_link(&hook_temp, &hook_link)
-            .expect("create hard link after probe before disposition");
-    });
-
-    remove_staged_sibling_if_same(&temp_path, &staged);
-    drop(staged);
-
-    assert!(
-        hook_fired.load(Ordering::SeqCst),
-        "post-probe hard-link hook must have executed before disposition"
-    );
-    assert_eq!(
-        fs::read(&temp_path).expect("original temp link must survive rollback"),
-        payload
-    );
-    assert_eq!(
-        fs::read(&hard_link_path).expect("hard-linked alias must survive rollback"),
-        payload
+        fs::read(&linked_alias).expect("hard-linked alias must survive"),
+        b"hard-linked-payload"
     );
 
-    // 2. Arbitrary handle opened without `DELETE` access fails disposition safely and retains file.
     let readonly_path = dir.path().join(".no-delete-right.tmp");
     fs::write(&readonly_path, b"retain-without-delete-right").expect("write readonly file");
     let readonly_handle = fs::File::open(&readonly_path).expect("open without DELETE access");
