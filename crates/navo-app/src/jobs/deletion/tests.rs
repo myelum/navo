@@ -791,30 +791,82 @@ fn retained_delete_of_empty_folders_and_links_reports_nonzero_progress() {
     assert_eq!(seen.last().unwrap().files_done, expected_total);
 }
 
+thread_local! {
+    static AFTER_MARK_COMMIT: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn after_mark_commit() {
+    AFTER_MARK_COMMIT.with(|slot| {
+        if let Some(hook) = slot.borrow_mut().as_mut() {
+            hook();
+        }
+    });
+}
+
+struct MarkCommitHookGuard;
+
+impl MarkCommitHookGuard {
+    fn install(hook: impl FnMut() + 'static) -> Self {
+        AFTER_MARK_COMMIT.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(hook));
+        });
+        Self
+    }
+}
+
+impl Drop for MarkCommitHookGuard {
+    fn drop(&mut self) {
+        AFTER_MARK_COMMIT.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+    }
+}
+
+fn done_step_count(journal: &SharedJournal) -> usize {
+    let unfinished = super::super::lock(journal).unfinished().unwrap();
+    let stored = unfinished.first().expect("job");
+    stored
+        .steps
+        .iter()
+        .filter(|step| step.state == navo_store::StepState::Done)
+        .count()
+}
+
 #[test]
 fn cancellation_during_journal_marking_never_reports_complete_and_rolls_back() {
     let (_profile, dirs, journal) = setup();
-    let (fs, roots, plan) = nested_delete_fixture();
-    let mut log = super::super::experimental_factory(journal, dirs.clone())(&plan).unwrap();
+    let (fs, _, plan) = nested_delete_fixture();
+    let mut log = super::super::experimental_factory(journal.clone(), dirs.clone())(&plan).unwrap();
     check_retained(log.as_mut(), &plan, &fs);
     let cancel = CancelToken::new();
+    let cancel_in_mark = cancel.clone();
+    let mut commits = 0usize;
+    let _hook = MarkCommitHookGuard::install(move || {
+        commits += 1;
+        // Cancel after the non-root batch and the first root step have committed Done.
+        if commits == 2 {
+            cancel_in_mark.cancel();
+        }
+    });
     let mut seen = Vec::new();
     let outcome = log
         .execute(LoggedOperation {
             plan: &plan,
             ops: &fs,
             cancel: &cancel,
-            progress: &mut |progress| {
-                seen.push(progress.clone());
-                if roots.iter().all(|root| fs.metadata(root).is_err()) {
-                    cancel.cancel();
-                }
-            },
+            progress: &mut |progress| seen.push(progress.clone()),
             waiting: &mut |_| {},
             retain_deletes: Some(navo_core::retention::RetentionPolicy::default()),
         })
         .unwrap();
     assert_eq!(outcome, JobOutcome::Cancelled);
+    let committed_done = done_step_count(&journal);
+    assert!(
+        committed_done > 0 && committed_done < plan.steps.len(),
+        "expected partial journal commits before cancel, got {committed_done}/{}",
+        plan.steps.len()
+    );
     let expected_total = u64::try_from(plan.steps.len()).unwrap();
     assert!(seen.iter().all(|p| p.files_done < expected_total));
     assert!(
@@ -829,15 +881,18 @@ fn cancellation_during_journal_marking_never_reports_complete_and_rolls_back() {
 fn journal_failure_during_marking_never_reports_complete_and_rolls_back() {
     let (_profile, dirs, journal) = setup();
     let (fs, _, plan) = nested_delete_fixture();
-    let mut log = super::super::experimental_factory(journal, dirs.clone())(&plan).unwrap();
+    let mut log = super::super::experimental_factory(journal.clone(), dirs.clone())(&plan).unwrap();
     check_retained(log.as_mut(), &plan, &fs);
+    // Allow the non-root batch (9 steps) and first root step to commit Done, then abort on the final root.
+    let threshold = plan.steps.len() - 1;
     let (db, _) = Db::open(&dirs.journal_file(), false).unwrap();
     db.connection()
-        .execute_batch(
-            "CREATE TRIGGER fail_mark_done BEFORE UPDATE ON job_step \
+        .execute_batch(&format!(
+            "CREATE TRIGGER fail_later_mark BEFORE UPDATE ON job_step \
              WHEN NEW.state = 'done' \
-             BEGIN SELECT RAISE(ABORT, 'injected mark failure'); END;",
-        )
+               AND (SELECT COUNT(*) FROM job_step WHERE job_id = NEW.job_id AND state = 'done') >= {threshold} \
+             BEGIN SELECT RAISE(ABORT, 'injected mark failure'); END;"
+        ))
         .unwrap();
     drop(db);
     let mut seen = Vec::new();
@@ -852,6 +907,11 @@ fn journal_failure_during_marking_never_reports_complete_and_rolls_back() {
         })
         .unwrap();
     assert!(matches!(outcome, JobOutcome::Failed { .. }));
+    let committed_done = done_step_count(&journal);
+    assert_eq!(
+        committed_done, threshold,
+        "expected partial batch + first root commit before failure"
+    );
     let expected_total = u64::try_from(plan.steps.len()).unwrap();
     assert!(seen.iter().all(|p| p.files_done < expected_total));
     assert!(

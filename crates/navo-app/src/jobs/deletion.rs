@@ -197,6 +197,8 @@ fn mark_steps(
         }
         log.step(*seq, StepOutcome::Done)
             .map_err(|error| format!("{error:?}"))?;
+        #[cfg(test)]
+        tests::after_mark_commit();
     }
     if operation.cancel.is_cancelled() {
         return Err("delete cancelled".to_owned());
@@ -217,6 +219,8 @@ fn flush_batch(
         .mark_steps(log.job, batch)
         .map_err(|error| format!("{error:?}"))?;
     batch.clear();
+    #[cfg(test)]
+    tests::after_mark_commit();
     Ok(())
 }
 
