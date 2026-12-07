@@ -9,7 +9,7 @@ use gpui_kit::{
     MouseUpEvent, ParentElement, Pixels, Styled, Window, canvas, div, point, px,
 };
 
-use super::{FileList, ListContext, ListState, row_index, row_number};
+use super::{FileList, ListContext, ListState, watch};
 use crate::modifier_hints::{Cover, rows_to_lift};
 
 impl FileList {
@@ -32,47 +32,81 @@ impl FileList {
 /// never arrive.
 pub(super) fn lift_for(
     state: &Entity<ListState>,
-    (cursor, cover, foot): (u64, Option<Cover>, Option<Pixels>),
-    row_height: Pixels,
+    (cursor, len, cover, foot): (u64, usize, Option<Cover>, Option<Pixels>),
+    (row_height, effective_y, did_follow): (Pixels, Pixels, bool),
     (window, cx): (&Window, &mut App),
 ) -> Pixels {
     let is_held = state.read(cx).lift_held.is_some();
     if is_held && window.is_window_active() {
         return state.read(cx).lift;
     }
-    if is_held {
-        state.update(cx, |state, _| state.lift_held = None);
-    }
-    let lift = lift_under(state.read(cx), (cursor, cover, foot), row_height);
-    state.update(cx, |state, _| state.lift = lift);
-    lift
+    state.update(cx, |state, _| {
+        if is_held {
+            state.lift_held = None;
+        }
+        if state.list_bounds.is_none() {
+            state.last_offset_y = effective_y;
+            state.lift = px(0.);
+            state.foot_lift = px(0.);
+            return px(0.);
+        }
+        let cursor_or_bar_changed =
+            state.last_cursor != Some(cursor) || (foot.is_some() && !state.had_foot) || did_follow;
+        if cursor_or_bar_changed {
+            state.foot_suppressed = false;
+        } else if (effective_y - state.last_offset_y).abs() > px(0.5) {
+            state.foot_suppressed = true;
+            state.foot_lift = px(0.);
+        }
+        state.last_cursor = Some(cursor);
+        state.had_foot = foot.is_some();
+        state.last_offset_y = effective_y;
+        let cover_lift = lift_under(state, (cursor, cover), (row_height, effective_y));
+        let foot_lift = if !state.foot_suppressed {
+            let foot_cover = foot.and_then(|height| {
+                state.list_bounds.map(|list| Cover {
+                    top: list.bottom() - height,
+                    gap: px(0.),
+                })
+            });
+            lift_under(state, (cursor, foot_cover), (row_height, effective_y))
+        } else {
+            let max_scroll = watch::max_scroll_y(state, len, row_height);
+            let max_foot = watch::max_foot_scroll(state, len, row_height, foot);
+            if max_foot > px(0.) && effective_y <= -max_scroll + px(0.5) {
+                state.foot_lift.clamp(px(0.), max_foot)
+            } else {
+                px(0.)
+            }
+        };
+        let lift = cover_lift.max(foot_lift);
+        state.lift = lift;
+        state.foot_lift = (lift - cover_lift).max(px(0.));
+        lift
+    })
 }
 
 fn lift_under(
     state: &ListState,
-    (cursor, cover, foot): (u64, Option<Cover>, Option<Pixels>),
-    row_height: Pixels,
+    (cursor, cover): (u64, Option<Cover>),
+    (row_height, effective_y): (Pixels, Pixels),
 ) -> Pixels {
-    let Some(list) = state.list_bounds else {
+    let (Some(list), Some(cover)) = (state.list_bounds, cover) else {
         return px(0.);
     };
-    let foot = foot.map(|height| Cover {
-        top: list.bottom() - height,
-        gap: px(0.),
-    });
-    let Some(cover) = cover.into_iter().chain(foot).min_by(|a, b| {
-        a.top
-            .partial_cmp(&b.top)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    }) else {
+    if row_height <= px(0.) {
         return px(0.);
-    };
-    let top = row_number(state.scroll.top_row(row_height));
-    let Some(above) = cursor.checked_sub(top) else {
+    }
+    let row_top = list.origin.y + effective_y + row_height * cursor as f32;
+    let bottom = row_top + row_height;
+    if bottom <= list.origin.y || row_top >= list.bottom() {
         return px(0.);
-    };
-    let bottom = list.origin.y + row_height * (above + 1) as f32;
-    let rows = rows_to_lift(bottom, cover, row_height).min(row_index(above));
+    }
+    let above = ((row_top - list.origin.y) / row_height).floor().max(0.) as usize;
+    let max_rows = rows_to_lift(list.bottom() + row_height, cover, row_height);
+    let rows = rows_to_lift(bottom, cover, row_height)
+        .min(above)
+        .min(max_rows);
     row_height * rows as f32
 }
 

@@ -151,11 +151,15 @@ fn virtual_list(ctx: &Rc<ListContext>, scroll: &ListScroll, row_height: Pixels) 
 pub(super) fn list_area(
     ctx: &Rc<ListContext>,
     (on_page_rows, known_width): (Option<PageRowsHandler>, Option<KnownWidth>),
-    (scroll, row_height, lift): (&ListScroll, Pixels, Pixels),
+    (scroll, row_height, lift, covered_bottom): (&ListScroll, Pixels, Pixels, Option<Pixels>),
     (t, cx): (&Theme, &App),
 ) -> Div {
     let list = virtual_list(ctx, scroll, row_height);
-    let watch = |state| watch::Watch { state, row_height };
+    let watch = |state| watch::Watch {
+        state,
+        row_height,
+        covered_bottom,
+    };
     let area = div()
         .flex()
         .flex_col()

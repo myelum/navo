@@ -303,7 +303,7 @@ impl NavoWindow {
             if let Some(items) = undone {
                 self.job_ui.activity.retire_batch(items);
             }
-            self.refresh_activity(cx);
+            self.jobs_woke(cx);
         } else {
             self.browser.dismiss();
         }

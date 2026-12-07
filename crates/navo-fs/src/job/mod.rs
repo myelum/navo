@@ -262,10 +262,15 @@ impl Progress {
     }
 }
 
-/// The files a plan's progress counts: every step of a recycle, else the plan's file total.
+/// The files a plan's progress counts: every step of a recycle or delete, else the file total.
 fn progress_files(plan: &OperationPlan) -> u64 {
     if plan.kind == OpKind::Recycle {
         return u64::try_from(plan.steps.len()).unwrap_or(u64::MAX);
+    }
+    if plan.kind == OpKind::Delete {
+        return plan.steps.iter().fold(0u64, |sum, step| {
+            sum.saturating_add(run::counted(plan.kind, step).1)
+        });
     }
     plan.totals.files
 }

@@ -211,6 +211,11 @@ struct ListState {
     page_rows: Option<u64>,
     list_bounds: Option<Bounds<Pixels>>,
     lift: Pixels,
+    foot_lift: Pixels,
+    foot_suppressed: bool,
+    last_cursor: Option<u64>,
+    had_foot: bool,
+    last_offset_y: Pixels,
     lift_held: Option<gpui_kit::MouseButton>,
     press: press::Press,
     lasso: lasso::Held,
@@ -358,11 +363,16 @@ impl RenderOnce for FileList {
         let row_height = t.rows.height;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| ListState::default());
         let wanted = (self.props.view.scroll, self.props.rows.len());
-        let scroll = watch::follow_scroll(&state, wanted, row_height, cx);
+        let follow = watch::follow_scroll(&state, wanted, row_height, cx);
         let lift = lift::lift_for(
             &state,
-            (self.props.view.cursor, self.cover, self.covered_bottom),
-            row_height,
+            (
+                self.props.view.cursor,
+                self.props.rows.len(),
+                self.cover,
+                self.covered_bottom,
+            ),
+            (row_height, follow.offset_y, follow.followed),
             (window, cx),
         );
         let (is_finished, listed) = (self.is_finished, self.listed);
@@ -381,7 +391,12 @@ impl RenderOnce for FileList {
             right_button: self.right_button,
         });
         let reports = (self.on_page_rows, self.known_width);
-        let area = rows::list_area(&ctx, reports, (&scroll, row_height, lift), (&t, cx));
+        let area = rows::list_area(
+            &ctx,
+            reports,
+            (&follow.scroll, row_height, lift, self.covered_bottom),
+            (&t, cx),
+        );
         let on_clear: Option<empty_line::ClearHandler> =
             ctx.on_list_action.clone().map(|handler| {
                 Rc::new(move |window: &mut Window, cx: &mut App| {
