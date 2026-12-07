@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use navo_core::{Selection, TabId};
 use navo_fs::EntryKind;
@@ -32,7 +32,7 @@ struct MarkedTotals {
 struct CachedTab {
     rows: WeakRows,
     totals: Totals,
-    selection: Arc<Selection>,
+    selection: Weak<Selection>,
     marked: MarkedTotals,
 }
 
@@ -75,13 +75,16 @@ impl TotalsCache {
             .get_mut(&tab)
             .filter(|cached| cached.rows.is_view_of(rows))
         {
-            let recomputed = !Arc::ptr_eq(&cached.selection, marked);
-            if recomputed {
+            let same_selection = cached
+                .selection
+                .upgrade()
+                .is_some_and(|prev| Arc::ptr_eq(&prev, marked));
+            if !same_selection {
                 cached.marked = marked_totals_of(rows, marked);
-                cached.selection = Arc::clone(marked);
+                cached.selection = Arc::downgrade(marked);
             }
             let result = (cached.totals, cached.marked);
-            if recomputed {
+            if !same_selection {
                 self.bump_marked();
             }
             return result;
@@ -89,12 +92,14 @@ impl TotalsCache {
         let totals = totals_of(rows);
         let marked_totals = marked_totals_of(rows, marked);
         self.bump_both();
+        self.tabs
+            .retain(|_, cached| cached.selection.strong_count() > 0);
         self.tabs.insert(
             tab,
             CachedTab {
                 rows: rows.downgrade(),
                 totals,
-                selection: Arc::clone(marked),
+                selection: Arc::downgrade(marked),
                 marked: marked_totals,
             },
         );

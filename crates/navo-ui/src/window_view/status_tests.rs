@@ -106,3 +106,26 @@ fn a_narrowed_view_of_the_same_tab_recomputes_its_totals() {
     assert_eq!((first.folders, first.files, first.bytes), (1, 2, 30));
     assert_eq!((second.folders, second.files, second.bytes), (1, 0, 0));
 }
+
+#[test]
+fn closed_tab_selections_are_not_retained_and_stale_entries_are_pruned() {
+    let mut cache = TotalsCache::default();
+    let tab1_rows = rows();
+    let tab1_sel = Arc::new(Selection::new(3));
+    let weak_sel = Arc::downgrade(&tab1_sel);
+    cache.status_of(TabId::new(1), &tab1_rows, &tab1_sel);
+    assert_eq!(Arc::strong_count(&tab1_sel), 1);
+
+    drop(tab1_sel);
+    drop(tab1_rows);
+    assert!(
+        weak_sel.upgrade().is_none(),
+        "cache must not keep closed tab selections alive"
+    );
+
+    let tab2_rows = rows();
+    let tab2_sel = Arc::new(Selection::new(3));
+    cache.status_of(TabId::new(2), &tab2_rows, &tab2_sel);
+    assert_eq!(cache.tabs.len(), 1);
+    assert!(cache.tabs.contains_key(&TabId::new(2)));
+}
