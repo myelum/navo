@@ -74,7 +74,8 @@ pub fn apply(state: &mut AppState, command: &Command) -> Result<Vec<Effect>, Com
     if !matches!(
         command,
         Command::SelectionExtend { .. } | Command::PaneScroll { .. }
-    ) {
+    ) && state.active_tab().selection().has_span()
+    {
         state.active_tab_mut().selection_mut().end_span();
     }
     dispatch(state, command)

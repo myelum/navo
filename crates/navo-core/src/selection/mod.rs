@@ -159,6 +159,11 @@ impl Selection {
         }
     }
 
+    #[must_use]
+    pub fn has_span(&self) -> bool {
+        self.span.is_some()
+    }
+
     pub fn end_span(&mut self) {
         self.span = None;
     }

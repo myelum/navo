@@ -408,8 +408,13 @@ impl NavoWindow {
         Self::wire_drops(list, pane, cx)
             .on_command(
                 cx.listener(move |this: &mut Self, command: &Command, window, cx| {
+                    let switched = this.browser.state().focused_pane() != pane;
                     this.focus_pane(pane);
-                    this.apply(command, window, cx);
+                    if switched {
+                        this.apply(command, window, cx);
+                    } else {
+                        this.apply_in_pane(pane, command, window, cx);
+                    }
                 }),
             )
             .on_list_action(cx.listener(

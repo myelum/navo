@@ -21,7 +21,7 @@ pub(in crate::window_view) fn note_render() {
     RENDERS.with(|renders| renders.set(renders.get() + 1));
 }
 
-fn renders() -> usize {
+pub(super) fn renders() -> usize {
     RENDERS.with(Cell::get)
 }
 
@@ -138,9 +138,9 @@ fn moving_inside_a_pane_header_renders_at_most_once(cx: &mut TestAppContext) {
 }
 
 #[derive(Clone, Default)]
-struct ChildRenders {
-    title: usize,
-    panes: std::collections::HashMap<navo_core::PaneId, usize>,
+pub(super) struct ChildRenders {
+    pub(super) title: usize,
+    pub(super) panes: std::collections::HashMap<navo_core::PaneId, usize>,
 }
 
 thread_local! {
@@ -155,7 +155,7 @@ pub(in crate::window_view) fn note_child_render(part: super::super::cached_views
     });
 }
 
-fn child_renders() -> ChildRenders {
+pub(super) fn child_renders() -> ChildRenders {
     CHILD_RENDERS.with_borrow(Clone::clone)
 }
 

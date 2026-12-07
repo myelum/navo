@@ -181,6 +181,14 @@ impl NavoWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.follow_cursor_now(window, cx);
+    }
+
+    pub(in crate::window_view) fn follow_cursor_now(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.preview.is_open || self.viewer.is_some() {
             return;
         }

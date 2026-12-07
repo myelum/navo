@@ -385,9 +385,61 @@ impl NavoWindow {
     }
 
     fn focus_core_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.ensure_core_pane_focused(window, cx);
+    }
+
+    fn ensure_core_pane_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let pane = self.browser.state().focused_pane();
         let handle = self.handle(pane, cx);
+        if handle.is_focused(window) {
+            return false;
+        }
         window.focus(&handle, cx);
+        true
+    }
+
+    fn is_pane_local_command(command: &Command) -> bool {
+        matches!(
+            command,
+            Command::PaneCursorMove { .. }
+                | Command::PaneScroll { .. }
+                | Command::SelectionExtend { .. }
+                | Command::SelectionToggle
+                | Command::SelectionToggleDown
+        )
+    }
+
+    fn can_refresh_pane_only(&self, cx: &App) -> bool {
+        self.browser.compare_mode().is_none()
+            && self.drag.session.is_none()
+            && self.path_edit.is_none()
+            && self.viewer.is_none()
+            && self.compare.screen.read(cx).compare.screen.is_none()
+    }
+
+    fn apply_in_pane(
+        &mut self,
+        pane: PaneId,
+        command: &Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !Self::is_pane_local_command(command) || !self.can_refresh_pane_only(cx) {
+            return self.apply(command, window, cx);
+        }
+        let result = self.browser.command(command);
+        if !matches!(command, Command::PaneScroll { .. }) {
+            self.forget_command_notices();
+        }
+        let ok = result.is_ok();
+        self.show_command_result(command, result);
+        let focus_changed = self.ensure_core_pane_focused(window, cx);
+        if ok && !focus_changed && self.cached.refresh_pane(pane, cx) {
+            self.follow_cursor_now(window, cx);
+            self.watch_rest(cx);
+            return;
+        }
+        cx.notify();
     }
 
     fn apply(&mut self, command: &Command, window: &mut Window, cx: &mut Context<Self>) {

@@ -21,7 +21,6 @@ pub(super) struct CachedPart {
 pub(super) struct CachedViews {
     title: Entity<CachedPart>,
     panes: HashMap<PaneId, Entity<CachedPart>>,
-    refresh_queued: bool,
 }
 
 fn cached(view: &Entity<CachedPart>, mut layout: Div) -> AnyElement {
@@ -39,7 +38,6 @@ impl CachedViews {
         Self {
             title: Self::part(Part::Title, cx),
             panes: HashMap::new(),
-            refresh_queued: false,
         }
     }
 
@@ -66,6 +64,15 @@ impl CachedViews {
     pub(super) fn refresh_title(&self, cx: &mut App) {
         self.title.update(cx, |_, cx| cx.notify());
     }
+
+    /// Marks only `pane`'s cached view dirty for the current frame; returns false before first render.
+    pub(super) fn refresh_pane(&self, pane: PaneId, cx: &mut App) -> bool {
+        let Some(child) = self.panes.get(&pane) else {
+            return false;
+        };
+        child.update(cx, |_, cx| cx.notify());
+        true
+    }
 }
 
 impl NavoWindow {
@@ -78,18 +85,8 @@ impl NavoWindow {
         cached(child, div().size_full())
     }
 
-    pub(super) fn queue_cached_refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.cached.refresh_queued, true) {
-            return;
-        }
-        let owner = cx.weak_entity();
-        window.on_next_frame(move |_, cx| {
-            let _ = owner.update(cx, Self::refresh_cached);
-        });
-    }
-
-    fn refresh_cached(&mut self, cx: &mut Context<Self>) {
-        self.cached.refresh_queued = false;
+    /// Marks the cached title bar and every active pane dirty for the current frame.
+    pub(super) fn refresh_cached(&mut self, cx: &mut Context<Self>) {
         self.cached.title.update(cx, |_, cx| cx.notify());
         let panes = self.panes();
         self.cached.panes.retain(|pane, _| panes.contains(pane));

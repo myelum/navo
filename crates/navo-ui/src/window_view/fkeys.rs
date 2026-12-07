@@ -184,8 +184,8 @@ impl NavoWindow {
             Some(viewer) => FKeyBar::new("fkeys", viewer.keys(cx)).wrap(),
             None => {
                 let keymap = crate::commands::active(cx);
-                let bar = FKeyBar::new("fkeys", layer_keys_in(keymap, held))
-                    .layers(held, key_labels_in(keymap));
+                let labels = key_labels_in(keymap);
+                let bar = FKeyBar::new("fkeys", keys_in_layer(&labels, held)).layers(held, labels);
                 let bar = pins(bar);
                 match delete_warning_in(keymap) {
                     Some((layer, index)) => bar.warn(layer, index, DELETE_WARNING),

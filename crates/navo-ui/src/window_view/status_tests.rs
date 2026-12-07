@@ -28,10 +28,11 @@ fn rows() -> Rows {
 fn same_rows_compute_totals_once() {
     let mut cache = TotalsCache::default();
     let rows = rows();
-    let marked = Selection::new(3);
+    let marked = Arc::new(Selection::new(3));
     let first = cache.status_of(TabId::new(1), &rows, &marked);
     let second = cache.status_of(TabId::new(1), &rows, &marked);
     assert_eq!(cache.computed, 1);
+    assert_eq!(cache.marked_computed, 1);
     assert_eq!((first.folders, first.files, first.bytes), (1, 2, 30));
     assert_eq!((second.folders, second.files, second.bytes), (1, 2, 30));
 }
@@ -39,7 +40,7 @@ fn same_rows_compute_totals_once() {
 #[test]
 fn new_rows_recompute() {
     let mut cache = TotalsCache::default();
-    let marked = Selection::new(3);
+    let marked = Arc::new(Selection::new(3));
     let first = rows();
     cache.status_of(TabId::new(1), &first, &marked);
     drop(first);
@@ -53,20 +54,24 @@ fn new_rows_recompute() {
 fn marked_totals_follow_selection() {
     let mut cache = TotalsCache::default();
     let rows = rows();
-    let mut marked = Selection::new(3);
-    marked.mark_rows([1, 2]);
+    let mut marked = Arc::new(Selection::new(3));
+    Arc::make_mut(&mut marked).mark_rows([1, 2]);
     let status = cache.status_of(TabId::new(1), &rows, &marked);
     assert_eq!((status.marked, status.marked_bytes), (2, 30));
-    marked.toggle(2);
+    let same = cache.status_of(TabId::new(1), &rows, &marked);
+    assert_eq!((same.marked, same.marked_bytes), (2, 30));
+    assert_eq!(cache.marked_computed, 1);
+    Arc::make_mut(&mut marked).toggle(2);
     let status = cache.status_of(TabId::new(1), &rows, &marked);
     assert_eq!((status.marked, status.marked_bytes), (1, 10));
     assert_eq!(cache.computed, 1);
+    assert_eq!(cache.marked_computed, 2);
 }
 
 #[test]
 fn views_of_one_source_compute_totals_once_each_and_a_dropped_source_misses() {
     let mut cache = TotalsCache::default();
-    let marked = Selection::new(3);
+    let marked = Arc::new(Selection::new(3));
     let source = rows();
     let all = Rows::all(Arc::clone(source.source()));
     let narrowed = source.narrowed(vec![0, 2]);
@@ -91,7 +96,7 @@ fn views_of_one_source_compute_totals_once_each_and_a_dropped_source_misses() {
 #[test]
 fn a_narrowed_view_of_the_same_tab_recomputes_its_totals() {
     let mut cache = TotalsCache::default();
-    let marked = Selection::new(3);
+    let marked = Arc::new(Selection::new(3));
     let all = rows();
     let narrowed = all.narrowed(vec![0]);
 

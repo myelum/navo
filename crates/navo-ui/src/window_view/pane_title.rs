@@ -204,7 +204,7 @@ impl NavoWindow {
             ..self
                 .totals
                 .borrow_mut()
-                .status_of(tab.id(), rows, tab.selection())
+                .status_of(tab.id(), rows, tab.selection_arc())
         }
     }
 }

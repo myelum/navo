@@ -74,7 +74,7 @@ impl Rest {
 }
 
 impl NavoWindow {
-    fn watch_rest(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn watch_rest(&mut self, cx: &mut Context<Self>) {
         let target = self.browser.cursor_folder();
         if target == self.rest.target {
             return;

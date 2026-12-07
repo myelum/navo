@@ -276,9 +276,9 @@ impl NavoWindow {
         }));
     }
 
-    fn git_read(&mut self, read: Vec<Read>, window: &mut Window, cx: &mut Context<Self>) {
+    fn git_read(&mut self, read: Vec<Read>, _: &mut Window, cx: &mut Context<Self>) {
         if self.git_badges.accept_all(read) {
-            self.queue_cached_refresh(window, cx);
+            self.refresh_cached(cx);
         }
     }
 

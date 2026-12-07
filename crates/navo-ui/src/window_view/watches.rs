@@ -9,7 +9,7 @@ impl NavoWindow {
             cx.observe_in(&cx.entity(), window, |view, entity, window, cx| {
                 view.close_moved_path_edit(cx);
                 view.follow_cursor(entity, window, cx);
-                view.queue_cached_refresh(window, cx);
+                view.refresh_cached(cx);
             }),
             cx.observe_window_activation(window, Self::activation_changed),
             cx.observe_window_appearance(window, Self::appearance_changed),

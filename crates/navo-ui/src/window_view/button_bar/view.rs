@@ -135,7 +135,14 @@ impl NavoWindow {
         let show_names = self.values.flag(Field::WindowButtonBarNames);
         let slots = {
             let t = tokens::current(cx);
-            measure_slots(&self.button_bar.items, show_names, metrics, window, t)
+            cached_slots(
+                &self.button_bar.cached_slots,
+                &self.button_bar.items,
+                show_names,
+                metrics,
+                window,
+                t,
+            )
         };
         let focused = self
             .button_bar
@@ -206,6 +213,54 @@ fn label_width(window: &Window, t: &Theme, text: &str) -> f32 {
         .text_system()
         .layout_line(&shared, t.typography.small, &[run], None);
     f32::from(line.width).ceil()
+}
+
+fn cached_slots(
+    cache: &RefCell<Option<super::state::CachedSlots>>,
+    items: &[ButtonItem],
+    show_names: bool,
+    metrics: BarMetrics,
+    window: &Window,
+    t: &Theme,
+) -> Vec<Slot> {
+    let font_size = f32::from(t.typography.small);
+    let button = f32::from(metrics.button);
+    let icon = f32::from(metrics.icon);
+    let mut guard = cache.borrow_mut();
+    let hit = guard.as_ref().is_some_and(|cached| {
+        cached.show_names == show_names
+            && (cached.font_size - font_size).abs() < f32::EPSILON
+            && (cached.button - button).abs() < f32::EPSILON
+            && (cached.icon - icon).abs() < f32::EPSILON
+            && cached.font == t.typography.ui_font
+            && cached.labels.len() == items.len()
+            && cached
+                .labels
+                .iter()
+                .zip(items)
+                .all(|(label, item)| match item.action {
+                    ButtonAction::Separator => label.is_none(),
+                    _ => label.as_deref() == Some(item.name.as_str()),
+                })
+    });
+    if hit && let Some(cached) = guard.as_ref() {
+        return cached.slots.clone();
+    }
+    let slots = measure_slots(items, show_names, metrics, window, t);
+    let labels = items
+        .iter()
+        .map(|item| (!matches!(item.action, ButtonAction::Separator)).then(|| item.name.clone()))
+        .collect();
+    *guard = Some(super::state::CachedSlots {
+        show_names,
+        font_size,
+        button,
+        icon,
+        font: t.typography.ui_font.clone(),
+        labels,
+        slots: slots.clone(),
+    });
+    slots
 }
 
 fn measure_slots(

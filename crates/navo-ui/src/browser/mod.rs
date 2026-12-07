@@ -180,6 +180,13 @@ impl Browser {
         if matches!(command, Command::PaneRefresh) && self.retries_instead() {
             return Ok(());
         }
+        if is_view_only(command) {
+            let effects = self.apply_keeping_hidden_marks(command)?;
+            if !effects.is_empty() {
+                self.run(effects);
+            }
+            return Ok(());
+        }
         let focused = self.state.focused_pane();
         let before = crate::perf::is_recording().then(|| self.shown_folder());
         let mut effects = self.apply_keeping_hidden_marks(command)?;
@@ -394,6 +401,23 @@ mod size_rows;
 #[cfg(test)]
 mod soak_counts;
 mod sort;
+fn is_view_only(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::PaneCursorMove { .. }
+            | Command::PaneScroll { .. }
+            | Command::SelectionToggle
+            | Command::SelectionToggleDown
+            | Command::SelectionExtend { .. }
+            | Command::SelectionRange { .. }
+            | Command::SelectionAll
+            | Command::SelectionClear
+            | Command::SelectionInvert
+            | Command::SelectionExtension { .. }
+            | Command::SelectionRestore
+    )
+}
+
 #[cfg(test)]
 mod tests;
 mod view_jobs;

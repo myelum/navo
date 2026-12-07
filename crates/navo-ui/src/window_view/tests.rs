@@ -19,6 +19,7 @@ mod app_menu;
 mod app_menu_save;
 mod applied;
 mod archive_pane;
+mod arrow_cost;
 mod button_bar_drop;
 mod button_bar_editor;
 mod button_bar_form;

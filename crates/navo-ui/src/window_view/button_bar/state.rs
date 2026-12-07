@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::{FocusHandle, Subscription, Task};
 
+use super::fit::Slot;
 use super::menu::{BarBounds, OpenButtonMenu};
 use super::{ButtonAction, ButtonBarHooks, ButtonBarNews, ButtonBarReceiver, ButtonItem, ItemPath};
 use crate::context_menu::ContextMenu;
@@ -31,6 +32,18 @@ pub(crate) struct ButtonBarEditorState {
     pub(crate) picker: super::editor::PickerState,
 }
 
+/// Cached button-bar slot widths so unchanged frames skip per-button text shaping.
+#[derive(Clone, PartialEq)]
+pub(super) struct CachedSlots {
+    pub(super) show_names: bool,
+    pub(super) font_size: f32,
+    pub(super) button: f32,
+    pub(super) icon: f32,
+    pub(super) font: SharedString,
+    pub(super) labels: Vec<Option<String>>,
+    pub(super) slots: Vec<Slot>,
+}
+
 /// Button bar items, host hooks, focus handle, focus cursor, load error, and reload task.
 pub(crate) struct ButtonBarState {
     pub(crate) items: Vec<ButtonItem>,
@@ -49,6 +62,7 @@ pub(crate) struct ButtonBarState {
     pub(super) menu_popup: Entity<PopupMenu>,
     pub(super) open_menu: Option<OpenButtonMenu>,
     pub(super) bounds: Rc<RefCell<BarBounds>>,
+    pub(super) cached_slots: RefCell<Option<CachedSlots>>,
     _menu_watch: Subscription,
     _news_task: Option<Task<()>>,
 }
@@ -75,6 +89,7 @@ impl ButtonBarState {
             menu_popup,
             open_menu: None,
             bounds: Rc::default(),
+            cached_slots: RefCell::default(),
             _menu_watch: menu_watch,
             _news_task: None,
         }

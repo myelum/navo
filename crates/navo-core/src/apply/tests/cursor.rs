@@ -129,3 +129,19 @@ fn cursor_move_on_an_empty_listing_fails() {
         CommandError::EmptyListing
     );
 }
+
+#[test]
+fn cursor_move_without_an_active_span_does_not_clone_selection() {
+    let mut state = at_work(files(10));
+    let before = std::sync::Arc::clone(state.active_tab().selection_arc());
+    run(
+        &mut state,
+        &Command::PaneCursorMove {
+            to: CursorMove::Down,
+        },
+    );
+    assert!(std::sync::Arc::ptr_eq(
+        &before,
+        state.active_tab().selection_arc()
+    ));
+}
