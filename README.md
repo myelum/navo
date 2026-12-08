@@ -18,7 +18,7 @@ Navo does not copy Total Commander's look. It looks calm and modern, and drawers
 
 ## Your first five minutes
 
-1. Download Navo from the [releases page](https://github.com/trykA123/navo/releases). Unzip the portable zip and run `navo.exe`, or run the installer.
+1. Download Navo from the [releases page](https://github.com/myelum/navo/releases). Unzip the portable zip and run `navo.exe`, or run the installer.
 2. Press Tab to move between the two panes. Press Enter to open a folder and Backspace to go up. Open one folder in each pane.
 3. Move the cursor to a file and press F5. Navo copies it to the other pane, with progress and a journal. F6 moves it. Ctrl+Z undoes the last operation.
 4. Press Ctrl+K and type a few letters of a file or folder. Press Enter to open the top hit.
@@ -46,7 +46,7 @@ Ctrl+Shift+D compares the two panes. A narrow column between them names each res
 
 ### The installer
 
-`Navo-Setup.exe` is a guided installer for one user. It has five pages, never asks for administrator rights and works offline. It checks the folder you pick, updates an existing install in place, and Windows Settings removes it. It is built and tested, and comes with v0.7.0.
+`Navo-Setup.exe` is a guided installer for one user. It has five pages, never asks for administrator rights and works offline. It checks the folder you pick, updates an existing install in place, and Windows Settings removes it. It is built, tested and published on the [releases page](https://github.com/myelum/navo/releases).
 
 ## What Navo is
 
@@ -54,7 +54,7 @@ Navo is for people who move files all day and want to do it from the keyboard. I
 
 It is also built for engineers who work with build output, which is why the F3 viewer reads ELF, MAP, HEX, S-record and CAN files.
 
-Navo ships for Windows as a portable zip with `navo.exe` and as a Velopack installer. Both are on the [releases page](https://github.com/trykA123/navo/releases). A guided installer with a choice of folder is built but not released yet. It also builds and runs on Linux, which is where most development happens.
+Navo ships for Windows as a portable zip with `navo.exe`, a Velopack installer, and the guided `Navo-Setup.exe` with a choice of folder. All three are on the [releases page](https://github.com/myelum/navo/releases). It also builds and runs on Linux, which is where most development happens.
 
 ## The ideas behind it
 
@@ -66,19 +66,18 @@ Navo started from a short list of things Total Commander does not do. Some are b
 | Ctrl+K | One box finds commands, recent folders, open tabs and files. An optional background service keeps a whole-disk index of NTFS drives, so new files show up within a second. | Built |
 | Safety model | Every file operation is planned before it runs. Copy, move, rename and delete run as jobs with progress, cancel and a crash-safe journal. Multi-rename is undone with one Ctrl+Z. Invalid settings files are reported and never overwritten. | Built |
 | Drawer | Panels that open on demand: the folder preview (F3 on a folder), the job list (Alt+J) and modifier hints. Terminal, compare and clipboard views come later. | Partly built |
-| Rich viewers | F3 has simple and rich modes. The rich ELF and MAP view shows memory regions, an address-ordered strip and a treemap of modules. | Built, finishing in the alpha |
+| Rich viewers | F3 has simple and rich modes. The rich ELF and MAP view shows memory regions, an address-ordered strip and a treemap of modules. | Built |
 | Tiled panes | More than two panes, split like tmux or Hyprland. Today there are two panes with tabs and history. | Planned |
-| Saved panel sets | Workspaces on Alt+1 to Alt+9: a saved layout with every pane's tabs, paths, sort and filters. | Planned for the beta |
+| Saved panel sets | Workspaces on Alt+1 to Alt+9: a saved layout with every pane's tabs, paths, sort and filters. | Planned |
 | Pins | Pinned folders on Ctrl+1 to Ctrl+9, pinned tabs and pinned files. | Planned |
 | Plugins | Data packages (themes, keymaps) and sandboxed WebAssembly extensions with explicit permissions. | Designed; planned for v2.0 |
 
 ## Status
 
-Navo is in its alpha (v0.5). It is usable, but it is not finished, and it is not yet safe to trust with files you have no other copy of.
+Navo v1.0 is shipped, and its releases are still marked as pre-releases. It is usable, but it is not finished, and it is not yet safe to trust with files you have no other copy of.
 
 - The foundation phase (v0.1) closed on 15 October 2026.
-- The alpha is now limited to four features: multi-select with drag and drop, the rich ELF and MAP views, Ctrl+K, and multi-rename. Everything else waits for the beta.
-- Each green build of `main` becomes a Windows pre-release on the [releases page](https://github.com/trykA123/rusty/releases). [CHANGELOG.md](CHANGELOG.md) lists what each one changed.
+- Windows builds are published as pre-releases on the [releases page](https://github.com/myelum/navo/releases). [CHANGELOG.md](CHANGELOG.md) lists what each one changed.
 
 What works today, in short: two panes with tabs, history and session restore; a virtualised file list with sorting and a quick filter; copy, move, rename, new folder, Recycle Bin and Shift+Del with a journal; marking with keys, mouse and lasso; drag and drop between panes and onto tabs, crumbs and drives; copy and paste with Explorer; multi-rename; Ctrl+K with the file index; folder and file compare with the Stream; the preview drawer; the activity strip; settings; light and dark themes.
 
@@ -89,9 +88,9 @@ Known gap: drag and drop with other apps is not finished. Dragging files from Na
 | Phase | Goal | State |
 | --- | --- | --- |
 | Foundation, v0.1 | Prove the stack and build the quality gate and CI | Done |
-| Alpha, v0.5 | A file manager the owner uses every day on Windows | In progress |
-| Beta, v0.9 | Safe, configurable and pleasant: modules, workspaces, undo for every job, themes, installer | Next |
-| v1.0 | Replaces Total Commander for daily work: find by content, archives as folders, compare and sync, checksums | Planned |
+| Alpha, v0.5 | A file manager the owner uses every day on Windows | Superseded by v1.0 |
+| Beta, v0.9 | Safe, configurable and pleasant: modules, workspaces, undo for every job, themes, installer | Superseded by v1.0 |
+| v1.0 | Floating Settings window, optional automotive viewers, Memory Workbench v2 | Shipped |
 | v1.1 and v1.2 | Preview pane and thumbnails; Git, duplicates, disk usage, tray and summon hotkey | Planned |
 | v2.0 | Open platform: WebAssembly plugins, plugin SDK, embedded terminal, remote file systems | Planned |
 
