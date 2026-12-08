@@ -9,7 +9,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
-/// Folders whose tracked files belong to the private navo-internal repo.
+/// Folders whose tracked files belong to a separate private repository.
 const INTERNAL_DIRS: [&str; 5] = ["plans/", "design/", "testing/", "spikes/", "docs/"];
 /// The one `docs/` file the app compiles in, so it stays public.
 const USER_GUIDE: &str = "docs/user-guide.md";

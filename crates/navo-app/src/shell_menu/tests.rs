@@ -48,8 +48,8 @@ fn a_folder_outside_the_local_disk_gets_an_empty_background_menu() {
 
 #[test]
 fn the_shell_gets_a_drive_path_without_the_verbatim_prefix() {
-    let path = std::path::PathBuf::from(r"\\?\C:\WORK_STUFF\paperwing");
-    assert_eq!(shell_form(path), Ok(r"C:\WORK_STUFF\paperwing".into()));
+    let path = std::path::PathBuf::from(r"\\?\C:\test\project");
+    assert_eq!(shell_form(path), Ok(r"C:\test\project".into()));
 }
 
 #[test]

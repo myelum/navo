@@ -4,7 +4,7 @@ node_modules/
 .DS_Store
 Thumbs.db
 
-# Internal material lives in navo-internal
+# Internal material lives in a separate private repository
 /plans/
 /design/
 /testing/
