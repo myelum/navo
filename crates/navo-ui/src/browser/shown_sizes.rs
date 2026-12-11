@@ -118,11 +118,9 @@ impl Browser {
 
     #[cfg(test)]
     pub(super) fn expire_cached_volume_kinds(&mut self) {
-        let expired = Instant::now()
-            .checked_sub(KIND_CACHE_TTL + Duration::from_secs(1))
-            .unwrap_or_else(Instant::now);
-        for (_, cached_at) in self.sizes.shown.known_kinds.values_mut() {
-            *cached_at = expired;
+        let now = Instant::now();
+        for (_, expires_at) in self.sizes.shown.known_kinds.values_mut() {
+            *expires_at = now;
         }
     }
 
@@ -141,8 +139,8 @@ impl Browser {
         else {
             return;
         };
-        if let Some((kind, cached_at)) = self.sizes.shown.known_kinds.get(&volume).copied() {
-            if cached_at.elapsed() < KIND_CACHE_TTL {
+        if let Some((kind, expires_at)) = self.sizes.shown.known_kinds.get(&volume).copied() {
+            if Instant::now() < expires_at {
                 self.plan_known_shown_kind(tab, kind);
                 return;
             }
@@ -204,7 +202,7 @@ impl Browser {
             self.sizes
                 .shown
                 .known_kinds
-                .insert(volume, (kind, Instant::now()));
+                .insert(volume, (kind, Instant::now() + KIND_CACHE_TTL));
         }
         if !self.sizes.shown.is_on || !is_local(kind) {
             return;

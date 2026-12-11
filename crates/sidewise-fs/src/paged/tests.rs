@@ -534,3 +534,27 @@ fn cross_page_read_after_atomic_replace_never_splices_old_and_new_generations() 
     #[cfg(target_os = "linux")]
     assert_eq!(open_fds_for(&path), 0);
 }
+
+#[test]
+fn stale_reused_handle_after_past_end_replacement_does_not_poison_v2_cache() {
+    let (dir, path) = file_with(PAGE + 10);
+    let file = PagedFile::open(&path).expect("open paged file");
+    let v2 = vec![0x7Bu8; 3 * PAGE_SIZE];
+    let swap_dir = dir.path().to_path_buf();
+    let swap_path = path.clone();
+    let swap_bytes = v2.clone();
+    file.stat_hook.set(Box::new(move || {
+        let staging = swap_dir.join("v2.staging");
+        fs::write(&staging, &swap_bytes).unwrap();
+        fs::rename(&staging, &swap_path).unwrap();
+    }));
+
+    // Uncached multi-page read opens V1, reads PAGE + 10, then hits past_end() which discovers
+    // the larger V2 file. The stale V1 handle must be dropped and never poison V2's page cache.
+    let got = read(&file, 0, 2 * PAGE_SIZE);
+    assert_eq!(got, vec![0x7Bu8; 2 * PAGE_SIZE]);
+    assert_eq!(read(&file, 0, 2 * PAGE_SIZE), vec![0x7Bu8; 2 * PAGE_SIZE]);
+    assert!(file.take_rewritten());
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0);
+}

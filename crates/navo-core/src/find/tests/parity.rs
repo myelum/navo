@@ -434,5 +434,15 @@ fn folded_spans_do_not_truncate_trailing_dotted_capital_i() -> TestResult {
     out.clear();
     compiled.spans(embedded, &mut out);
     assert_eq!(out, vec![2..5]);
+
+    // Adjacent folded matches inside multi-char lowercase expansions must merge instead of overlap.
+    let overlap_query = Compiled::new(&FindQuery::parse("\u{0307}i"))?;
+    let dotted = "\u{0130}\u{0130}\u{0130}";
+    out.clear();
+    overlap_query.spans(dotted, &mut out);
+    assert_eq!(out, vec![0..dotted.len()]);
+    for pair in out.windows(2) {
+        assert!(pair[0].end <= pair[1].start, "overlapping spans: {out:?}");
+    }
     Ok(())
 }

@@ -175,7 +175,14 @@ fn push_folded(matcher: &AhoCorasick, text: &str, out: &mut Vec<Range<usize>>) {
         }
     }
     for found in matcher.find_iter(&folded) {
-        out.push(folded_span(text, &starts, found));
+        let span = folded_span(text, &starts, found);
+        if let Some(last) = out.last_mut()
+            && span.start < last.end
+        {
+            last.end = last.end.max(span.end);
+        } else {
+            out.push(span);
+        }
     }
 }
 

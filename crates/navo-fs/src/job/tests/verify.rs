@@ -221,10 +221,12 @@ fn a_verified_copy_of_a_read_only_file_ends_done_and_stays_read_only() {
 struct CountingLocalFs {
     inner: LocalFs,
     source_path: String,
+    #[cfg(not(windows))]
     source_os_path: std::path::PathBuf,
     source_hash_calls: std::sync::atomic::AtomicUsize,
     target_uncached_calls: std::sync::atomic::AtomicUsize,
     corrupt_target_on_verify: std::sync::atomic::AtomicBool,
+    #[cfg(not(windows))]
     mutate_source_on_progress: std::sync::atomic::AtomicBool,
 }
 
@@ -236,14 +238,17 @@ impl CountingLocalFs {
                 .path()
                 .to_text()
                 .to_owned(),
+            #[cfg(not(windows))]
             source_os_path: source.to_path_buf(),
             source_hash_calls: std::sync::atomic::AtomicUsize::new(0),
             target_uncached_calls: std::sync::atomic::AtomicUsize::new(0),
             corrupt_target_on_verify: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(not(windows))]
             mutate_source_on_progress: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
+    #[cfg(not(windows))]
     fn maybe_mutate_source_in_place(&self, written: u64) {
         use std::io::{Seek, SeekFrom, Write};
         if written > 0
@@ -260,6 +265,9 @@ impl CountingLocalFs {
             file.sync_all().expect("sync torn source");
         }
     }
+
+    #[cfg(windows)]
+    fn maybe_mutate_source_in_place(&self, _written: u64) {}
 
     fn source_hashes(&self) -> usize {
         self.source_hash_calls
@@ -600,6 +608,10 @@ fn verified_local_strict_copy_and_empty_file_avoid_source_reread() {
     }
 }
 
+// On Windows, LocalFs delegates verified copies to CopyFile2 (which denies concurrent writers via
+// share mode and always returns `digest: None` / `ReadAgain`), so opening the source for in-place
+// mutation inside the progress callback would fail with `ERROR_SHARING_VIOLATION`.
+#[cfg(not(windows))]
 #[test]
 fn verified_local_copy_catches_in_place_same_size_source_edit() {
     let exe = std::env::current_exe().expect("current_exe");

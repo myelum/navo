@@ -467,3 +467,131 @@ fn ods_guard_rejects_wide_16384_col_string_cloning_bomb() {
         .expect("expected TooLarge for wide string cloning bomb");
     assert!(matches!(err, SourceError::TooLarge { .. }), "{err:?}");
 }
+
+#[test]
+fn ods_guard_rejects_payload_cap_under_cell_limit_entities_and_space_runs() {
+    let dir = TempDir::new().unwrap();
+
+    // Single row (16,384 cells << 2M cell limit) whose cloned string exceeds 64 MiB payload cap.
+    let big_str = "S".repeat(8_192);
+    let payload_only_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row>
+      <table:table-cell table:number-columns-repeated="16384" office:value-type="string"><text:p>{big_str}</text:p></table:table-cell>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#
+    );
+    let err =
+        SpreadsheetTableSource::open(write_ods(dir.path(), "payload_only.ods", &payload_only_xml))
+            .err()
+            .expect("expected TooLarge for single-row payload bomb");
+    assert!(
+        matches!(err, SourceError::TooLarge { ref detail, .. } if detail.contains("payload exceeds")),
+        "{err:?}"
+    );
+
+    // Space-run <text:s text:c="..."/> (both plain and entity-encoded attribute) in a single cell.
+    for (name, count_attr) in [
+        ("space_run.ods", "2147483647"),
+        ("space_run_entity.ods", "&#52;000000000"),
+    ] {
+        let space_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row>
+      <table:table-cell office:value-type="string"><text:p><text:s text:c="{count_attr}"/></text:p></table:table-cell>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#
+        );
+        let err = SpreadsheetTableSource::open(write_ods(dir.path(), name, &space_xml))
+            .err()
+            .expect("expected TooLarge for text:s space-run bomb");
+        assert!(
+            matches!(err, SourceError::TooLarge { ref detail, .. } if detail.contains("payload exceeds")),
+            "{name}: {err:?}"
+        );
+    }
+
+    // Event::GeneralRef entity expansion bomb under the 2M cell cap.
+    let entities = "&lt;".repeat(2_048);
+    let entity_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row>
+      <table:table-cell table:number-columns-repeated="16384" office:value-type="string"><text:p>{entities}</text:p></table:table-cell>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#
+    );
+    let err = SpreadsheetTableSource::open(write_ods(dir.path(), "entity_bomb.ods", &entity_xml))
+        .err()
+        .expect("expected TooLarge for GeneralRef entity bomb");
+    assert!(
+        matches!(err, SourceError::TooLarge { ref detail, .. } if detail.contains("payload exceeds")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn ods_guard_rejects_duplicate_attrs_bounding_box_widening_and_zero_row_repeat_bombs() {
+    let dir = TempDir::new().unwrap();
+
+    // Duplicate table:formula attribute must fail closed instead of dropping the second attr.
+    let dup_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row>
+      <table:table-cell table:formula="=1" table:formula="=2"/>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#;
+    let err = SpreadsheetTableSource::open(write_ods(dir.path(), "dup_attr.ods", dup_xml))
+        .err()
+        .expect("expected Spreadsheet error for duplicate attribute");
+    assert!(matches!(err, SourceError::Spreadsheet { .. }), "{err:?}");
+
+    // Narrow rows followed by one wide row expand the table bounding box (6101 * 16384 > 2M).
+    let widen_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row table:number-rows-repeated="6100">
+      <table:table-cell office:value="1"/>
+    </table:table-row>
+    <table:table-row>
+      <table:table-cell table:number-columns-repeated="16383"/>
+      <table:table-cell office:value="1"/>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#;
+    let err = SpreadsheetTableSource::open(write_ods(dir.path(), "bbox_widen.ods", widen_xml))
+        .err()
+        .expect("expected TooLarge for narrow-then-wide bounding box");
+    assert!(matches!(err, SourceError::TooLarge { .. }), "{err:?}");
+
+    // Zero row repeat still materializes one row of cloned cells inside calamine::read_row.
+    let big_str = "Z".repeat(8_192);
+    let zero_repeat_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row table:number-rows-repeated="0">
+      <table:table-cell table:number-columns-repeated="16384" office:value-type="string"><text:p>{big_str}</text:p></table:table-cell>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#
+    );
+    let err =
+        SpreadsheetTableSource::open(write_ods(dir.path(), "zero_repeat.ods", &zero_repeat_xml))
+            .err()
+            .expect("expected TooLarge for zero-repeat payload bomb");
+    assert!(
+        matches!(err, SourceError::TooLarge { ref detail, .. } if detail.contains("payload exceeds")),
+        "{err:?}"
+    );
+}

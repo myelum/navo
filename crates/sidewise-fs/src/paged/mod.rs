@@ -330,15 +330,15 @@ impl PagedFile {
         &self,
         offset: u64,
         buf: &mut [u8],
-        opened: &mut Option<(File, bool)>,
-    ) -> Result<(usize, bool), String> {
+        opened: &mut Option<(File, Option<u64>)>,
+    ) -> Result<(usize, PageSync), String> {
         if self.past_end(offset) {
-            return Ok((0, false));
+            return Ok((0, PageSync::Existing));
         }
         let number = offset / PAGE;
         let within = usize::try_from(offset % PAGE).unwrap_or(0);
         if let Some(count) = self.copy_cached(number, within, buf) {
-            return Ok((count, false));
+            return Ok((count, PageSync::Existing));
         }
         let mut fresh_stat = None;
         if opened.is_none() {
@@ -346,11 +346,12 @@ impl PagedFile {
             let stat = self.stat_file(&file);
             #[cfg(test)]
             self.stat_hook.run();
+            let seq = stat.as_ref().map(|item| item.seq);
             fresh_stat = Some(stat);
-            *opened = Some((file, false));
+            *opened = Some((file, seq));
         }
-        let Some((file, stale)) = opened.as_mut() else {
-            return Ok((0, false));
+        let Some((file, handle_seq)) = opened.as_ref() else {
+            return Ok((0, PageSync::Existing));
         };
         let mut bytes = vec![0u8; PAGE_SIZE];
         let read = read_file(file, number * PAGE, &mut bytes)?;
@@ -358,22 +359,37 @@ impl PagedFile {
         let count = copy_out(&bytes, within, buf);
         let mut cache = self.cache();
         cache.reads += 1;
-        let mut replaced = false;
+        let mut applied_stale = false;
+        let mut applied_fresh = false;
         if let Some(stat) = fresh_stat {
             let outcome = self.apply(&mut cache, stat, Some(file));
-            *stale = outcome == Apply::Stale;
-            replaced = outcome == Apply::Replaced;
+            applied_stale = outcome == Apply::Stale;
+            applied_fresh = !applied_stale;
         }
-        if *stale {
-            return Ok((count, false));
+        if applied_stale || handle_seq.is_some_and(|seq| seq < cache.applied) {
+            return Ok((count, PageSync::StaleHandle));
         }
-        cache.pages.retain(|page| page.number != number);
-        if cache.pages.len() >= CACHE_PAGES {
-            cache.pages.pop();
+        if !bytes.is_empty() {
+            cache.pages.retain(|page| page.number != number);
+            if cache.pages.len() >= CACHE_PAGES {
+                cache.pages.pop();
+            }
+            cache.pages.insert(0, Page { number, bytes });
         }
-        cache.pages.insert(0, Page { number, bytes });
-        Ok((count, replaced))
+        let sync = if applied_fresh {
+            PageSync::FreshHandle
+        } else {
+            PageSync::Existing
+        };
+        Ok((count, sync))
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageSync {
+    Existing,
+    FreshHandle,
+    StaleHandle,
 }
 
 fn copy_out(page: &[u8], within: usize, buf: &mut [u8]) -> usize {
@@ -416,13 +432,23 @@ impl ByteSource for PagedFile {
         let mut opened = None;
         let mut filled = 0;
         while filled < buf.len() {
-            let (count, replaced) =
+            let (count, sync) =
                 self.copy_from_page(offset + filled as u64, &mut buf[filled..], &mut opened)?;
-            if (replaced || self.revision() != start_rev) && filled > 0 && !retried {
+            let rev = self.revision();
+            let drop_handle = matches!(sync, PageSync::StaleHandle)
+                || (matches!(sync, PageSync::Existing) && rev != start_rev);
+            if drop_handle {
+                opened = None;
+            }
+            let retry_needed = drop_handle || (rev != start_rev && filled > 0);
+            if retry_needed && !retried {
                 filled = 0;
-                start_rev = self.revision();
+                start_rev = rev;
                 retried = true;
                 continue;
+            }
+            if rev != start_rev {
+                start_rev = rev;
             }
             if count == 0 {
                 break;

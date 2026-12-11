@@ -105,6 +105,10 @@ impl SourceSnapshot {
     }
 }
 
+/// Verifies that the source handle and path still match `before` after streaming so concurrent
+/// in-place edits or path swaps fall back to `ReadAgain`. On coarse-timestamp filesystems (such as
+/// FAT/exFAT on Linux, ~2 s granularity), `ctime` precision is the strongest metadata signal
+/// available without an unconditional second source read.
 #[cfg(not(windows))]
 fn source_unchanged(
     input: &File,
