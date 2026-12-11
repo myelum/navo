@@ -90,9 +90,10 @@ impl Drop for Verifying<'_> {
 
 /// Where the expected (source) hash of a copied file comes from.
 pub(super) enum SourceDigest {
-    /// Hash the source again with a second, cached read.
+    /// Hash the source again with a second, cached read (e.g. O(1) CoW block-clone or providers
+    /// that do not stream bytes through userspace).
     ReadAgain,
-    /// BLAKE3 of the bytes as the stream read them.
+    /// BLAKE3 of the source bytes computed in-flight while copying, avoiding a second source read.
     Streamed([u8; 32]),
     /// The source program wrote the file itself (or the job does not verify); the file counts as
     /// unverified.

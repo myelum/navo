@@ -212,6 +212,355 @@ fn a_verified_copy_of_a_read_only_file_ends_done_and_stays_read_only() {
             reason = "test cleanup: lets the temp folder be removed on Windows"
         )]
         writable.set_readonly(false);
-        std::fs::set_permissions(path, writable).unwrap();
+        std::fs::set_permissions(path, writable).expect("restore writable");
+    }
+}
+
+/// Wraps `LocalFs` to count `content_hash` / `content_hash_uncached` calls and optionally corrupt
+/// a target file right before uncached verification reads it.
+struct CountingLocalFs {
+    inner: LocalFs,
+    source_path: String,
+    source_hash_calls: std::sync::atomic::AtomicUsize,
+    target_uncached_calls: std::sync::atomic::AtomicUsize,
+    corrupt_target_on_verify: std::sync::atomic::AtomicBool,
+}
+
+impl CountingLocalFs {
+    fn new(source: &std::path::Path) -> Self {
+        Self {
+            inner: LocalFs::new(),
+            source_path: super::cross_provider::local(source)
+                .path()
+                .to_text()
+                .to_owned(),
+            source_hash_calls: std::sync::atomic::AtomicUsize::new(0),
+            target_uncached_calls: std::sync::atomic::AtomicUsize::new(0),
+            corrupt_target_on_verify: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn source_hashes(&self) -> usize {
+        self.source_hash_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn target_uncached_hashes(&self) -> usize {
+        self.target_uncached_calls
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl crate::Provider for CountingLocalFs {
+    fn id(&self) -> navo_core::ProviderId {
+        self.inner.id()
+    }
+
+    fn capabilities(&self) -> crate::Capabilities {
+        self.inner.capabilities()
+    }
+
+    fn list(
+        &self,
+        folder: &navo_core::Location,
+        sink: &mut dyn crate::ListSink,
+        cancel: &CancelToken,
+    ) -> Result<(), FsError> {
+        self.inner.list(folder, sink, cancel)
+    }
+
+    fn metadata(&self, location: &navo_core::Location) -> Result<crate::FsEntry, FsError> {
+        self.inner.metadata(location)
+    }
+}
+
+impl ProviderOps for CountingLocalFs {
+    fn create_folder(&self, location: &navo_core::Location) -> Result<(), FsError> {
+        self.inner.create_folder(location)
+    }
+
+    fn create_file(&self, location: &navo_core::Location) -> Result<(), FsError> {
+        self.inner.create_file(location)
+    }
+
+    fn copy_file(
+        &self,
+        source: &navo_core::Location,
+        target: &navo_core::Location,
+        progress: &mut dyn FnMut(u64),
+        cancel: &CancelToken,
+    ) -> Result<u64, FsError> {
+        self.inner.copy_file(source, target, progress, cancel)
+    }
+
+    fn copy_file_owned(
+        &self,
+        request: crate::OwnedCopy<'_>,
+        control: crate::CopyControl<'_>,
+    ) -> Result<u64, FsError> {
+        self.inner.copy_file_owned(request, control)
+    }
+
+    fn copy_moved_file(
+        &self,
+        request: crate::MoveCopy<'_>,
+        control: crate::CopyControl<'_>,
+    ) -> Result<(u64, Option<crate::CopiedSource>), FsError> {
+        self.inner.copy_moved_file(request, control)
+    }
+
+    fn copy_file_verified(
+        &self,
+        request: crate::MoveCopy<'_>,
+        control: crate::CopyControl<'_>,
+    ) -> Result<crate::VerifiedCopy, FsError> {
+        self.inner.copy_file_verified(request, control)
+    }
+
+    fn copy_moved_file_verified(
+        &self,
+        request: crate::MoveCopy<'_>,
+        control: crate::CopyControl<'_>,
+    ) -> Result<crate::VerifiedCopy, FsError> {
+        self.inner.copy_moved_file_verified(request, control)
+    }
+
+    fn remove_copied_source(
+        &self,
+        location: &navo_core::Location,
+        expected: crate::CopiedSource,
+    ) -> Result<(), FsError> {
+        self.inner.remove_copied_source(location, expected)
+    }
+
+    fn copied_source_at(
+        &self,
+        location: &navo_core::Location,
+    ) -> Result<Option<crate::CopiedSource>, FsError> {
+        self.inner.copied_source_at(location)
+    }
+
+    fn rename(
+        &self,
+        source: &navo_core::Location,
+        target: &navo_core::Location,
+    ) -> Result<(), FsError> {
+        self.inner.rename(source, target)
+    }
+
+    fn replace(
+        &self,
+        source: &navo_core::Location,
+        target: &navo_core::Location,
+    ) -> Result<(), FsError> {
+        self.inner.replace(source, target)
+    }
+
+    fn remove_file(&self, location: &navo_core::Location) -> Result<(), FsError> {
+        self.inner.remove_file(location)
+    }
+
+    fn remove_link(&self, location: &navo_core::Location) -> Result<(), FsError> {
+        self.inner.remove_link(location)
+    }
+
+    fn remove_empty_folder(&self, location: &navo_core::Location) -> Result<(), FsError> {
+        self.inner.remove_empty_folder(location)
+    }
+
+    fn recycle(&self, location: &navo_core::Location) -> Result<(), FsError> {
+        self.inner.recycle(location)
+    }
+
+    fn file_identity(
+        &self,
+        location: &navo_core::Location,
+    ) -> Result<Option<crate::FileIdentity>, FsError> {
+        self.inner.file_identity(location)
+    }
+
+    fn volume_serial(&self, location: &navo_core::Location) -> Result<Option<u64>, FsError> {
+        self.inner.volume_serial(location)
+    }
+
+    fn canonical(
+        &self,
+        location: &navo_core::Location,
+    ) -> Result<Option<navo_core::Location>, FsError> {
+        self.inner.canonical(location)
+    }
+
+    fn flush(&self, location: &navo_core::Location) -> Result<(), FsError> {
+        self.inner.flush(location)
+    }
+
+    fn content_hash(
+        &self,
+        location: &navo_core::Location,
+        cancel: &CancelToken,
+    ) -> Result<[u8; 32], FsError> {
+        if location.path().to_text() == self.source_path {
+            self.source_hash_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.inner.content_hash(location, cancel)
+    }
+
+    fn content_hash_uncached(
+        &self,
+        location: &navo_core::Location,
+        cancel: &CancelToken,
+    ) -> Result<crate::UncachedHash, FsError> {
+        self.target_uncached_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self
+            .corrupt_target_on_verify
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            let path = crate::os_path(location)?;
+            let mut data = std::fs::read(&path).expect("read target to corrupt");
+            if let Some(first) = data.first_mut() {
+                *first ^= 0xFF;
+            }
+            std::fs::write(&path, &data).expect("write corrupted target");
+        }
+        self.inner.content_hash_uncached(location, cancel)
+    }
+}
+
+#[test]
+fn verified_local_copy_streams_source_digest_without_rereading_source() {
+    let exe = std::env::current_exe().expect("current_exe");
+    let dir = tempfile::tempdir_in(exe.parent().expect("exe parent")).expect("tempdir");
+    let bytes: Vec<u8> = (0..131_072_u32).map(|at| ((at * 13) % 251) as u8).collect();
+    let (source, target) = (dir.path().join("src.bin"), dir.path().join("dst.bin"));
+    std::fs::write(&source, &bytes).expect("write source");
+    let plan = local_plan(&source, &target, bytes.len() as u64);
+    let spy = CountingLocalFs::new(&source);
+    let count = VerifyCount::default();
+
+    let outcome = run_verified(&mut Harness::default(), &spy, (&plan, 0), Some(&count));
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(std::fs::read(&target).expect("read target"), bytes);
+    assert_eq!((count.verified(), count.unverified()), (1, 0));
+    assert_eq!(
+        spy.source_hashes(),
+        0,
+        "verified local copy must compute SourceDigest::Streamed in-flight without calling content_hash on source"
+    );
+    assert_eq!(spy.target_uncached_hashes(), 1);
+}
+
+#[test]
+fn verified_local_copy_detects_destination_corruption_without_rereading_source() {
+    let exe = std::env::current_exe().expect("current_exe");
+    let dir = tempfile::tempdir_in(exe.parent().expect("exe parent")).expect("tempdir");
+    let bytes: Vec<u8> = (0..65_536_u32).map(|at| ((at * 7) % 251) as u8).collect();
+    let (source, target) = (dir.path().join("src.bin"), dir.path().join("dst.bin"));
+    std::fs::write(&source, &bytes).expect("write source");
+    let plan = local_plan(&source, &target, bytes.len() as u64);
+    let spy = CountingLocalFs::new(&source);
+    spy.corrupt_target_on_verify
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let count = VerifyCount::default();
+
+    let outcome = run_verified(&mut Harness::default(), &spy, (&plan, 0), Some(&count));
+    assert_eq!(failure(&outcome), Some((0, FsErrorKind::VerifyFailed)));
+    assert!(!target.exists(), "corrupted target must not be placed");
+    assert_eq!(spy.source_hashes(), 0);
+    assert_eq!(spy.target_uncached_hashes(), 1);
+    assert_eq!((count.verified(), count.unverified()), (0, 0));
+}
+
+#[test]
+fn verified_local_move_streams_source_digest_and_keeps_source_on_corruption() {
+    let exe = std::env::current_exe().expect("current_exe");
+    let dir = tempfile::tempdir_in(exe.parent().expect("exe parent")).expect("tempdir");
+    let bytes: Vec<u8> = (0..98_304_u32).map(|at| ((at * 11) % 251) as u8).collect();
+    let (source, target) = (
+        dir.path().join("move_src.bin"),
+        dir.path().join("move_dst.bin"),
+    );
+    std::fs::write(&source, &bytes).expect("write source");
+    let move_plan = OperationPlan {
+        kind: OpKind::Move,
+        steps: vec![
+            Step::CopyFile {
+                source: super::cross_provider::local(&source),
+                target: super::cross_provider::local(&target),
+                size: bytes.len() as u64,
+            },
+            Step::RemoveFile {
+                location: super::cross_provider::local(&source),
+            },
+        ],
+        totals: Totals {
+            files: 1,
+            folders: 0,
+            bytes: bytes.len() as u64,
+        },
+        conflicts: Vec::new(),
+        risks: Vec::new(),
+    };
+
+    // Corrupted destination must fail VerifyFailed and preserve source with zero source re-reads.
+    let corrupt_spy = CountingLocalFs::new(&source);
+    corrupt_spy
+        .corrupt_target_on_verify
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let count = VerifyCount::default();
+    let failed = run_verified(
+        &mut Harness::default(),
+        &corrupt_spy,
+        (&move_plan, 0),
+        Some(&count),
+    );
+    assert_eq!(failure(&failed), Some((0, FsErrorKind::VerifyFailed)));
+    assert_eq!(std::fs::read(&source).expect("source preserved"), bytes);
+    assert!(!target.exists());
+    assert_eq!(corrupt_spy.source_hashes(), 0);
+
+    // Clean move succeeds, removes source, and computes source digest in-flight.
+    let ok_spy = CountingLocalFs::new(&source);
+    let ok_count = VerifyCount::default();
+    let done = run_verified(
+        &mut Harness::default(),
+        &ok_spy,
+        (&move_plan, 0),
+        Some(&ok_count),
+    );
+    assert_eq!(done, JobOutcome::Done);
+    assert_eq!(std::fs::read(&target).expect("moved target"), bytes);
+    assert!(!source.exists(), "unchanged move source must be removed");
+    assert_eq!((ok_count.verified(), ok_count.unverified()), (1, 0));
+    assert_eq!(ok_spy.source_hashes(), 0);
+    assert_eq!(ok_spy.target_uncached_hashes(), 1);
+}
+
+#[test]
+fn verified_local_strict_copy_and_empty_file_avoid_source_reread() {
+    let exe = std::env::current_exe().expect("current_exe");
+    let dir = tempfile::tempdir_in(exe.parent().expect("exe parent")).expect("tempdir");
+
+    for (name, payload) in [
+        ("strict.bin", vec![42u8; 40_960]),
+        ("empty.bin", Vec::new()),
+    ] {
+        let source = dir.path().join(format!("src_{name}"));
+        let target = dir.path().join(format!("dst_{name}"));
+        std::fs::write(&source, &payload).expect("write source");
+        let plan = local_plan(&source, &target, payload.len() as u64);
+        let spy = CountingLocalFs::new(&source);
+        let count = VerifyCount::default();
+        let mut harness = Harness {
+            keeps_held: true,
+            ..Harness::default()
+        };
+        let outcome = run_verified(&mut harness, &spy, (&plan, 0), Some(&count));
+        assert_eq!(outcome, JobOutcome::Done);
+        assert_eq!(std::fs::read(&target).expect("read target"), payload);
+        assert_eq!((count.verified(), count.unverified()), (1, 0));
+        assert_eq!(spy.source_hashes(), 0);
+        assert_eq!(spy.target_uncached_hashes(), 1);
     }
 }

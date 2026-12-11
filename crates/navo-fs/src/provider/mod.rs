@@ -11,7 +11,7 @@ pub use cancel::CancelToken;
 pub use navo_core::EntryKind;
 pub use ops::{
     CopiedSource, FileIdentity, FileIdentityKind, GitPauseGuard, ProviderOps, ReadSource,
-    UncachedHash, UnixAccess,
+    UncachedHash, UnixAccess, VerifiedCopy,
 };
 pub use owned::{CopyControl, MoveCopy, OwnedCopy, StreamWrite};
 pub(crate) use verified::Seen;

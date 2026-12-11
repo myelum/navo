@@ -67,7 +67,7 @@ pub use provider::{
     AclRow, Attributes, CancelToken, Capabilities, CopiedSource, CopyControl, DetailAttributes,
     EntryBatch, EntryKind, FileDetails, FileIdentity, FileIdentityKind, FsEntry, GitPauseGuard,
     LinkKey, ListSink, MoveCopy, MoveProof, OwnedCopy, Provider, ProviderOps, ReadSource,
-    RenameSkip, SizeEntry, StreamWrite, UncachedHash, UnixAccess, VerifiedRename,
+    RenameSkip, SizeEntry, StreamWrite, UncachedHash, UnixAccess, VerifiedCopy, VerifiedRename,
 };
 pub use scan::{existing_at, scan};
 pub use sidewise_fs::walk;

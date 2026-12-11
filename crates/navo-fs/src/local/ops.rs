@@ -173,6 +173,34 @@ impl ProviderOps for LocalFs {
         }
     }
 
+    fn copy_file_verified(
+        &self,
+        request: crate::MoveCopy<'_>,
+        control: crate::CopyControl<'_>,
+    ) -> Result<crate::VerifiedCopy, FsError> {
+        super::copy_pump::copy_stream_hashed(request, control).map(|(written, _, hash)| {
+            crate::VerifiedCopy {
+                written,
+                source: None,
+                digest: Some(hash),
+            }
+        })
+    }
+
+    fn copy_moved_file_verified(
+        &self,
+        request: crate::MoveCopy<'_>,
+        control: crate::CopyControl<'_>,
+    ) -> Result<crate::VerifiedCopy, FsError> {
+        super::copy_pump::copy_stream_hashed(request, control).map(|(written, read, hash)| {
+            crate::VerifiedCopy {
+                written,
+                source: Some(read),
+                digest: Some(hash),
+            }
+        })
+    }
+
     fn write_new(
         &self,
         request: crate::StreamWrite<'_>,

@@ -310,6 +310,9 @@ fn transfer(
         return super::stream::stream(copier, (step, temp), progress, created);
     }
     let control = CopyControl { progress, cancel };
+    if copier.verify.is_some() {
+        return transfer_verified(copier, (step, temp), created, control);
+    }
     let written = if copier.removals.moves() {
         let request = MoveCopy {
             source: step.source,
@@ -328,6 +331,32 @@ fn transfer(
         ops.copy_file(step.source, temp, control.progress, cancel)
     }?;
     Ok((written, SourceDigest::ReadAgain))
+}
+
+/// Transfers a same-provider file when verification is active, returning `SourceDigest::Streamed`
+/// whenever the provider computed the source BLAKE3 digest in-flight during its single read.
+fn transfer_verified(
+    copier: &Copier<'_>,
+    (step, temp): (&CopyStep<'_>, &Location),
+    created: &mut dyn FnMut(FileIdentity) -> Result<(), FsError>,
+    control: CopyControl<'_>,
+) -> Result<(u64, SourceDigest), FsError> {
+    let request = MoveCopy {
+        source: step.source,
+        target: temp,
+        created: copier.strict.then_some(created),
+    };
+    let outcome = if copier.removals.moves() {
+        copier
+            .removals
+            .copy_source_verified(copier.ops, request, control)?
+    } else {
+        copier.ops.copy_file_verified(request, control)?
+    };
+    let digest = outcome
+        .digest
+        .map_or(SourceDigest::ReadAgain, SourceDigest::Streamed);
+    Ok((outcome.written, digest))
 }
 
 fn flush_folder(ops: &dyn ProviderOps, flush: bool, target: &Location) -> Result<(), FsError> {

@@ -1,10 +1,11 @@
 use std::cell::RefCell;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{Read, Write};
+use std::path::Path;
 
 use navo_core::{FsError, FsErrorKind, Location};
 
-use super::{error, io_error};
+use super::{copied_source, error, identity, io_error, os_path};
 const CHUNK: usize = 1 << 20;
 
 thread_local! {
@@ -50,13 +51,95 @@ pub(super) fn pump<R: Read + ?Sized>(
     output: &mut File,
     control: &mut crate::CopyControl<'_>,
 ) -> Result<u64, PumpError> {
+    with_buffer(|buffer| pump_into(input, output, control, buffer, None))
+}
+
+/// Streams `input` into `output` using the 1 MiB thread-local buffer while computing the BLAKE3
+/// digest of the copied bytes in-flight.
+pub(super) fn pump_hashed<R: Read + ?Sized>(
+    input: &mut R,
+    output: &mut File,
+    control: &mut crate::CopyControl<'_>,
+) -> Result<(u64, [u8; 32]), PumpError> {
+    let mut hasher = blake3::Hasher::new();
+    let total = with_buffer(|buffer| pump_into(input, output, control, buffer, Some(&mut hasher)))?;
+    Ok((total, *hasher.finalize().as_bytes()))
+}
+
+/// Copies `request.source` into the new file `request.target` in a single sequential read,
+/// computing the source BLAKE3 digest in-flight and capturing `CopiedSource` from that same open
+/// source handle.
+pub(super) fn copy_stream_hashed(
+    request: crate::MoveCopy<'_>,
+    mut control: crate::CopyControl<'_>,
+) -> Result<(u64, crate::CopiedSource, [u8; 32]), FsError> {
+    if control.cancel.is_cancelled() {
+        return Err(error(FsErrorKind::Cancelled, request.target));
+    }
+    let mut input = File::open(os_path(request.source)?)
+        .map_err(|failure| io_error(&failure, request.source))?;
+    let metadata = input
+        .metadata()
+        .map_err(|failure| io_error(&failure, request.source))?;
+    let read =
+        copied_source(&input, &metadata).map_err(|failure| io_error(&failure, request.source))?;
+    let target_path = os_path(request.target)?;
+    let mut output = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&target_path)
+        .map_err(|failure| io_error(&failure, request.target))?;
+    let strict_stamp = request.created.is_some();
+    if let Some(created) = request.created {
+        let found = identity::from_file(&output)
+            .map_err(|failure| io_error(&failure, request.target))?
+            .ok_or_else(|| error(FsErrorKind::IdentityUnavailable, request.target))?;
+        created(found)?;
+    }
+    let (total, hash) = pump_hashed(&mut input, &mut output, &mut control)
+        .map_err(|failure| failure.located(request.source, request.target))?;
+    finish_copied_output(output, &target_path, &metadata, strict_stamp)
+        .map_err(|failure| io_error(&failure, request.target))?;
+    Ok((total, read, hash))
+}
+
+fn finish_copied_output(
+    output: File,
+    target_path: &Path,
+    metadata: &fs::Metadata,
+    strict_stamp: bool,
+) -> std::io::Result<()> {
+    if let Ok(modified) = metadata.modified() {
+        let stamped = output.set_modified(modified);
+        if strict_stamp {
+            stamped?;
+        }
+    }
+    output.sync_all()?;
+    if metadata.permissions().readonly() {
+        let mut permissions = metadata.permissions();
+        permissions.set_readonly(true);
+        let applied = output.set_permissions(permissions);
+        if strict_stamp {
+            applied?;
+        } else if applied.is_err() {
+            drop(output);
+            let mut perms = metadata.permissions();
+            perms.set_readonly(true);
+            let _ = fs::set_permissions(target_path, perms);
+        }
+    }
+    Ok(())
+}
+
+fn with_buffer<T>(run: impl FnOnce(&mut [u8]) -> T) -> T {
     let mut buffer = BUFFER.with_borrow_mut(std::mem::take);
     if buffer.len() < CHUNK {
         buffer.resize(CHUNK, 0);
         #[cfg(test)]
         ALLOCATIONS.with(|count| count.set(count.get() + 1));
     }
-    let result = pump_into(input, output, control, &mut buffer);
+    let result = run(&mut buffer);
     BUFFER.with_borrow_mut(|slot| *slot = buffer);
     result
 }
@@ -66,6 +149,7 @@ fn pump_into<R: Read + ?Sized>(
     output: &mut File,
     control: &mut crate::CopyControl<'_>,
     buffer: &mut [u8],
+    mut hasher: Option<&mut blake3::Hasher>,
 ) -> Result<u64, PumpError> {
     let mut total = 0_u64;
     loop {
@@ -80,6 +164,9 @@ fn pump_into<R: Read + ?Sized>(
             return Ok(total);
         }
         let chunk = buffer.get(..read).unwrap_or_default();
+        if let Some(state) = hasher.as_deref_mut() {
+            state.update(chunk);
+        }
         output.write_all(chunk).map_err(PumpError::Write)?;
         total += read as u64;
         (control.progress)(total);

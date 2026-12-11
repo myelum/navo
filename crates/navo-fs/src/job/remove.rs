@@ -85,13 +85,32 @@ impl<'p> Removals<'p> {
         let source = request.source.clone();
         self.copied().remove(&source);
         let (written, read) = ops.copy_moved_file(request, control)?;
-        let read = match read {
+        self.record_copied(source, read);
+        Ok(written)
+    }
+
+    /// Copies a move's source when verification is active, optionally capturing an in-flight
+    /// BLAKE3 source digest from the same read handle that proved the source.
+    pub(super) fn copy_source_verified(
+        &self,
+        ops: &dyn ProviderOps,
+        request: MoveCopy<'_>,
+        control: CopyControl<'_>,
+    ) -> Result<crate::VerifiedCopy, FsError> {
+        let source = request.source.clone();
+        self.copied().remove(&source);
+        let outcome = ops.copy_moved_file_verified(request, control)?;
+        self.record_copied(source, outcome.source);
+        Ok(outcome)
+    }
+
+    fn record_copied(&self, source: Location, read: Option<CopiedSource>) {
+        let recorded = match read {
             Some(read) if read.proves() => Read::Proof(read),
             Some(_) => Read::Unconfirmed,
             None => Read::Changed,
         };
-        self.copied().insert(source, read);
-        Ok(written)
+        self.copied().insert(source, recorded);
     }
 
     /// The proof the last copy of `source` left in this run, for the journal.

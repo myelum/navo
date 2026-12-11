@@ -24,6 +24,15 @@ pub struct UncachedHash {
     pub source: ReadSource,
 }
 
+/// Result of a verified copy or move: bytes written, optional move-source proof captured from
+/// the read handle, and optional in-flight BLAKE3 source digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedCopy {
+    pub written: u64,
+    pub source: Option<CopiedSource>,
+    pub digest: Option<[u8; 32]>,
+}
+
 /// Keeps Git reads in a folder paused while it lives; dropping it releases the pause.
 #[must_use]
 pub struct GitPauseGuard {
@@ -210,6 +219,52 @@ pub trait ProviderOps: Provider {
         };
         let after = seen_by_path(self, source).ok().flatten();
         Ok((written, before.filter(|seen| after.as_ref() == Some(seen))))
+    }
+    /// Copies `request.source` into the new file `request.target` when verification is active,
+    /// optionally returning the source BLAKE3 digest computed in-flight during the single read of
+    /// the source (`digest: Some(...)`). Providers that perform an O(1) CoW block-clone or do not
+    /// stream through userspace return `digest: None` so verify falls back to `content_hash`.
+    fn copy_file_verified(
+        &self,
+        request: MoveCopy<'_>,
+        control: CopyControl<'_>,
+    ) -> Result<VerifiedCopy, FsError> {
+        let written = match request.created {
+            Some(created) => self.copy_file_owned(
+                OwnedCopy {
+                    source: request.source,
+                    target: request.target,
+                    created,
+                },
+                control,
+            )?,
+            None => self.copy_file(
+                request.source,
+                request.target,
+                control.progress,
+                control.cancel,
+            )?,
+        };
+        Ok(VerifiedCopy {
+            written,
+            source: None,
+            digest: None,
+        })
+    }
+    /// Copies a move's source file when verification is active, optionally returning the source
+    /// BLAKE3 digest computed in-flight from the same open read handle that captures the
+    /// `CopiedSource` proof.
+    fn copy_moved_file_verified(
+        &self,
+        request: MoveCopy<'_>,
+        control: CopyControl<'_>,
+    ) -> Result<VerifiedCopy, FsError> {
+        let (written, source) = self.copy_moved_file(request, control)?;
+        Ok(VerifiedCopy {
+            written,
+            source,
+            digest: None,
+        })
     }
     /// Removes a moved file's source only while it is still the file that was copied; fails with
     /// `ChangedOnDisk` and keeps it otherwise. This default checks by path, then removes by path,
