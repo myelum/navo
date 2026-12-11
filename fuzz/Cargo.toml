@@ -13,9 +13,12 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 tempfile = "3.27.0"
 navo-automotive = { path = "../crates/navo-automotive" }
+navo-core = { path = "../crates/navo-core" }
 navo-fs = { path = "../crates/navo-fs" }
 navo-index = { path = "../crates/navo-index" }
+navo-structured = { path = "../crates/navo-structured" }
 navo-syntax = { path = "../crates/navo-syntax" }
+sidewise-journal = { path = "../crates/sidewise-journal" }
 
 [[bin]]
 name = "pipe_frame"
@@ -38,6 +41,30 @@ doc = false
 [[bin]]
 name = "archive_listing"
 path = "fuzz_targets/archive_listing.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "navo_index_load"
+path = "fuzz_targets/navo_index_load.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "navo_structured"
+path = "fuzz_targets/navo_structured.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "sidewise_journal"
+path = "fuzz_targets/sidewise_journal.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "navo_find_matcher"
+path = "fuzz_targets/navo_find_matcher.rs"
 test = false
 doc = false
 

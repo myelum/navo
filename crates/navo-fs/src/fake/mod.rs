@@ -478,4 +478,6 @@ impl Provider for FakeFs {
 }
 
 #[cfg(test)]
+mod dst_tests;
+#[cfg(test)]
 mod tests;

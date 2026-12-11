@@ -1,21 +1,27 @@
 //! Read-only XLSX and ODS spreadsheet table source via `calamine` with strict ZIP/memory bounds.
 
 mod guard;
+#[cfg(test)]
+mod guard_tests;
+mod ods_guard;
 
 use std::fs::File;
-use std::io::{BufReader, Seek, SeekFrom};
-use std::path::Path;
+use std::io::{BufReader, Cursor};
+use std::path::{Path, PathBuf};
 
 use calamine::{Data, DataRef, ExcelDateTime, Ods, Reader, Xlsx, XlsxError};
 
 pub use guard::{
-    MAX_ODS_EXPANDED_CELLS, MAX_SPREADSHEET_FILE_BYTES, MAX_SPREADSHEET_ROWS, MAX_ZIP_ENTRIES,
-    MAX_ZIP_ENTRY_BYTES, MAX_ZIP_UNCOMPRESSED_BYTES,
+    MAX_ODS_EXPANDED_CELLS, MAX_SPREADSHEET_FILE_BYTES, MAX_SPREADSHEET_ROWS,
+    MAX_ZIP_COMPRESSION_RATIO, MAX_ZIP_ENTRIES, MAX_ZIP_ENTRY_BYTES, MAX_ZIP_UNCOMPRESSED_BYTES,
 };
 
 use super::{SheetInfo, SheetKind, SourceError, TablePage};
 use crate::table::{MAX_COLUMNS, ROWS_BYTES, header_of};
-use guard::{io_err, open_and_check_header, validate_zip_archive};
+use guard::{
+    CappedArchiveReader, ReadBudget, ValidatedArchive, classify_xlsx_error, open_and_check_header,
+    validate_and_prepare,
+};
 
 /// Maximum UTF-8 byte length kept verbatim for a single cell string.
 const MAX_TEXT_CELL_BYTES: usize = 64 * 1024;
@@ -28,42 +34,47 @@ pub enum SpreadsheetFormat {
 }
 
 enum Workbook {
-    Xlsx(Box<Xlsx<BufReader<File>>>),
-    Ods(Ods<BufReader<File>>),
+    Xlsx(Box<Xlsx<CappedArchiveReader<BufReader<File>>>>),
+    Ods(Ods<Cursor<Vec<u8>>>),
 }
 
 /// Read-only XLSX/ODS workbook exposing worksheets as selectable sheets with bounded paging.
 pub struct SpreadsheetTableSource {
+    path: PathBuf,
     format: SpreadsheetFormat,
     workbook: Workbook,
     sheets: Vec<SheetInfo>,
+    read_budget: Option<(ReadBudget, u64)>,
 }
 
 impl SpreadsheetTableSource {
     /// Opens an existing XLSX or ODS file strictly read-only after enforcing size and ZIP bounds.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, SourceError> {
         let path = path.as_ref();
-        let mut file = open_and_check_header(path)?;
-        let format = validate_zip_archive(&mut file, path)?;
-        file.seek(SeekFrom::Start(0))
-            .map_err(|source| io_err(path, source))?;
+        let (file, file_len) = open_and_check_header(path)?;
+        let validated = validate_and_prepare(file, file_len, path)?;
 
-        let (workbook, names) = match format {
-            SpreadsheetFormat::Xlsx => {
-                let wb =
-                    Xlsx::new(BufReader::new(file)).map_err(|err| SourceError::Spreadsheet {
-                        message: err.to_string(),
-                    })?;
+        let (format, workbook, names, read_budget) = match validated {
+            ValidatedArchive::Xlsx {
+                reader,
+                budget,
+                op_budget,
+            } => {
+                let wb = Xlsx::new(reader).map_err(|err| classify_xlsx_error(err, path))?;
                 let names = wb.sheet_names();
-                (Workbook::Xlsx(Box::new(wb)), names)
+                (
+                    SpreadsheetFormat::Xlsx,
+                    Workbook::Xlsx(Box::new(wb)),
+                    names,
+                    Some((budget, op_budget)),
+                )
             }
-            SpreadsheetFormat::Ods => {
-                let wb =
-                    Ods::new(BufReader::new(file)).map_err(|err| SourceError::Spreadsheet {
-                        message: err.to_string(),
-                    })?;
+            ValidatedArchive::Ods(cursor) => {
+                let wb = Ods::new(cursor).map_err(|err| SourceError::Spreadsheet {
+                    message: err.to_string(),
+                })?;
                 let names = wb.sheet_names();
-                (Workbook::Ods(wb), names)
+                (SpreadsheetFormat::Ods, Workbook::Ods(wb), names, None)
             }
         };
 
@@ -76,9 +87,11 @@ impl SpreadsheetTableSource {
             .collect();
 
         Ok(Self {
+            path: path.to_path_buf(),
             format,
             workbook,
             sheets,
+            read_budget,
         })
     }
 
@@ -112,8 +125,11 @@ impl SpreadsheetTableSource {
         limit: usize,
     ) -> Result<TablePage, SourceError> {
         self.ensure_sheet(sheet)?;
+        if let Some((budget, op_budget)) = &self.read_budget {
+            budget.reset(*op_budget);
+        }
         match &mut self.workbook {
-            Workbook::Xlsx(wb) => read_xlsx_page(wb, sheet, offset, limit),
+            Workbook::Xlsx(wb) => read_xlsx_page(wb, &self.path, sheet, offset, limit),
             Workbook::Ods(wb) => read_ods_page(wb, sheet, offset, limit),
         }
     }
@@ -234,7 +250,8 @@ impl XlsxPageBuilder {
 
 /// Streams an XLSX worksheet cell-by-cell without allocating a dense bounding-box `Range`.
 fn read_xlsx_page(
-    wb: &mut Xlsx<BufReader<File>>,
+    wb: &mut Xlsx<CappedArchiveReader<BufReader<File>>>,
+    path: &Path,
     sheet: &str,
     offset: u64,
     limit: usize,
@@ -247,17 +264,14 @@ fn read_xlsx_page(
                 ..TablePage::default()
             });
         }
-        Err(err) => {
-            return Err(SourceError::Spreadsheet {
-                message: err.to_string(),
-            });
-        }
+        Err(err) => return Err(classify_xlsx_error(err, path)),
     };
 
     let mut builder = XlsxPageBuilder::new(offset, limit);
-    while let Some(cell) = reader.next_cell().map_err(|err| SourceError::Spreadsheet {
-        message: err.to_string(),
-    })? {
+    while let Some(cell) = reader
+        .next_cell()
+        .map_err(|err| classify_xlsx_error(err, path))?
+    {
         if matches!(cell.get_value(), DataRef::Empty) {
             continue;
         }
@@ -271,7 +285,7 @@ fn read_xlsx_page(
 
 /// Reads one bounded page from an already-validated ODS worksheet.
 fn read_ods_page(
-    wb: &mut Ods<BufReader<File>>,
+    wb: &mut Ods<Cursor<Vec<u8>>>,
     sheet: &str,
     offset: u64,
     limit: usize,
