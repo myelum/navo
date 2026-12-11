@@ -13,6 +13,7 @@ use navo_core::{
 use navo_fs::view::Rows;
 use navo_fs::{FsEntry, JobKind, OwnerGuard, Pools, ProviderOps};
 
+pub use archive::{CompressRequest, ExtractRequest};
 pub use compare::{
     BarView, CompareControl, CompareFilter, CompareHooks, CompareKind, CompareMode, ComparePhase,
     CompareRefusal, CompareRow, CompareSide, CompareSink, CompareTotals, CompareUpdate, ExitStep,

@@ -165,6 +165,19 @@ impl ArchiveIndex {
             .is_some_and(|(key, _)| key.starts_with(&prefix))
     }
 
+    pub(super) fn entries(&self) -> &[ArchiveEntry] {
+        &self.entries
+    }
+
+    pub(super) fn unsafe_entries(&self) -> &[(String, usize)] {
+        &self.unsafe_entries
+    }
+
+    pub(super) fn zip_symlinks(&self) -> HashSet<usize> {
+        self.zip()
+            .map_or_else(HashSet::new, |zip| zip.symlink_indices())
+    }
+
     pub(super) fn children(&self, inner: &[u8]) -> Vec<Child> {
         let mut children = self.safe_children(inner);
         if inner.is_empty() {
@@ -173,7 +186,7 @@ impl ArchiveIndex {
         children
     }
 
-    fn safe_children(&self, inner: &[u8]) -> Vec<Child> {
+    pub(super) fn safe_children(&self, inner: &[u8]) -> Vec<Child> {
         let prefix = child_prefix(inner);
         let start = self.start(&prefix);
         let mut children = Vec::new();

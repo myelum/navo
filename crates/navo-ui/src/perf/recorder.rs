@@ -68,14 +68,19 @@ impl Recorder {
     }
 
     pub(super) fn ready(&mut self, kind: Latency, now: Instant) {
-        let slot = &mut self.pending[kind.index()];
-        if let Pending::Armed(start) = *slot {
-            *slot = if is_stale(start, now) {
-                Pending::Idle
-            } else {
-                Pending::Ready(start)
-            };
+        let Pending::Armed(start) = self.pending[kind.index()] else {
+            return;
+        };
+        if is_stale(start, now) {
+            self.pending[kind.index()] = Pending::Idle;
+            return;
         }
+        if kind == Latency::ContextMenu {
+            // Clock 1: event -> interactive native root mounted (separate from frame paint).
+            self.recording
+                .push_latency(Latency::ContextMenuRoot, start, now);
+        }
+        self.pending[kind.index()] = Pending::Ready(start);
     }
 
     pub(super) fn cancel(&mut self, kind: Latency) {

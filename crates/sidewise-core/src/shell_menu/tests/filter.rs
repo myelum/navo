@@ -54,6 +54,81 @@ fn navo_actions_follow_the_shell_matches() {
 }
 
 #[test]
+fn visible_navo_actions_precede_shell_matches_while_hidden_navo_actions_follow() {
+    let windows = MenuItem {
+        kind: ItemKind::Submenu(Submenu::Filled(vec![
+            shell(10, "Copy as path", Group::Other),
+            shell(11, "&Copy", Group::Other),
+            shell(12, "&Delete", Group::Other),
+        ])),
+        ..MenuItem::new(
+            ItemId::Action("shell_menu.windows_options"),
+            "Windows options",
+            Group::Navo,
+        )
+    };
+    let hidden_fallback = MenuItem {
+        hidden: true,
+        ..MenuItem::new(ItemId::Navo(NavoAction::Copy), "Copy fallback", Group::Navo)
+    };
+    let menu = ShellMenu {
+        items: vec![
+            MenuItem::new(ItemId::Navo(NavoAction::Copy), "Copy", Group::Navo),
+            MenuItem::new(ItemId::Navo(NavoAction::CopyPath), "Copy path", Group::Navo),
+            MenuItem::new(ItemId::Navo(NavoAction::Delete), "Delete", Group::Navo),
+            windows,
+            hidden_fallback,
+        ],
+    };
+
+    let copy_hits: Vec<ItemRow> = rows(&menu, &[], "copy")
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Item(item) => Some(item),
+            Row::Separator => None,
+        })
+        .collect();
+    assert_eq!(
+        copy_hits
+            .iter()
+            .map(ItemRow::breadcrumb)
+            .collect::<Vec<_>>(),
+        [
+            "Copy",
+            "Copy path",
+            "Windows options › Copy as path",
+            "Windows options › Copy",
+            "Copy fallback",
+        ]
+    );
+    assert_eq!(copy_hits[0].id, ItemId::Navo(NavoAction::Copy));
+    assert_eq!(copy_hits[1].id, ItemId::Navo(NavoAction::CopyPath));
+    assert!(matches!(copy_hits[2].id, ItemId::Shell { command: 10, .. }));
+    assert!(matches!(copy_hits[3].id, ItemId::Shell { command: 11, .. }));
+    assert!(copy_hits[4].hidden);
+
+    let delete_hits: Vec<ItemRow> = rows(&menu, &[], "delete")
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Item(item) => Some(item),
+            Row::Separator => None,
+        })
+        .collect();
+    assert_eq!(
+        delete_hits
+            .iter()
+            .map(ItemRow::breadcrumb)
+            .collect::<Vec<_>>(),
+        ["Delete", "Windows options › Delete"]
+    );
+    assert_eq!(delete_hits[0].id, ItemId::Navo(NavoAction::Delete));
+    assert!(matches!(
+        delete_hits[1].id,
+        ItemId::Shell { command: 12, .. }
+    ));
+}
+
+#[test]
 fn hidden_navo_actions_are_found_by_typing() {
     let found = hits("rename");
     assert_eq!(found.len(), 1);

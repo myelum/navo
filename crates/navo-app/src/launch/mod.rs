@@ -6,6 +6,8 @@ use navo_ui::browser::Launcher;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+pub(crate) use windows::open_properties;
+#[cfg(windows)]
 use windows::start;
 #[cfg(not(windows))]
 mod xdg;

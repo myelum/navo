@@ -25,7 +25,7 @@ fn items_of(job: &JobInfo) -> u64 {
 /// Top-level items of a copy or move that the conflict sheet skipped, at most the job's items;
 /// zero for other kinds, whose `rename.skipped` counts something else.
 fn skipped_of(job: &JobInfo) -> u64 {
-    if !matches!(job.kind, OpKind::Copy | OpKind::Move) {
+    if job.rename.undo || !matches!(job.kind, OpKind::Copy | OpKind::Move) {
         return 0;
     }
     u64::try_from(job.rename.skipped)
@@ -174,7 +174,7 @@ pub fn percent(fraction: f32) -> String {
 
 pub(super) fn job_chip(job: &JobInfo) -> String {
     let id = match job.kind {
-        OpKind::Rename if job.rename.undo => "activity-chip-undo",
+        _ if job.rename.undo => "activity-chip-undo",
         OpKind::Copy => "activity-chip-copy",
         OpKind::Move => "activity-chip-move",
         OpKind::Recycle => "activity-chip-recycle",
@@ -192,7 +192,7 @@ pub(super) fn job_chip(job: &JobInfo) -> String {
 
 pub(super) fn failure_chip(job: &JobInfo) -> String {
     tr(match job.kind {
-        OpKind::Rename if job.rename.undo => "activity-chip-undo-failed",
+        _ if job.rename.undo => "activity-chip-undo-failed",
         OpKind::Copy => "activity-chip-copy-failed",
         OpKind::Move => "activity-chip-move-failed",
         OpKind::Recycle => "activity-chip-recycle-failed",
@@ -208,9 +208,9 @@ pub(super) fn done_chip(job: &JobInfo) -> String {
     let count = items_of(job) - skipped;
     let items = format::bytes(count);
     let id = match job.kind {
+        _ if job.rename.undo => "activity-chip-undone",
         OpKind::Copy if skipped > 0 && count == 0 => "activity-chip-copied-none",
         OpKind::Move if skipped > 0 && count == 0 => "activity-chip-moved-none",
-        OpKind::Rename if job.rename.undo => "activity-chip-undone",
         OpKind::Copy => "activity-chip-copied",
         OpKind::Move => "activity-chip-moved",
         OpKind::Recycle => "activity-chip-recycled",
@@ -238,7 +238,7 @@ fn count_of(left: &[SharedString]) -> u64 {
 }
 
 pub(super) fn done_detail(job: &JobInfo, undo_key: Option<&SharedString>) -> Option<String> {
-    if !matches!(job.kind, OpKind::Rename | OpKind::Save) {
+    if !job.rename.undo && !matches!(job.kind, OpKind::Rename | OpKind::Save) {
         return refused_text(&job.rename.refused);
     }
     if !job.rename.undo {

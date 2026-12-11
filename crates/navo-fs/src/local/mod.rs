@@ -410,5 +410,26 @@ pub fn native_replace(source: &Path, target: &Path) -> io::Result<()> {
     platform::replace_write_through(source, target)
 }
 
+pub(crate) fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
+    platform::rename_new(source, target)
+}
+
+pub(crate) fn flush_folder(path: &Path) -> io::Result<()> {
+    flush::flush(path)
+}
+
+pub(crate) fn local_io_error(failure: &io::Error, location: &Location) -> FsError {
+    io_error(failure, location)
+}
+
+pub(crate) fn local_modified_ms(metadata: &Metadata) -> Option<i64> {
+    modified_ms(metadata)
+}
+
+#[cfg(windows)]
+pub(crate) fn remove_owned_path(path: &Path, expected: crate::FileIdentity) -> io::Result<()> {
+    owned_windows::remove(path, expected)
+}
+
 #[cfg(test)]
 mod tests;

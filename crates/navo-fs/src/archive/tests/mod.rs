@@ -13,6 +13,8 @@ use super::{
     ArchiveEntry, ArchiveFormat, ArchiveListing, ENCRYPTED, ENTRY_LIMIT, EntryAt, Stamp, detect,
 };
 
+mod compress;
+mod extract;
 mod limits;
 mod provider;
 

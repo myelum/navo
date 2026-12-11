@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,7 +14,8 @@ use navo_core::{Location, OpKind, PaneId};
 use navo_fs::FakeFs;
 
 use super::super::shell_menu::{
-    MenuTarget, Reply, ScreenSpot, ShellHealth, ShellMenuProvider, ShellMenuSession,
+    MenuTarget, OpenWithProvider, Reply, ScreenSpot, ShellHealth, ShellMenuProvider,
+    ShellMenuSession,
 };
 use super::super::{NavoWindow, StartOptions};
 use super::{fake, open_options, settle, two_panes};
@@ -38,6 +39,9 @@ struct Shell {
     live: Cell<usize>,
     replaced: Cell<u64>,
     is_read_ahead_blocked: Cell<bool>,
+    open_with: OnceCell<Rc<open_with::FakeOpenWith>>,
+    properties: RefCell<Vec<(Location, Option<isize>)>>,
+    properties_error: RefCell<Option<String>>,
 }
 
 impl Shell {
@@ -94,6 +98,19 @@ impl ShellMenuProvider for FakeProvider {
             replaced: self.0.replaced.get(),
             can_read_ahead: !self.0.is_read_ahead_blocked.get(),
         }
+    }
+
+    fn open_with(&self) -> Option<&dyn OpenWithProvider> {
+        self.0
+            .open_with
+            .get()
+            .map(|provider| provider.as_ref() as &dyn OpenWithProvider)
+    }
+
+    fn open_properties(&self, target: &Location, hwnd: Option<isize>) -> Reply<()> {
+        self.0.properties.borrow_mut().push((target.clone(), hwnd));
+        let error = self.0.properties_error.borrow().clone();
+        Box::new(move || Some(error.clone().map_or(Ok(()), Err)))
     }
 }
 
@@ -412,6 +429,12 @@ impl Rig {
     fn location(&self, name: &str) -> Location {
         self.fs.location(name)
     }
+
+    fn target(&self, cx: &mut TestAppContext) -> Option<MenuTarget> {
+        self.view.read_with(cx, |view, _| {
+            view.menu_run.as_ref().map(|run| run.target.clone())
+        })
+    }
 }
 
 fn open_by_key(cx: &mut TestAppContext) -> Rig {
@@ -419,6 +442,17 @@ fn open_by_key(cx: &mut TestAppContext) -> Rig {
     rig.press(cx, "down");
     rig.press(cx, "menu");
     rig.wait(cx, 160);
+    rig
+}
+
+fn open_extended(cx: &mut TestAppContext) -> Rig {
+    let rig = rig(cx);
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    rig.right_button_with(cx, (1, true), shift);
+    rig.wait(cx, 560);
     rig
 }
 
@@ -434,9 +468,10 @@ fn a_long_right_press_opens_the_menu_for_the_row(cx: &mut TestAppContext) {
     rig.wait(cx, 560);
     assert!(rig.is_open(cx));
     assert_eq!(
-        *rig.shell.opened.borrow(),
-        [vec![rig.location("home/a.txt")]]
+        rig.target(cx),
+        Some(MenuTarget::Items(vec![rig.location("home/a.txt")]))
     );
+    assert!(rig.shell.opened.borrow().is_empty());
     rig.right_button(cx, 1, false);
     assert!(rig.is_open(cx));
     let marked = rig.view.read_with(cx, |view, _| {
@@ -464,9 +499,10 @@ fn the_menu_key_opens_the_menu_for_the_cursor_row(cx: &mut TestAppContext) {
     let rig = open_by_key(cx);
     assert!(rig.is_open(cx));
     assert_eq!(
-        *rig.shell.opened.borrow(),
-        [vec![rig.location("home/a.txt")]]
+        rig.target(cx),
+        Some(MenuTarget::Items(vec![rig.location("home/a.txt")]))
     );
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 #[gpui_kit::test]
@@ -478,7 +514,8 @@ fn shift_f10_opens_the_menu_for_the_marked_rows(cx: &mut TestAppContext) {
     rig.wait(cx, 160);
     assert!(rig.is_open(cx));
     let expected = vec![rig.location("home/docs"), rig.location("home/a.txt")];
-    assert_eq!(*rig.shell.opened.borrow(), [expected]);
+    assert_eq!(rig.target(cx), Some(MenuTarget::Items(expected)));
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 #[gpui_kit::test]
@@ -489,9 +526,10 @@ fn alt_m_opens_the_menu_for_the_marked_rows(cx: &mut TestAppContext) {
     rig.wait(cx, 160);
     assert!(rig.is_open(cx));
     assert_eq!(
-        *rig.shell.opened.borrow(),
-        [vec![rig.location("home/docs")]]
+        rig.target(cx),
+        Some(MenuTarget::Items(vec![rig.location("home/docs")]))
     );
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 #[gpui_kit::test]
@@ -502,95 +540,82 @@ fn alt_m_with_nothing_marked_opens_the_menu_for_the_cursor_row(cx: &mut TestAppC
     rig.wait(cx, 160);
     assert!(rig.is_open(cx));
     assert_eq!(
-        *rig.shell.opened.borrow(),
-        [vec![rig.location("home/a.txt")]]
+        rig.target(cx),
+        Some(MenuTarget::Items(vec![rig.location("home/a.txt")]))
     );
+    assert!(rig.shell.opened.borrow().is_empty());
 }
+
+const NATIVE_FILE_ROWS_NO_SHELL: [&str; 18] = [
+    "Open",
+    "View",
+    "Edit",
+    "Open in Editor",
+    "Open in external terminal",
+    "-",
+    "Cut",
+    "Copy",
+    "Paste",
+    "-",
+    "Copy to other pane",
+    "Move to other pane",
+    "Compress to ZIP…",
+    "-",
+    "Create shortcut",
+    "Copy path",
+    "Rename",
+    "Delete",
+];
+
+const NATIVE_FILE_ROWS: [&str; 22] = [
+    "Open",
+    "View",
+    "Edit",
+    "Open in Editor",
+    "Open in external terminal",
+    "-",
+    "Cut",
+    "Copy",
+    "Paste",
+    "-",
+    "Copy to other pane",
+    "Move to other pane",
+    "Compress to ZIP…",
+    "-",
+    "Create shortcut",
+    "Copy path",
+    "Rename",
+    "Delete",
+    "-",
+    "Properties",
+    "-",
+    "Windows options",
+];
 
 #[gpui_kit::test]
 fn file_menu_opens_immediately_with_navo_actions_before_shell_answers(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    rig.press(cx, "down");
-    rig.press(cx, "menu");
+    let rig = open_extended(cx);
     assert!(rig.is_open(cx));
-    assert_eq!(
-        rig.rows(cx),
-        [
-            "Open",
-            "View",
-            "Edit",
-            "Copy",
-            "Move",
-            "Rename",
-            "Delete",
-            "Copy path",
-            "-",
-            "Loading Windows items…",
-        ]
-    );
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert_eq!(rig.rows_in(cx, 1), ["Loading Windows options…"]);
     rig.answer(cx, Ok(windows_menu()));
-    assert_eq!(
-        rig.rows(cx),
-        [
-            "Open",
-            "View",
-            "Edit",
-            "Copy",
-            "Move",
-            "Rename",
-            "Delete",
-            "Copy path",
-            "-",
-            "Open",
-            "7-Zip",
-            "Send to",
-            "Cut",
-        ]
-    );
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert_eq!(rig.rows_in(cx, 1), ["Open", "7-Zip", "Send to", "Cut"]);
 }
 
 #[gpui_kit::test]
 fn navo_actions_and_loading_row_show_before_the_provider_answers(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
-    assert_eq!(
-        rig.rows(cx),
-        [
-            "Open",
-            "View",
-            "Edit",
-            "Copy",
-            "Move",
-            "Rename",
-            "Delete",
-            "Copy path",
-            "-",
-            "Loading Windows items…",
-        ]
-    );
+    let rig = open_extended(cx);
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert_eq!(rig.rows_in(cx, 1), ["Loading Windows options…"]);
 }
 
 #[gpui_kit::test]
-fn the_windows_list_shows_below_navo_rows(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+fn the_windows_list_shows_inside_windows_options_child(cx: &mut TestAppContext) {
+    let rig = open_extended(cx);
     rig.answer(cx, Ok(windows_menu()));
-    assert_eq!(
-        rig.rows(cx),
-        [
-            "Open",
-            "View",
-            "Edit",
-            "Copy",
-            "Move",
-            "Rename",
-            "Delete",
-            "Copy path",
-            "-",
-            "Open",
-            "7-Zip",
-            "Send to",
-            "Cut",
-        ]
-    );
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert_eq!(rig.rows_in(cx, 1), ["Open", "7-Zip", "Send to", "Cut"]);
 }
 
 #[gpui_kit::test]
@@ -599,19 +624,7 @@ fn without_a_windows_menu_only_working_navo_actions_show(cx: &mut TestAppContext
     rig.press(cx, "down");
     rig.press(cx, "menu");
     rig.wait(cx, 160);
-    assert_eq!(
-        rig.rows(cx),
-        [
-            "Open",
-            "View",
-            "Edit",
-            "Copy",
-            "Move",
-            "Rename",
-            "Delete",
-            "Copy path",
-        ]
-    );
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS_NO_SHELL);
     let has_footer = cx
         .update_window(rig.window, |_, window, cx| {
             window.render_frame(cx);
@@ -632,15 +645,21 @@ fn without_a_windows_menu_only_working_navo_actions_show(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn provider_items_replace_the_loading_row(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
+    assert_eq!(rig.rows_in(cx, 1), ["Loading Windows options…"]);
     rig.answer(cx, Ok(windows_menu()));
-    let rows = rig.rows(cx);
-    assert!(rows.iter().any(|row| row == "7-Zip"));
-    assert!(!rows.iter().any(|row| row == "Loading Windows items…"));
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    let child_rows = rig.rows_in(cx, 1);
+    assert!(child_rows.iter().any(|row| row == "7-Zip"));
+    assert!(
+        !child_rows
+            .iter()
+            .any(|row| row == "Loading Windows options…")
+    );
     let selected = cx
         .update_window(rig.window, |_, window, _| {
             let mut root = window.within("context-menu");
-            let level = root.within(("menu-level", 0usize));
+            let level = root.within(("menu-level", 1usize));
             (0usize..)
                 .map_while(|index| level.try_find(("menu-row", index)))
                 .find(|row| row.selected() == Some(true))
@@ -652,7 +671,7 @@ fn provider_items_replace_the_loading_row(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_loading_submenu_fills_when_the_shell_answers(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
     rig.answer(cx, Ok(windows_menu()));
     let send_to = vec![2];
     assert_eq!(*rig.shell.prefilled.borrow(), [vec![2]]);
@@ -661,12 +680,12 @@ fn a_loading_submenu_fills_when_the_shell_answers(cx: &mut TestAppContext) {
     let documents = Submenu::Filled(vec![shell_item(50, "Documents", Group::Share)]);
     rig.shell.fills.borrow_mut().insert(send_to, documents);
     rig.wait(cx, 50);
-    assert_eq!(rig.rows(cx), ["Send to › Documents"]);
+    assert_eq!(rig.rows(cx), ["Windows options › Send to › Documents"]);
 }
 
 #[gpui_kit::test]
 fn retry_shows_the_items_of_a_submenu_that_failed_once(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
     rig.shell
         .fills
         .borrow_mut()
@@ -685,9 +704,15 @@ fn retry_shows_the_items_of_a_submenu_that_failed_once(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn invoking_a_windows_item_calls_the_provider(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
     rig.answer(cx, Ok(windows_menu()));
     rig.type_text(cx, "cut");
+    assert_eq!(
+        rig.rows(cx),
+        ["Cut", "Create shortcut", "Windows options › Cut"]
+    );
+    // Native matches rank ahead of `Windows options › Cut`; jump to the shell item.
+    rig.press(cx, "end");
     rig.press(cx, "enter");
     rig.wait(cx, 50);
     let cut = ItemId::Shell {
@@ -701,16 +726,16 @@ fn invoking_a_windows_item_calls_the_provider(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_classic_menu_asks_the_provider(cx: &mut TestAppContext) {
     let rig = open_by_key(cx);
-    rig.answer(cx, Ok(windows_menu()));
     rig.press(cx, "shift-f10");
     rig.wait(cx, 50);
-    assert_eq!(rig.shell.classic.get(), 1);
+    assert_eq!(rig.shell.classic_for.get(), 1);
+    assert!(rig.shell.opened.borrow().is_empty());
     assert!(!rig.is_open(cx));
 }
 
 #[gpui_kit::test]
 fn a_classic_menu_asked_early_waits_for_the_shell(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
     rig.press(cx, "shift-f10");
     assert_eq!(rig.shell.classic.get(), 0);
     rig.answer(cx, Ok(windows_menu()));
@@ -775,10 +800,15 @@ fn copy_path_puts_the_paths_on_the_clipboard(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_provider_error_lands_in_the_status_line(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
     *rig.shell.invoke_error.borrow_mut() = Some("Access is denied.".to_owned());
     rig.answer(cx, Ok(windows_menu()));
     rig.type_text(cx, "cut");
+    assert_eq!(
+        rig.rows(cx),
+        ["Cut", "Create shortcut", "Windows options › Cut"]
+    );
+    rig.press(cx, "end");
     rig.press(cx, "enter");
     rig.wait(cx, 50);
     assert_eq!(
@@ -788,81 +818,83 @@ fn a_provider_error_lands_in_the_status_line(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn an_open_error_starts_the_classic_menu(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+fn an_open_error_stays_inside_windows_options_child_with_explicit_classic_and_retry(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_extended(cx);
     rig.answer(cx, Err("The device is not ready.".to_owned()));
+    assert_eq!(rig.shell.classic_for.get(), 0);
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert_eq!(
+        rig.rows_in(cx, 1),
+        ["Could not load Windows options", "Classic menu", "Retry"]
+    );
+    assert_eq!(rig.pane_error(cx), None);
+    // Explicit Classic menu inside the child triggers classic_for.
+    rig.press(cx, "enter");
+    rig.wait(cx, 50);
     assert_eq!(rig.shell.classic_for.get(), 1);
     assert!(!rig.is_open(cx));
-    assert_eq!(rig.pane_error(cx), None);
 }
 
 #[gpui_kit::test]
-fn an_empty_windows_menu_starts_the_classic_menu(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+fn an_empty_windows_menu_stays_inside_child_with_explicit_classic_fallback(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_extended(cx);
     let unnamed = ShellMenu {
         items: vec![shell_item(1, "", Group::Extensions)],
     };
     rig.answer(cx, Ok(unnamed));
+    assert_eq!(rig.shell.classic.get(), 0);
+    assert_eq!(rig.shell.classic_for.get(), 0);
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert_eq!(
+        rig.rows_in(cx, 1),
+        ["No Windows options available", "Classic menu"]
+    );
+    rig.press(cx, "enter");
+    rig.wait(cx, 50);
     assert_eq!(rig.shell.classic.get(), 1);
     assert_eq!(rig.shell.classic_for.get(), 0);
     assert!(!rig.is_open(cx));
 }
 
 #[gpui_kit::test]
-fn a_failed_fallback_brings_back_the_navo_actions(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+fn a_failed_explicit_classic_fallback_reports_error_in_pane_status(cx: &mut TestAppContext) {
+    let rig = open_extended(cx);
     *rig.shell.classic_for_error.borrow_mut() = Some("Access is denied.".to_owned());
     rig.answer(cx, Err("The device is not ready.".to_owned()));
     rig.wait(cx, 50);
-    let rows = rig.rows(cx);
-    assert_eq!(rows.first().map(String::as_str), Some("Open"));
-    assert!(rows.iter().any(|row| row == "Rename"), "{rows:?}");
+    // Native root stays intact until user explicitly triggers Classic menu.
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    rig.press(cx, "enter");
+    rig.wait(cx, 50);
     assert_eq!(
         rig.pane_error(cx).as_deref(),
-        Some("Windows menu: The device is not ready.")
+        Some("Classic menu: Access is denied.")
     );
 }
 
 #[gpui_kit::test]
 fn a_slow_windows_menu_offers_classic_and_retry(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
     rig.wait(cx, 2000);
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
     assert_eq!(
-        rig.rows(cx),
-        [
-            "Open",
-            "View",
-            "Edit",
-            "Copy",
-            "Move",
-            "Rename",
-            "Delete",
-            "Copy path",
-            "-",
-            "Windows menu is slow",
-            "Classic menu",
-            "Retry",
-        ]
+        rig.rows_in(cx, 1),
+        ["Windows menu is slow", "Classic menu", "Retry"]
     );
     rig.type_text(cx, "retry");
     rig.press(cx, "enter");
     assert_eq!(rig.shell.opened.borrow().len(), 2);
-    assert_eq!(
-        rig.rows(cx),
-        [
-            "Open",
-            "View",
-            "Edit",
-            "Copy",
-            "Move",
-            "Rename",
-            "Delete",
-            "Copy path",
-            "-",
-            "Loading Windows items…",
-        ]
-    );
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert_eq!(rig.rows_in(cx, 1), ["Loading Windows options…"]);
     rig.wait(cx, 2000);
+    assert_eq!(
+        rig.rows_in(cx, 1),
+        ["Windows menu is slow", "Classic menu", "Retry"]
+    );
     rig.type_text(cx, "classic");
     rig.press(cx, "enter");
     rig.wait(cx, 50);
@@ -884,7 +916,7 @@ fn shift_at_the_press_asks_for_the_extended_verbs(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_plain_press_and_the_menu_keys_ask_for_the_normal_menu(cx: &mut TestAppContext) {
+fn a_plain_press_and_the_menu_keys_open_no_shell_session(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.right_button(cx, 1, true);
     rig.wait(cx, 560);
@@ -894,7 +926,8 @@ fn a_plain_press_and_the_menu_keys_ask_for_the_normal_menu(cx: &mut TestAppConte
     rig.press(cx, "escape");
     rig.press(cx, "shift-f10");
     rig.wait(cx, 160);
-    assert_eq!(*rig.shell.extended.borrow(), [false, false, false]);
+    assert!(rig.shell.opened.borrow().is_empty());
+    assert!(rig.shell.extended.borrow().is_empty());
 }
 
 #[gpui_kit::test]
@@ -920,67 +953,81 @@ fn an_early_classic_carries_shift_and_ignores_a_late_error(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn a_right_press_asks_the_shell_before_the_hold_completes(cx: &mut TestAppContext) {
+fn a_right_press_never_asks_the_shell_before_or_after_the_hold(cx: &mut TestAppContext) {
     let rig = rig(cx);
     rig.right_button(cx, 1, true);
-    assert_eq!(
-        *rig.shell.opened.borrow(),
-        [vec![rig.location("home/a.txt")]]
-    );
+    assert!(rig.shell.opened.borrow().is_empty());
     assert!(!rig.is_open(cx));
     rig.wait(cx, 560);
     assert!(rig.is_open(cx));
-    assert_eq!(rig.shell.opened.borrow().len(), 1);
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 #[gpui_kit::test]
-fn a_short_click_drops_the_prefetch_and_its_session(cx: &mut TestAppContext) {
+fn a_short_click_opens_no_shell_session(cx: &mut TestAppContext) {
     let rig = rig(cx);
     *rig.shell.answer.borrow_mut() = Some(Ok(windows_menu()));
     rig.right_button(cx, 1, true);
-    assert_eq!(rig.shell.live.get(), 1);
+    assert_eq!(rig.shell.live.get(), 0);
     rig.right_button(cx, 1, false);
     assert_eq!(rig.shell.live.get(), 0);
     rig.wait(cx, 500);
     assert!(!rig.is_open(cx));
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 #[gpui_kit::test]
-fn a_prefetched_long_press_opens_in_one_piece(cx: &mut TestAppContext) {
+fn an_ordinary_long_press_opens_native_root_with_no_loading_row(cx: &mut TestAppContext) {
     let rig = rig(cx);
     *rig.shell.answer.borrow_mut() = Some(Ok(windows_menu()));
     rig.right_button(cx, 1, true);
     rig.wait(cx, 400);
-    let rows = rig.rows(cx);
-    assert!(rows.iter().any(|row| row == "7-Zip"), "{rows:?}");
-    assert!(!rows.iter().any(|row| row == "Loading Windows items…"));
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert!(rig.rows_in(cx, 1).is_empty());
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 #[gpui_kit::test]
 fn items_in_time_open_the_menu_complete_with_no_loading_row(cx: &mut TestAppContext) {
     let rig = rig(cx);
     *rig.shell.answer.borrow_mut() = Some(Ok(windows_menu()));
-    rig.press(cx, "down");
-    rig.press(cx, "menu");
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    rig.right_button_with(cx, (1, true), shift);
+    rig.wait(cx, 400);
     assert!(rig.is_open(cx));
-    let rows = rig.rows(cx);
-    assert!(rows.iter().any(|row| row == "7-Zip"), "{rows:?}");
-    assert!(!rows.iter().any(|row| row == "Loading Windows items…"));
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    let child_rows = rig.rows_in(cx, 1);
+    assert!(
+        child_rows.iter().any(|row| row == "7-Zip"),
+        "{child_rows:?}"
+    );
+    assert!(
+        !child_rows
+            .iter()
+            .any(|row| row == "Loading Windows options…")
+    );
 }
 
 #[gpui_kit::test]
 fn late_items_take_the_place_of_the_loading_row(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
     reduce_motion(cx);
     let before = rig.menu_row_bounds(cx, 0);
+    assert_eq!(rig.rows_in(cx, 1), ["Loading Windows options…"]);
     rig.answer(cx, Ok(windows_menu()));
-    let rows = rig.rows(cx);
-    assert!(rows.iter().any(|row| row == "7-Zip"));
-    assert!(!rows.iter().any(|row| row == "Loading Windows items…"));
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    let child_rows = rig.rows_in(cx, 1);
+    assert!(child_rows.iter().any(|row| row == "7-Zip"));
+    assert!(
+        !child_rows
+            .iter()
+            .any(|row| row == "Loading Windows options…")
+    );
     let after = rig.menu_row_bounds(cx, 0);
-    assert_eq!(after.origin.x, before.origin.x);
-    assert!(after.origin.y <= before.origin.y, "{before:?} {after:?}");
-    let last = rig.menu_row_bounds(cx, rows.len() - 1);
+    assert_eq!(after.origin, before.origin);
     let level = cx
         .update_window(rig.window, |_, window, cx| {
             window.render_frame(cx);
@@ -990,7 +1037,10 @@ fn late_items_take_the_place_of_the_loading_row(cx: &mut TestAppContext) {
                 .bounds()
         })
         .expect("window");
-    assert!(level.top() >= px(8.) && last.bottom() <= level.bottom());
+    assert!(
+        level.top() >= px(8.) && level.bottom() <= px(592.),
+        "{level:?}"
+    );
 }
 
 #[gpui_kit::test]
@@ -1014,7 +1064,8 @@ fn a_long_press_on_an_unmarked_row_adds_it_to_the_marked_rows(cx: &mut TestAppCo
     assert!(rig.is_open(cx));
     assert_eq!(rig.marked(cx), [0, 1]);
     let both = vec![rig.location("home/docs"), rig.location("home/a.txt")];
-    assert_eq!(*rig.shell.opened.borrow(), [both]);
+    assert_eq!(rig.target(cx), Some(MenuTarget::Items(both)));
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 const BIN: &str = if cfg!(windows) {
@@ -1046,13 +1097,19 @@ fn a_long_press_opens_the_menu_for_the_pressed_row_after_the_cursor_moved(cx: &m
     rig.press(cx, "down");
     rig.wait(cx, 450);
     assert!(rig.is_open(cx));
-    let opened = rig.shell.opened.borrow().last().cloned();
-    assert_eq!(opened, Some(vec![rig.location("home/c.txt")]));
+    assert_eq!(
+        rig.target(cx),
+        Some(MenuTarget::Items(vec![rig.location("home/c.txt")]))
+    );
+    assert!(rig.shell.opened.borrow().is_empty());
 }
 
 #[gpui_kit::test]
 fn an_answer_after_escape_is_dropped(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+    let rig = open_extended(cx);
+    rig.press(cx, "escape");
+    assert_eq!(rig.rows(cx), NATIVE_FILE_ROWS);
+    assert!(rig.rows_in(cx, 1).is_empty());
     rig.press(cx, "escape");
     rig.answer(cx, Ok(windows_menu()));
     assert!(!rig.is_open(cx));
@@ -1063,14 +1120,24 @@ fn an_answer_after_escape_is_dropped(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn only_the_latest_menu_takes_the_answer(cx: &mut TestAppContext) {
-    let rig = rig(cx);
-    rig.press(cx, "down");
-    rig.press(cx, "menu");
+    let rig = open_extended(cx);
     let handle = rig.view.update(cx, |view, cx| view.handle(rig.pane, cx));
     cx.update_window(rig.window, |_, window, cx| window.focus(&handle, cx))
         .expect("window");
     rig.press(cx, "up");
-    rig.press(cx, "menu");
+    let pane = rig.pane;
+    let action = crate::file_list::FileListAction::ContextMenu {
+        at: point(px(10.), px(10.)),
+        extended: true,
+    };
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.view.update(cx, |view, cx| {
+            view.route_menu_action((pane, &action), window, cx);
+        });
+    })
+    .expect("window");
+    cx.run_until_parked();
+    rig.frame(cx);
     rig.answer(cx, Ok(windows_menu()));
     assert_eq!(rig.shell.opened.borrow().len(), 2);
     assert_eq!(rig.shell.live.get(), 1);
@@ -1081,20 +1148,22 @@ fn only_the_latest_menu_takes_the_answer(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn properties_asks_the_shell_for_its_properties_verb(cx: &mut TestAppContext) {
     let rig = open_by_key(cx);
-    rig.answer(cx, Ok(windows_menu()));
     rig.type_text(cx, "properties");
     rig.press(cx, "enter");
     rig.wait(cx, 50);
-    let properties = ItemId::Shell {
-        command: 0,
-        verb: Some("properties".to_owned()),
-    };
-    assert_eq!(*rig.shell.invoked.borrow(), [properties]);
+    assert_eq!(
+        *rig.shell.properties.borrow(),
+        [(rig.location("home/a.txt"), None)]
+    );
+    assert!(rig.shell.opened.borrow().is_empty());
+    assert!(rig.shell.invoked.borrow().is_empty());
 }
 
 #[gpui_kit::test]
-fn shell_properties_is_not_duplicated_when_typed(cx: &mut TestAppContext) {
-    let rig = open_by_key(cx);
+fn shell_properties_stays_inside_windows_options_and_never_duplicates_root(
+    cx: &mut TestAppContext,
+) {
+    let rig = open_extended(cx);
     let mut menu = windows_menu();
     menu.items.push(MenuItem::new(
         ItemId::Shell {
@@ -1105,8 +1174,13 @@ fn shell_properties_is_not_duplicated_when_typed(cx: &mut TestAppContext) {
         Group::Other,
     ));
     rig.answer(cx, Ok(menu));
-    rig.type_text(cx, "properties");
-    assert_eq!(rig.rows(cx), ["Properties"]);
+    let root_props = rig
+        .rows(cx)
+        .into_iter()
+        .filter(|row| row == "Properties")
+        .count();
+    assert_eq!(root_props, 1);
+    assert!(rig.rows_in(cx, 1).iter().any(|row| row == "Properties"));
 }
 
 #[gpui_kit::test]
@@ -1120,5 +1194,12 @@ fn a_right_release_outside_the_list_toggles_once(cx: &mut TestAppContext) {
 }
 
 mod background;
+mod compress;
+mod direct;
+mod extract;
+mod native_root;
 mod on_demand;
+mod open_with;
 mod prefill;
+mod target_matrix;
+mod windows_options;

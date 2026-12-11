@@ -143,31 +143,40 @@ pub(super) fn confirm_props(pending: &PendingOp) -> ConfirmProps {
             .sources
             .iter()
             .take(SHOWN_LINES)
-            .map(|source| source.as_str().to_owned().into())
+            .map(|source| {
+                navo_fs::archive::shown_path(source)
+                    .unwrap_or_else(|| source.as_str().to_owned())
+                    .into()
+            })
             .collect(),
         more: u64::try_from(pending.sources.len().saturating_sub(SHOWN_LINES)).unwrap_or(u64::MAX),
-        summary: conflicts::below(
-            match pending.retain_deletes {
-                _ if pending.keep_old == KeepOld::Skip => format!(
-                    "{} · {}",
-                    summary(&pending.plan, protected),
-                    tr("job-retention-unknown-help")
-                ),
-                _ if oversized_retained_delete(pending) => capacity_warning(pending),
-                Some(policy) if pending.plan.kind == OpKind::Delete => format!(
-                    "{} · {}",
-                    summary(&pending.plan, protected),
-                    t!("job-delete-retained-help", days = policy.days())
-                ),
-                None if pending.cannot_retain.is_some() && pending.plan.kind == OpKind::Delete => {
-                    format!(
+        summary: with_skipped(
+            conflicts::below(
+                match pending.retain_deletes {
+                    _ if pending.keep_old == KeepOld::Skip => format!(
                         "{} · {}",
                         summary(&pending.plan, protected),
-                        tr(no_keep_key(pending.cannot_retain))
-                    )
-                }
-                _ => summary(&pending.plan, protected),
-            },
+                        tr("job-retention-unknown-help")
+                    ),
+                    _ if oversized_retained_delete(pending) => capacity_warning(pending),
+                    Some(policy) if pending.plan.kind == OpKind::Delete => format!(
+                        "{} · {}",
+                        summary(&pending.plan, protected),
+                        t!("job-delete-retained-help", days = policy.days())
+                    ),
+                    None if pending.cannot_retain.is_some()
+                        && pending.plan.kind == OpKind::Delete =>
+                    {
+                        format!(
+                            "{} · {}",
+                            summary(&pending.plan, protected),
+                            tr(no_keep_key(pending.cannot_retain))
+                        )
+                    }
+                    _ => summary(&pending.plan, protected),
+                },
+                pending,
+            ),
             pending,
         )
         .into(),
@@ -186,6 +195,35 @@ pub(super) fn confirm_props(pending: &PendingOp) -> ConfirmProps {
         Some(offer) => super::undo::ask_props(props, offer),
         None => props,
     }
+}
+
+/// Appends a localized skipped-unsafe-entries preview line when a streamed operation refused items.
+fn with_skipped(mut summary: String, pending: &PendingOp) -> String {
+    let Some(refused) = pending
+        .stream
+        .as_ref()
+        .map(|stream| stream.refused.as_slice())
+        .filter(|refused| !refused.is_empty())
+    else {
+        return summary;
+    };
+    let count = u64::try_from(refused.len()).unwrap_or(u64::MAX);
+    let mut names: Vec<String> = refused
+        .iter()
+        .take(3)
+        .map(|item| format!("{} ({})", item.name, item.reason))
+        .collect();
+    if refused.len() > 3 {
+        names.push("…".to_owned());
+    }
+    let line = t!(
+        "archive-extract-skipped-preview",
+        count = count,
+        names = names.join(", ")
+    );
+    summary.push('\n');
+    summary.push_str(&line);
+    summary
 }
 
 pub(super) fn mode_label(kind: OpKind, mode: CopyMode) -> Option<SharedString> {

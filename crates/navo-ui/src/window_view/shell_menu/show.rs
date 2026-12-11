@@ -18,7 +18,9 @@ impl NavoWindow {
         let Some(show) = run.show.take() else {
             return;
         };
-        let menu = step.menu.take().unwrap_or_else(|| run.first_menu());
+        let menu = run.first_menu();
+        let auto_open = run.auto_open_windows.then(|| run.windows_path()).flatten();
+        step.submenus.clear();
         let input = ContextMenuInput {
             menu,
             context: show.context,
@@ -32,12 +34,19 @@ impl NavoWindow {
             if !has_classic {
                 menu.hide_classic(cx);
             }
+            if let Some(path) = &auto_open {
+                menu.open_submenu(path, window, cx);
+            }
             menu
         });
-        let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
-            this.shell_menu_event(event, window, cx);
+        let events = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
+            this.shell_menu_event(id, event, window, cx);
         });
         run.view = Some((view, events));
+        super::tester::root_ready(id);
+        #[cfg(feature = "tester")]
+        window.on_next_frame(move |_, _| super::tester::first_present(id));
+        run.start_prefills();
         cx.notify();
     }
 }

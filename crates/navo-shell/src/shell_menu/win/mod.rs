@@ -6,18 +6,12 @@ mod selection;
 mod sta;
 mod worker;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
-use std::time::Instant;
-
 use navo_core::shell_menu::Submenu;
 use windows::Win32::Foundation::HWND;
 
 use super::fill::{FillAsk, Fills};
-use super::replaced::Replaced;
-use super::station::Health;
+use super::identity::SessionId;
+use super::pool::{Link, Pool};
 use super::{
     InvokeOptions, MenuError, MenuSession, MenuSource, Pending, ScreenPoint, WindowHandle,
     WorkerHealth,
@@ -35,93 +29,21 @@ fn hwnd_of(handle: WindowHandle) -> HWND {
     HWND(handle.0 as *mut _)
 }
 
-#[derive(Clone)]
-struct Link {
-    sender: Sender<Request>,
-    window: isize,
-    retired: Arc<AtomicBool>,
-    health: Health,
-}
-
-impl Link {
-    fn send(&self, request: Request) -> bool {
-        self.sender.send(request).is_ok() && sta::wake(self.window)
-    }
-
-    fn post(&self, request: Request) -> bool {
-        if self.retired.load(Ordering::Acquire) {
-            return false;
-        }
-        self.health.note_waiting(Instant::now());
-        self.send(request)
-    }
-
-    fn ask<T: Send + 'static>(
-        &self,
-        make: impl FnOnce(super::pending::Reply<T>) -> Request,
-    ) -> Pending<T> {
-        let (reply, pending) = Pending::channel();
-        if self.post(make(reply)) {
-            pending
-        } else {
-            Pending::ready(Err(MenuError::Stopped))
-        }
-    }
-}
-
-struct Worker {
-    link: Link,
-    thread: JoinHandle<()>,
-}
-
-impl Worker {
-    fn spawn() -> Result<Self, MenuError> {
-        worker::spawn().map(|(link, thread)| Self { link, thread })
-    }
-
-    fn is_hung(&self) -> bool {
-        self.link.health.is_hung(Instant::now())
-    }
-}
-
-struct Workers {
-    current: Worker,
-    replaced: Replaced,
-}
-
 pub(super) struct Service {
-    workers: Mutex<Workers>,
+    pool: Pool<Request>,
 }
 
 impl Service {
     pub(super) fn start() -> Result<Self, MenuError> {
-        Worker::spawn().map(|current| Self {
-            workers: Mutex::new(Workers {
-                current,
-                replaced: Replaced::default(),
-            }),
-        })
-    }
-
-    fn workers(&self) -> std::sync::MutexGuard<'_, Workers> {
-        self.workers.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn live_link(&self) -> Link {
-        let mut workers = self.workers();
-        if workers.current.is_hung()
-            && let Ok(fresh) = Worker::spawn()
-        {
-            let stale = std::mem::replace(&mut workers.current, fresh);
-            stale.link.retired.store(true, Ordering::Release);
-            stale.link.send(Request::Shutdown);
-            workers.replaced.add(stale.thread);
-        }
-        workers.current.link.clone()
+        Pool::start(worker::spawn, || Request::Shutdown).map(|pool| Self { pool })
     }
 
     pub(super) fn health(&self) -> WorkerHealth {
-        self.workers().replaced.health()
+        self.pool.health()
+    }
+
+    pub(super) fn current_worker_id(&self) -> u64 {
+        self.pool.current_worker_id().get()
     }
 
     pub(super) fn classic_for(
@@ -130,7 +52,10 @@ impl Service {
         hwnd: WindowHandle,
         point: ScreenPoint,
     ) -> Pending<Option<u32>> {
-        self.live_link().ask(|reply| Request::ClassicFor {
+        let link = self.pool.live_link();
+        let worker = link.worker_id();
+        link.ask(|reply| Request::ClassicFor {
+            worker,
             source,
             hwnd,
             point,
@@ -139,9 +64,11 @@ impl Service {
     }
 
     pub(super) fn open(&self, source: MenuSource) -> Pending<MenuSession> {
-        let link = self.live_link();
+        let link = self.pool.live_link();
+        let worker = link.worker_id();
         let (reply, cancel, pending) = Pending::cancellable();
         let request = Request::Open {
+            worker,
             source,
             reply,
             cancel,
@@ -154,42 +81,76 @@ impl Service {
     }
 }
 
-impl Drop for Service {
-    fn drop(&mut self) {
-        self.workers().current.link.send(Request::Shutdown);
-    }
-}
-
 pub(super) struct SessionHandle {
-    id: u64,
-    link: Link,
+    id: SessionId,
+    link: Link<Request>,
     fills: Fills,
 }
 
 impl SessionHandle {
+    pub(super) fn worker_id(&self) -> u64 {
+        self.link.worker_id().get()
+    }
+
+    pub(super) fn session_id(&self) -> u64 {
+        self.id.get()
+    }
+
+    pub(super) fn is_retired(&self) -> bool {
+        self.link.is_retired()
+    }
+
     pub(super) fn fill(&self, path: Vec<usize>) -> Pending<Submenu> {
-        self.fills.ask(path, |ask| self.send_fill(ask))
+        if self.link.is_retired() {
+            return Pending::ready(Err(MenuError::Stopped));
+        }
+        let mut failed_promote = None;
+        let pending = self.fills.ask(path, |ask| {
+            let promoted = match &ask {
+                FillAsk::Promote(target) => Some(target.clone()),
+                FillAsk::Now(..) | FillAsk::Later(..) => None,
+            };
+            if !self.send_fill(ask) {
+                failed_promote = promoted;
+            }
+        });
+        if let Some(target) = failed_promote {
+            self.fills.fail(&target, MenuError::Stopped);
+        }
+        pending
     }
 
     pub(super) fn prefill(&self, path: Vec<usize>) -> Pending<Submenu> {
-        self.fills.prefill(path, |ask| self.send_fill(ask))
+        if self.link.is_retired() {
+            return Pending::ready(Err(MenuError::Stopped));
+        }
+        self.fills.prefill(path, |ask| {
+            let _ = self.send_fill(ask);
+        })
     }
 
-    fn send_fill(&self, ask: FillAsk) {
+    fn send_fill(&self, ask: FillAsk) -> bool {
+        let worker = self.link.worker_id();
         let session = self.id;
         self.link.post(match ask {
             FillAsk::Now(path, reply) => Request::Fill {
+                worker,
                 session,
                 path,
                 reply,
             },
             FillAsk::Later(path, reply) => Request::Prefill {
+                worker,
                 session,
                 path,
                 reply,
             },
-            FillAsk::Promote(path) => Request::Promote { session, path },
-        });
+            FillAsk::Promote(path) => Request::Promote {
+                worker,
+                session,
+                path,
+            },
+        })
     }
 
     pub(super) fn invoke(
@@ -198,8 +159,10 @@ impl SessionHandle {
         verb: Option<String>,
         options: InvokeOptions,
     ) -> Pending<()> {
+        let worker = self.link.worker_id();
         let session = self.id;
         self.link.ask(|reply| Request::Invoke {
+            worker,
             session,
             command,
             verb,
@@ -209,8 +172,10 @@ impl SessionHandle {
     }
 
     pub(super) fn classic(&self, hwnd: WindowHandle, point: ScreenPoint) -> Pending<Option<u32>> {
+        let worker = self.link.worker_id();
         let session = self.id;
         self.link.ask(|reply| Request::Classic {
+            worker,
             session,
             hwnd,
             point,
@@ -221,28 +186,29 @@ impl SessionHandle {
 
 impl Drop for SessionHandle {
     fn drop(&mut self) {
-        self.link.send(Request::Close { session: self.id });
+        let _ = self.link.send(Request::Close {
+            worker: self.link.worker_id(),
+            session: self.id,
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, mpsc};
+    use std::sync::mpsc;
 
-    use super::{Health, InvokeOptions, Link, MenuError, Request};
+    use super::{InvokeOptions, Link, MenuError, Request};
+    use crate::shell_menu::identity::{SessionId, WorkerId};
 
     #[test]
     fn a_retired_link_answers_stopped_without_sending() {
         let (sender, receiver) = mpsc::channel();
-        let link = Link {
-            sender,
-            window: 0,
-            retired: Arc::new(AtomicBool::new(true)),
-            health: Health::default(),
-        };
+        let worker = WorkerId::next();
+        let link = Link::new(worker, sender, 0, |_| true);
+        link.retire();
         let pending = link.ask(|reply| Request::Invoke {
-            session: 1,
+            worker,
+            session: SessionId::raw(1),
             command: 1,
             verb: None,
             options: InvokeOptions::default(),

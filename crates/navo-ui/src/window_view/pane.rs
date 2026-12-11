@@ -434,6 +434,11 @@ impl NavoWindow {
                     .event(navo_core::Event::PageRowsChanged { pane, rows: *rows });
                 cx.notify();
             }))
+            .on_scroll_sync(cx.listener(move |this: &mut Self, top: &u64, window, cx| {
+                if this.browser.state().focused_pane() == pane {
+                    this.sync_pane_scroll(pane, *top, window, cx);
+                }
+            }))
     }
 }
 

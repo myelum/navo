@@ -12,6 +12,7 @@ use navo_store::{JobId, JobJournal, JobState, JournalError};
 use navo_ui::browser::OpLog;
 
 mod completion;
+pub(crate) mod copy_undo;
 mod default_lock;
 mod deletion;
 mod guard_log;
@@ -136,6 +137,7 @@ fn create_log(
         .map_err(|error| error.to_string())?;
     let mut log = JournalLog::new(Arc::clone(journal), job, kind);
     log.renames = plan.kind == OpKind::Rename;
+    log.copies = plan.kind == OpKind::Copy;
     log.moves = plan.kind == OpKind::Move
         && plan
             .steps
@@ -156,10 +158,12 @@ struct JournalLog {
     job: JobId,
     kind: String,
     held: Vec<HeldFile>,
+    placed: Vec<PlacedFile>,
     stranded: bool,
     put_back_failed: bool,
     undoing: bool,
     renames: bool,
+    copies: bool,
     moves: bool,
     retained: Option<deletion::RetainedJob>,
     delete_policy: Option<navo_core::retention::RetentionPolicy>,
@@ -181,10 +185,12 @@ impl JournalLog {
             job,
             kind,
             held: Vec::new(),
+            placed: Vec::new(),
             stranded: false,
             put_back_failed: false,
             undoing: false,
             renames: false,
+            copies: false,
             moves: false,
             retained: None,
             delete_policy: None,
@@ -256,6 +262,9 @@ impl JobLog for JournalLog {
     }
 
     fn rename_stamp(&self, seq: u32) -> Result<Option<FileStamp>, FsError> {
+        if let Some(stamp) = copy_undo::read_stamp(&self.journal, self.job, seq)? {
+            return Ok(Some(stamp));
+        }
         identity::read_stamp(&self.journal, self.job, seq)
     }
 
@@ -299,7 +308,9 @@ impl JobLog for JournalLog {
     }
 
     fn journal_placed(&mut self, placed: &PlacedFile) -> Result<(), FsError> {
-        held::record_placed(&self.journal, self.job, placed)
+        held::record_placed(&self.journal, self.job, placed)?;
+        self.placed.push(placed.clone());
+        Ok(())
     }
 
     fn held_stranded(&mut self, _: &HeldFile) {
@@ -377,6 +388,9 @@ impl OpLog for JournalLog {
             );
         }
         self.complete(state, ops)?;
+        if !self.undoing && self.copies && state == JobState::Done && self.held.is_empty() {
+            copy_undo::record_finished(&self.journal, self.job, &self.placed, ops);
+        }
         maintenance::after(self, state, ops);
         trim::after_job(&self.journal);
         Ok(())
@@ -428,3 +442,6 @@ mod delete_bench;
 
 #[cfg(test)]
 mod delete_tests;
+
+#[cfg(test)]
+mod copy_undo_tests;

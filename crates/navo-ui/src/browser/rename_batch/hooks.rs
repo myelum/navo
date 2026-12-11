@@ -54,11 +54,21 @@ impl UndoOffer {
 
     pub(super) fn item_targets(&self) -> impl Iterator<Item = &Location> {
         let done: HashSet<u32> = self.done.iter().copied().collect();
+        let has_files = (0_u32..)
+            .zip(&self.plan.steps)
+            .any(|(seq, step)| done.contains(&seq) && is_item(step));
+        let folders_only = !has_files && self.plan.kind == OpKind::Copy;
         (0_u32..)
             .zip(&self.plan.steps)
-            .filter(move |(seq, step)| done.contains(seq) && is_item(step))
+            .filter(move |(seq, step)| {
+                done.contains(seq)
+                    && (is_item(step) || (folders_only && matches!(step, Step::MakeFolder { .. })))
+            })
             .filter_map(|(_, step)| match step {
-                Step::Rename { target, .. } | Step::WriteFile { target, .. } => Some(target),
+                Step::Rename { target, .. }
+                | Step::WriteFile { target, .. }
+                | Step::CopyFile { target, .. }
+                | Step::MakeFolder { target } => Some(target),
                 _ => None,
             })
     }
@@ -67,7 +77,7 @@ impl UndoOffer {
 pub(super) fn is_item(step: &Step) -> bool {
     match step {
         Step::Rename { target, .. } => !is_rename_temporary(target),
-        Step::WriteFile { .. } => true,
+        Step::WriteFile { .. } | Step::CopyFile { .. } => true,
         _ => false,
     }
 }

@@ -102,6 +102,10 @@ fn recover_one(
     let mut stranded = false;
     let state = if retained && !experimental {
         JobState::RestorePending
+    } else if super::copy_undo::is_copy_undo_job(job) {
+        let (state, copies) = undo(journal, job, ops, experimental)?;
+        kept.extend(copies);
+        state
     } else if job.kind == navo_core::retention::RETAINED_DELETE_KIND {
         super::deletion::recover(journal, job, (data, ops))
     } else if navo_core::retention::is_retained_write(&job.kind) {
@@ -137,14 +141,16 @@ fn has_retention(bytes: &[u8]) -> bool {
 }
 
 fn has_unrecognized_detail(job: &UnfinishedJob) -> bool {
-    let renames = serde_json::from_slice::<navo_core::OperationPlan>(&job.plan)
-        .ok()
-        .filter(|plan| {
-            matches!(
-                plan.kind,
-                navo_core::OpKind::Rename | navo_core::OpKind::Move
-            )
-        });
+    let plan = super::copy_undo::decode_plan(&job.plan).ok();
+    let renames = plan.as_ref().filter(|plan| {
+        matches!(
+            plan.kind,
+            navo_core::OpKind::Rename | navo_core::OpKind::Move
+        )
+    });
+    let copies = plan
+        .as_ref()
+        .filter(|plan| plan.kind == navo_core::OpKind::Copy);
     job.steps.iter().any(|step| {
         let Some(bytes) = step.detail.as_deref() else {
             return false;
@@ -152,11 +158,18 @@ fn has_unrecognized_detail(job: &UnfinishedJob) -> bool {
         if bytes == b"undone" {
             return false;
         }
-        !renames.as_ref().is_some_and(|plan| {
+        let valid_rename = renames.is_some_and(|plan| {
             matches!(
                 plan.steps.get(step.seq as usize),
                 Some(navo_core::Step::Rename { .. })
             ) && super::identity::decode(bytes).is_ok_and(|identity| identity.is_some())
-        })
+        });
+        let valid_copy = copies.is_some_and(|plan| {
+            matches!(
+                plan.steps.get(step.seq as usize),
+                Some(navo_core::Step::CopyFile { .. } | navo_core::Step::MakeFolder { .. })
+            ) && super::copy_undo::is_valid(bytes)
+        });
+        !(valid_rename || valid_copy)
     })
 }

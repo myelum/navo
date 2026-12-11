@@ -100,6 +100,7 @@ pub(super) fn worker_count(
 
 pub(in crate::browser) enum Run {
     Plain,
+    Compress(crate::browser::CompressRequest),
     Rename {
         log: Option<WriteRenameLog>,
     },
@@ -170,7 +171,9 @@ impl JobWork {
         }
         let mut log = match &self.run {
             Run::Undo { offer, log } => log(offer)?,
-            Run::Plain | Run::Rename { .. } => (self.factory)(&self.pending.plan)?,
+            Run::Plain | Run::Compress(_) | Run::Rename { .. } => {
+                (self.factory)(&self.pending.plan)?
+            }
         };
         if !self.check_log(log.as_mut(), progress)? {
             return Ok((JobOutcome::Cancelled, RenameReport::default()));
@@ -193,18 +196,32 @@ impl JobWork {
             cancel: &self.cancel,
             progress,
         };
-        let (outcome, mut report) = match &self.run {
+        let (outcome, mut report, custom_error) = match &self.run {
             Run::Plain => (
                 custom.unwrap_or_else(|| self.run_plain(&mut ctx)),
                 RenameReport::default(),
+                None,
             ),
-            Run::Rename { .. } => run_batch(&self.pending.plan, &mut ctx),
-            Run::Undo { offer, .. } => run_undo(&offer.plan, &offer.done, &mut ctx),
+            Run::Compress(request) => {
+                let (outcome, error) = super::compress::run_compress(request, &mut ctx);
+                (outcome, RenameReport::default(), error)
+            }
+            Run::Rename { .. } => {
+                let (outcome, report) = run_batch(&self.pending.plan, &mut ctx);
+                (outcome, report, None)
+            }
+            Run::Undo { offer, .. } => {
+                let (outcome, report) = run_undo(&offer.plan, &offer.done, &mut ctx);
+                (outcome, report, None)
+            }
         };
         *kept = log.take_kept();
         let finished = log.finish(&outcome, self.ops.as_ref());
         self.write_rename_log(&outcome, &mut report);
         finished?;
+        if let Some(message) = custom_error {
+            return Err(LogRefusal::Failed(message));
+        }
         Ok((outcome, report))
     }
 

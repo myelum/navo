@@ -20,8 +20,7 @@ pub fn profile_undo(
     let (_, stored) = lock(journal)
         .read_job(job)
         .map_err(|error| error.to_string())?;
-    let plan =
-        serde_json::from_slice::<OperationPlan>(&stored.plan).map_err(|error| error.to_string())?;
+    let plan = super::copy_undo::decode_plan(&stored.plan)?;
     profile::guard(&plan, dirs, experimental)?;
     let mut log = JournalLog::new(Arc::clone(journal), job, "rename undo".to_owned());
     log.undoing = true;

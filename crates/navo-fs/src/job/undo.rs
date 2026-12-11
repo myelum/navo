@@ -219,6 +219,12 @@ fn source_gone(
     if run.removal_done(source) {
         return Ok(true);
     }
+    if source.provider() == &crate::archive::provider_id() {
+        let Some((archive_file, _)) = crate::archive::shown_parts(source) else {
+            return Ok(true);
+        };
+        return gone_or_folder_deleted(ops, &archive_file, held.and_then(|file| file.volume));
+    }
     gone_or_folder_deleted(ops, source, held.and_then(|file| file.volume))
 }
 

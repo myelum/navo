@@ -1,6 +1,7 @@
 mod cache;
 mod diagnostics;
 mod errors;
+mod extract;
 mod index;
 mod listing;
 mod location;
@@ -8,6 +9,7 @@ mod pane;
 mod reading;
 
 pub use diagnostics::{ArchiveProblem, UnsafeReason};
+pub use extract::{ExtractError, ExtractLimits, ExtractScan, ExtractSkipReason, ExtractSkipped};
 pub use location::{location, raw_location};
 pub use pane::{
     archive_root, has_archive_name, leave_archive, shown_parts, shown_path, unsafe_name,

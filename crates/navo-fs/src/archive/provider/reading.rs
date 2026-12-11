@@ -1,5 +1,6 @@
-use std::io::{Cursor, Read};
+use std::io::{self, Cursor, Read};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use navo_core::{FsError, Location, ProviderId, ProviderPath};
@@ -89,7 +90,8 @@ fn open_with_cancel(
     if entry.size == 0 {
         return Ok(Box::new(Cursor::new(Vec::new())));
     }
-    Ok(Box::new(stream::open(
+    let root = super::location::location(&found.archive, "").ok();
+    let stream = stream::open(
         stream::ReadRequest {
             path: found.archive,
             at: EntryAt {
@@ -100,7 +102,34 @@ fn open_with_cancel(
             zip: index.zip(),
         },
         cancel.clone(),
-    )))
+    );
+    Ok(Box::new(ReportingRead {
+        inner: stream,
+        problems: Arc::clone(&archive.problems),
+        root,
+        entry: location.clone(),
+    }))
+}
+
+struct ReportingRead {
+    inner: stream::EntryStream,
+    problems: Arc<super::diagnostics::Problems>,
+    root: Option<Location>,
+    entry: Location,
+}
+
+impl Read for ReportingRead {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf).inspect_err(|error| {
+            let problem = ArchiveProblem::Damaged {
+                detail: error.to_string(),
+            };
+            self.problems.record(&self.entry, problem.clone());
+            if let Some(root) = &self.root {
+                self.problems.record(root, problem);
+            }
+        })
+    }
 }
 
 fn read_entry<'a>(
@@ -257,7 +286,7 @@ fn readonly() -> Attributes {
     }
 }
 
-fn state_ms(index: &ArchiveIndex) -> Option<i64> {
+pub(super) fn state_ms(index: &ArchiveIndex) -> Option<i64> {
     index
         .state
         .modified?

@@ -193,7 +193,11 @@ fn sync_top(ctx: &Rc<ListContext>, watch: &Watch, window: &mut Window, cx: &mut 
     if let Some(top) = top {
         let ctx = ctx.clone();
         window.defer(cx, move |window, cx| {
-            ctx.send(Command::PaneScroll { to: top }, window, cx);
+            if let Some(handler) = &ctx.on_scroll_sync {
+                handler(&top, window, cx);
+            } else {
+                ctx.send(Command::PaneScroll { to: top }, window, cx);
+            }
         });
     }
 }

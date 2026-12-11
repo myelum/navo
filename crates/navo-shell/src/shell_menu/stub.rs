@@ -1,22 +1,31 @@
 use navo_core::shell_menu::{ShellMenu, Submenu};
 
+use super::identity::{SessionId, WorkerId};
 use super::{
     InvokeOptions, MenuError, MenuSession, MenuSource, Pending, ScreenPoint, WindowHandle,
     WorkerHealth,
 };
 
-pub(super) struct Service;
+pub(super) struct Service {
+    worker: WorkerId,
+}
 
 impl Service {
     #[expect(clippy::unnecessary_wraps, reason = "matches the Windows service")]
     pub(super) fn start() -> Result<Self, MenuError> {
-        Ok(Self)
+        Ok(Self {
+            worker: WorkerId::next(),
+        })
     }
 
     pub(super) fn open(&self, _source: MenuSource) -> Pending<MenuSession> {
         Pending::ready(Ok(MenuSession {
             menu: ShellMenu::default(),
-            handle: SessionHandle,
+            handle: SessionHandle {
+                worker: self.worker,
+                id: SessionId::next(),
+                retired: false,
+            },
         }))
     }
 
@@ -25,6 +34,10 @@ impl Service {
             replaced: 0,
             can_read_ahead: true,
         }
+    }
+
+    pub(super) fn current_worker_id(&self) -> u64 {
+        self.worker.get()
     }
 
     pub(super) fn classic_for(
@@ -37,9 +50,24 @@ impl Service {
     }
 }
 
-pub(super) struct SessionHandle;
+pub(super) struct SessionHandle {
+    worker: WorkerId,
+    id: SessionId,
+    retired: bool,
+}
 
 impl SessionHandle {
+    pub(super) fn worker_id(&self) -> u64 {
+        self.worker.get()
+    }
+
+    pub(super) fn session_id(&self) -> u64 {
+        self.id.get()
+    }
+
+    pub(super) fn is_retired(&self) -> bool {
+        self.retired
+    }
     pub(super) fn fill(&self, _path: Vec<usize>) -> Pending<Submenu> {
         Pending::ready(Err(MenuError::Unsupported))
     }
@@ -161,5 +189,22 @@ mod tests {
     #[test]
     fn prefill_is_unsupported() {
         assert_eq!(session().prefill(&[0]).wait(), Err(MenuError::Unsupported));
+    }
+
+    #[test]
+    fn opened_sessions_have_monotonic_ids_bound_to_the_service_worker() {
+        let service = ShellMenuService::start().expect("the stub service always starts");
+        let first = service
+            .open(vec!["/data/a.txt".into()])
+            .wait()
+            .expect("first session");
+        let second = service
+            .open(vec!["/data/b.txt".into()])
+            .wait()
+            .expect("second session");
+        assert_eq!(first.worker_id(), service.current_worker_id());
+        assert_eq!(second.worker_id(), service.current_worker_id());
+        assert!(second.session_id() > first.session_id());
+        assert!(!first.is_retired());
     }
 }

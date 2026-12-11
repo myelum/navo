@@ -37,6 +37,21 @@ impl ZipRead {
             done: Some(done),
         }
     }
+
+    /// Indices of ZIP entries whose Unix mode marks them as symlinks (`S_IFLNK`).
+    pub(crate) fn symlink_indices(&self) -> std::collections::HashSet<usize> {
+        let mut archive = self.reader.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut links = std::collections::HashSet::new();
+        for index in 0..archive.len() {
+            if archive
+                .by_index_raw(index)
+                .is_ok_and(|file| file.is_symlink())
+            {
+                links.insert(index);
+            }
+        }
+        links
+    }
 }
 
 impl Drop for ZipRead {

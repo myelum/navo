@@ -272,7 +272,12 @@ You can also drag files to and from Explorer on Windows. On Linux, files dropped
 
 ### Right-click menu
 
-Right-click an item to open the menu. From the keyboard, press `Menu`, `Shift+F10` or `Alt+M`. Press `Shift+F10` again inside the menu for the classic system menu.
+Right-click an item or empty folder background to open Navo's native menu. From the keyboard, press `Menu`, `Shift+F10` or `Alt+M`, then move with `Up`/`Down`, open a submenu with `Right`, step back with `Left`, run with `Enter` or dismiss with `Esc`.
+
+Navo provides two routes to Windows shell items:
+
+- **Windows options**: the submenu at the bottom of Navo's menu loads installed Windows shell extensions on demand when you hover or press `Right` on it. Hold `Shift` while right-clicking to open `Windows options` immediately with extended verbs. Everyday Navo actions stay available right away, while `Windows options` can take longer because third-party Windows shell extensions are queried only after you open that branch.
+- **Classic system menu**: press `Shift+F10` again while the menu is open to open the native Windows menu directly. If `Windows options` is slow, fails to load, or has no readable items, a `Classic menu` fallback item also appears inside that submenu.
 
 ## Safety net and undo
 

@@ -28,6 +28,7 @@ pub(super) fn create(journal: &SharedJournal, mut request: WriteJob) -> Result<J
         .create_job(&kind, &bytes, steps, now_ms())
         .map_err(|error| error.to_string())?;
     let mut log = JournalLog::new(Arc::clone(journal), job, kind);
+    log.copies = request.plan.plan().kind == OpKind::Copy;
     log.overwrites = Some(request);
     Ok(log)
 }

@@ -30,7 +30,8 @@ pub use durable_replace::{
     create_staged_sibling, native_replace_durable, native_replace_durable_file,
     native_replace_user_durable, native_replace_user_durable_file, remove_staged_sibling_if_same,
 };
-pub(crate) use exists::{ALREADY_EXISTS_CODES, already_exists};
+pub(crate) use exists::ALREADY_EXISTS_CODES;
+pub use exists::already_exists;
 pub use fake::{FakeFs, FakeOp, Fault};
 pub use hex_patch::{
     HEX_SAVE_CHUNK, HexFileStamp, HexPatchOverlay, HexSaveError, MAX_HEX_UNDO, PatchedByteSource,

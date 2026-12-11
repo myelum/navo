@@ -264,8 +264,48 @@ path-hidden-show = Show hidden folders
 
 drag-refused-path = Cannot drop { $path }. Only absolute local paths are supported.
 
-shell-menu-loading = Loading Windows items…
+shell-menu-windows-options = Windows options
+shell-menu-windows-loading = Loading Windows options…
+shell-menu-windows-failed = Could not load Windows options
+shell-menu-windows-empty = No Windows options available
 shell-menu-slow = Windows menu is slow
+shell-menu-open-with = Open with
+shell-menu-open-with-loading = Loading applications…
+shell-menu-open-with-empty = No registered applications
+shell-menu-open-in-editor = Open in Editor
+shell-menu-cut = Cut
+shell-menu-copy = Copy
+shell-menu-copy-to-other-pane = Copy to other pane
+shell-menu-move-to-other-pane = Move to other pane
+shell-menu-compress = Compress to ZIP…
+shell-menu-compress-title = Compress to ZIP
+shell-menu-compress-label = Archive name
+shell-menu-compress-confirm = Compress
+shell-menu-compress-invalid-name = Enter a valid ZIP file name.
+shell-menu-extract = Extract…
+shell-menu-extract-title = Extract { $name }
+shell-menu-extract-label = Destination folder
+shell-menu-extract-confirm = Extract
+shell-menu-extract-invalid-destination = Enter a local folder path.
+shell-menu-extract-same-as-archive = Destination cannot be the archive file itself.
+shell-menu-copy-path = Copy path
+shell-menu-copy-folder-path = Copy folder path
+shell-menu-delete = Delete
+shell-menu-delete-permanently = Delete permanently…
+shell-menu-new-file = New file…
+shell-menu-sort-by = Sort by
+shell-menu-sort-name = Name
+shell-menu-sort-ext = Extension
+shell-menu-sort-date = Date
+shell-menu-sort-size = Size
+shell-menu-create-shortcut = Create shortcut
+shell-menu-create-shortcut-title = Create shortcut
+shell-menu-create-shortcut-label = Shortcut name
+shell-menu-create-shortcut-confirm = Create
+shell-menu-shortcut-created = Created shortcut: { $path }
+shell-menu-shortcut-exists = A file or shortcut with this name already exists.
+shell-menu-properties = Properties
+shell-menu-properties-unavailable = Properties is not available
 tabs-more = { $count ->
     [one] { $count } more tab
    *[other] { $count } more tabs
@@ -370,4 +410,34 @@ archive-skipped-unsafe = { $count ->
     [one] 1 item skipped: unsafe name
    *[other] { $count } items skipped: unsafe names
 }
+archive-extract-not-folder = Destination is a file, not a folder.
+archive-extract-changed = The archive changed on disk before extraction started.
+archive-extract-truncated = Archive exceeds the entry limit ({ $limit } entries) and cannot be extracted safely.
+archive-extract-over-budget = Archive exceeds the size limit ({ $limit }) and cannot be extracted safely.
+archive-extract-encrypted = Encrypted entries cannot be extracted: { $name }.
+archive-extract-not-archive = This is not an archive Navo can extract.
+archive-extract-unsupported-method = Compression method is not supported yet.
+archive-extract-empty = This archive has no safe files to extract.
+archive-extract-none-safe = { $count ->
+    [one] No safe entries to extract (1 skipped: { $first }).
+   *[other] No safe entries to extract ({ $count } skipped; e.g. { $first }).
+}
+archive-extract-skipped-preview = { $count ->
+    [one] 1 unsafe entry will be skipped: { $names }
+   *[other] { $count } unsafe entries will be skipped: { $names }
+}
+archive-skip-symlink = Symbolic links inside archives cannot be extracted
+archive-skip-hardlink = Hard links inside archives cannot be extracted
+archive-skip-special = Special device or pipe entries cannot be extracted
+archive-compress-empty = Nothing selected to compress.
+archive-compress-not-local = Only local files and folders can be compressed.
+archive-compress-exists = A file with this name already exists.
+archive-compress-inside-input = Cannot create the ZIP inside a folder being compressed.
+archive-compress-unsafe-name = Cannot compress item with unsafe name: { $name }.
+archive-compress-invalid-destination = Invalid ZIP destination: { $detail }.
+archive-compress-duplicate-name = Two selected items share the name { $name }.
+archive-compress-symlink = Symbolic links cannot be compressed: { $path }.
+archive-compress-special = Special files cannot be compressed: { $path }.
+archive-compress-too-many-entries = Selection exceeds the entry limit ({ $limit } entries).
+archive-compress-over-budget = Selection exceeds the size limit ({ $limit }).
 activity-kept = { $name }: completed with problems

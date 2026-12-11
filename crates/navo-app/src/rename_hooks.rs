@@ -16,6 +16,7 @@ pub(crate) use claim::claim_undo;
 
 const KIND: &str = "rename";
 const MOVE_KIND: &str = "move";
+const COPY_KIND: &str = "copy";
 const RETAINED: [&str; 4] = [
     RETAINED_DELETE_KIND,
     COPY_RETAINED_KIND,
@@ -85,18 +86,15 @@ fn offer(journal: &SharedJournal) -> Result<Option<UndoOffer>, String> {
 }
 
 pub(crate) fn offer_locked(journal: &JobJournal) -> Result<Option<UndoOffer>, String> {
-    let rename = newest_rename(journal)?;
-    let save = newest_save(journal)?;
-    let newest = match (rename, save) {
-        (Some(rename), Some(save)) => {
-            if save.created_at > rename.created_at {
-                Some(save)
-            } else {
-                Some(rename)
-            }
-        }
-        (rename, save) => rename.or(save),
-    };
+    let candidates = [
+        newest_rename(journal)?,
+        newest_save(journal)?,
+        newest_copy(journal)?,
+    ];
+    let newest = candidates
+        .into_iter()
+        .flatten()
+        .max_by_key(|offer| (offer.created_at, offer.job));
     let Some(candidate) = newest else {
         return Ok(None);
     };
@@ -148,6 +146,35 @@ fn newest_save(journal: &JobJournal) -> Result<Option<UndoOffer>, String> {
     }
 }
 
+/// Offers the newest finished additive Copy job (`copy` or `copy-retained-v1` with zero overwrites)
+/// whose done steps carry durable `FileStamp` / folder markers.
+fn newest_copy(journal: &JobJournal) -> Result<Option<UndoOffer>, String> {
+    let mut best: Option<UndoOffer> = None;
+    for copy_kind in [COPY_KIND, COPY_RETAINED_KIND] {
+        let kinds = UndoKinds {
+            rename: "",
+            moves: copy_kind,
+            retained: &[],
+            now_ms: now_ms(),
+        };
+        let found = match journal
+            .newest_undoable(kinds)
+            .map_err(|error| error.to_string())?
+        {
+            Some(Undoable::Rename(job)) => Some(decode(&job)?),
+            Some(Undoable::Retained { .. }) | None => None,
+        };
+        if let Some(offer) = found
+            && best
+                .as_ref()
+                .is_none_or(|prev| (offer.created_at, offer.job) > (prev.created_at, prev.job))
+        {
+            best = Some(offer);
+        }
+    }
+    Ok(best)
+}
+
 /// Returns true when a newer finished non-undoable job supersedes `offer`:
 /// - Any newer non-undoable deletion (`recycle` or `delete`) acts as an undo barrier so `Ctrl+Z`
 ///   never silently skips past a delete to undo an earlier rename or move.
@@ -182,7 +209,10 @@ fn offer_targets(offer: &UndoOffer) -> Vec<&Location> {
                 .and_then(|i| offer.plan.steps.get(i))
         })
         .filter_map(|step| match step {
-            Step::Rename { target, .. } | Step::WriteFile { target, .. } => Some(target),
+            Step::Rename { target, .. }
+            | Step::WriteFile { target, .. }
+            | Step::CopyFile { target, .. }
+            | Step::MakeFolder { target } => Some(target),
             _ => None,
         })
         .collect()
@@ -245,8 +275,7 @@ fn retire_job(journal: &SharedJournal, offer: &UndoOffer) -> Result<(), String> 
 }
 
 fn decode(job: &FinishedJob) -> Result<UndoOffer, String> {
-    let plan: OperationPlan =
-        serde_json::from_slice(&job.plan).map_err(|error| error.to_string())?;
+    let plan = jobs::copy_undo::decode_plan(&job.plan)?;
     let done = job
         .steps
         .iter()

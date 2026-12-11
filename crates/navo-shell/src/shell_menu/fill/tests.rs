@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use navo_core::shell_menu::Submenu;
 
-use super::{BACKGROUND_LIMIT, Background, FillAsk, FillReply, Fills, POLL, settle};
+use super::{BACKGROUND_LIMIT, Background, FillAsk, FillReply, Fills, POLL, close, settle};
+use crate::shell_menu::identity::SessionId;
 use crate::shell_menu::{FILL_BUDGET, MenuError, Pending};
 
 fn fresh(send: impl FnOnce(Vec<usize>, FillReply)) -> impl FnOnce(FillAsk) {
@@ -91,7 +92,7 @@ fn background(fills: &Fills, now: Instant) -> (Vec<Background>, Pending<Submenu>
     let pending = fills.ask(
         vec![2],
         fresh(|path, reply| {
-            started.push(Background::new(7, path, reply, now));
+            started.push(Background::new(SessionId::raw(7), path, reply, now));
         }),
     );
     (started, pending)
@@ -102,7 +103,7 @@ fn a_background_fill_that_fills_is_settled_as_filled() {
     let (fills, now) = (Fills::default(), Instant::now());
     let (mut running, _pending) = background(&fills, now);
     let wait = settle(&mut running, now, |session, path| {
-        assert_eq!((session, path), (7, &[2][..]));
+        assert_eq!((session, path), (SessionId::raw(7), &[2][..]));
         Some(Ok(Submenu::Filled(Vec::new())))
     });
     assert!(running.is_empty());
@@ -312,5 +313,36 @@ fn a_prefill_waiting_in_the_idle_queue_never_gives_up() {
     assert_eq!(
         asked.wait_timeout(FILL_BUDGET * 2),
         Some(Ok(Submenu::Failed))
+    );
+}
+
+#[test]
+fn closing_a_session_settles_only_its_background_fills_closed() {
+    let (fills, now) = (Fills::default(), Instant::now());
+    let (mut running, pending_seven) = background(&fills, now);
+    let pending_eight = fills.ask(
+        vec![3],
+        fresh(|path, reply| {
+            running.push(Background::new(SessionId::raw(8), path, reply, now));
+        }),
+    );
+    close(&mut running, SessionId::raw(7));
+    assert_eq!(
+        pending_seven.wait_timeout(Duration::ZERO),
+        Some(Err(MenuError::Closed))
+    );
+    assert_eq!(pending_eight.wait_timeout(Duration::ZERO), None);
+    assert_eq!(running.len(), 1);
+}
+
+#[test]
+fn failing_a_promoted_prefill_settles_its_waiter_immediately() {
+    let (fills, sent, kept) = (Fills::default(), Mutex::default(), Mutex::default());
+    let _prefill = fills.prefill(vec![2], record(&sent, &kept));
+    let asked = fills.ask(vec![2], record(&sent, &kept));
+    fills.fail(&[2], MenuError::Stopped);
+    assert_eq!(
+        asked.wait_timeout(Duration::ZERO),
+        Some(Err(MenuError::Stopped))
     );
 }

@@ -45,9 +45,8 @@ pub use drop::{DropEvent, DropPayload, DropSpot, ListEdge};
 pub(crate) use git_keys::OpenGitMenu;
 pub use keys::bind_keys;
 pub(crate) use keys::{
-    ClearFilter, CopyItems, CursorDown, CursorFirst, CursorLast, CursorUp, EditItem, GoBack,
-    MoveItems, MultiRename, NewFile, NewFolder, OpenParent, OpenRow, PageDown, PageUp, Paste,
-    RecycleItems, Refresh, RenameItem, SwitchPane, UndoLast, ViewItem,
+    ClearFilter, CursorDown, CursorFirst, CursorLast, CursorUp, GoBack, MultiRename, OpenParent,
+    OpenRow, PageDown, PageUp, Refresh, SwitchPane, UndoLast,
 };
 pub use note::NoteFn;
 pub use parts::ListParts;
@@ -62,6 +61,7 @@ use crate::tokens;
 type CommandHandler = Rc<dyn Fn(&Command, &mut Window, &mut App)>;
 type ActionHandler = Rc<dyn Fn(&FileListAction, &mut Window, &mut App)>;
 type PageRowsHandler = Rc<dyn Fn(&u64, &mut Window, &mut App)>;
+type ScrollSyncHandler = Rc<dyn Fn(&u64, &mut Window, &mut App)>;
 
 #[derive(Clone, Debug)]
 pub struct FileListProps {
@@ -83,6 +83,7 @@ pub struct FileList {
     on_command: Option<CommandHandler>,
     on_list_action: Option<ActionHandler>,
     on_page_rows: Option<PageRowsHandler>,
+    on_scroll_sync: Option<ScrollSyncHandler>,
     cover: Option<crate::modifier_hints::Cover>,
     covered_bottom: Option<Pixels>,
     parts: ListParts,
@@ -107,6 +108,7 @@ impl FileList {
             on_command: None,
             on_list_action: None,
             on_page_rows: None,
+            on_scroll_sync: None,
             cover: None,
             covered_bottom: None,
             parts: ListParts::default(),
@@ -201,6 +203,14 @@ impl FileList {
         self.on_page_rows = Some(Rc::new(handler));
         self
     }
+
+    pub fn on_scroll_sync(
+        mut self,
+        handler: impl Fn(&u64, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_scroll_sync = Some(Rc::new(handler));
+        self
+    }
 }
 
 #[derive(Default)]
@@ -232,6 +242,7 @@ struct ListContext {
     focus: Option<FocusHandle>,
     on_command: Option<CommandHandler>,
     on_list_action: Option<ActionHandler>,
+    on_scroll_sync: Option<ScrollSyncHandler>,
     parts: ListParts,
     widths: widths::ColumnWidths,
     find_results: Option<bool>,
@@ -383,6 +394,7 @@ impl RenderOnce for FileList {
             focus: self.focus,
             on_command: self.on_command,
             on_list_action: self.on_list_action,
+            on_scroll_sync: self.on_scroll_sync,
             parts,
             widths,
             drag: self.drag,

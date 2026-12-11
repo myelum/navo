@@ -1,3 +1,4 @@
+mod compress;
 mod detect;
 mod provider;
 mod sevenz;
@@ -12,10 +13,15 @@ use std::io::{BufReader, Read};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use compress::{
+    CompressError, CompressLimits, CompressRequest, CompressResult, compress_plan, compress_to_zip,
+    run_compress_job,
+};
 pub use detect::detect;
 pub use provider::{
-    ArchiveFs, ArchiveProblem, READ_ONLY, UnsafeReason, archive_root, has_archive_name,
-    leave_archive, location, provider_id, raw_location, shown_parts, shown_path, unsafe_name,
+    ArchiveFs, ArchiveProblem, ExtractError, ExtractLimits, ExtractScan, ExtractSkipReason,
+    ExtractSkipped, READ_ONLY, UnsafeReason, archive_root, has_archive_name, leave_archive,
+    location, provider_id, raw_location, shown_parts, shown_path, unsafe_name,
 };
 
 pub const ENTRY_LIMIT: u64 = 64 * 1024 * 1024;

@@ -20,6 +20,9 @@ pub(super) enum PromptKind {
         target: navo_core::Location,
         program: String,
     },
+    CreateShortcut(super::shell_menu::ShortcutTarget),
+    CompressArchive(super::shell_menu::CompressTarget),
+    ExtractArchive(super::shell_menu::ExtractTarget),
 }
 
 pub(super) struct Prompt {
@@ -90,6 +93,50 @@ pub(super) fn prompt_props(kind: &PromptKind, error: Option<SharedString>) -> Pr
             value: program.clone().into(),
             select: 0..program.len(),
             confirm_label: "Open".into(),
+            error,
+        },
+        PromptKind::CreateShortcut(_)
+        | PromptKind::CompressArchive(_)
+        | PromptKind::ExtractArchive(_) => shell_menu_prompt_props(kind, error),
+    }
+}
+
+fn shell_menu_prompt_props(kind: &PromptKind, error: Option<SharedString>) -> PromptProps {
+    match kind {
+        PromptKind::CreateShortcut(target) => PromptProps {
+            title: navo_l10n::tr("shell-menu-create-shortcut-title").into(),
+            label: navo_l10n::tr("shell-menu-create-shortcut-label").into(),
+            value: target.default_name.clone().into(),
+            select: 0..stem_end(&target.default_name),
+            confirm_label: navo_l10n::tr("shell-menu-create-shortcut-confirm").into(),
+            error,
+        },
+        PromptKind::CompressArchive(target) => PromptProps {
+            title: navo_l10n::tr("shell-menu-compress-title").into(),
+            label: navo_l10n::tr("shell-menu-compress-label").into(),
+            value: target.default_name.clone().into(),
+            select: 0..stem_end(&target.default_name),
+            confirm_label: navo_l10n::tr("shell-menu-compress-confirm").into(),
+            error,
+        },
+        PromptKind::ExtractArchive(target) => PromptProps {
+            title: navo_l10n::t!(
+                "shell-menu-extract-title",
+                name = target.archive_name.as_str()
+            )
+            .into(),
+            label: navo_l10n::tr("shell-menu-extract-label").into(),
+            value: target.default_destination.clone().into(),
+            select: 0..target.default_destination.len(),
+            confirm_label: navo_l10n::tr("shell-menu-extract-confirm").into(),
+            error,
+        },
+        _ => PromptProps {
+            title: "".into(),
+            label: "".into(),
+            value: "".into(),
+            select: 0..0,
+            confirm_label: "".into(),
             error,
         },
     }
@@ -189,6 +236,21 @@ impl NavoWindow {
             PromptKind::ChooseEditor { target, .. } => {
                 let target = target.clone();
                 self.choose_editor((value, target), window, cx);
+                return;
+            }
+            PromptKind::CreateShortcut(target) => {
+                let target = target.clone();
+                self.submit_create_shortcut(value, target, window, cx);
+                return;
+            }
+            PromptKind::CompressArchive(target) => {
+                let target = target.clone();
+                self.submit_compress_archive(value, target, window, cx);
+                return;
+            }
+            PromptKind::ExtractArchive(target) => {
+                let target = target.clone();
+                self.submit_extract_archive(value, target, window, cx);
                 return;
             }
         };

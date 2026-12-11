@@ -3,6 +3,7 @@ mod classify;
 mod error;
 #[cfg(any(windows, test))]
 mod fill;
+mod identity;
 #[cfg(any(windows, test))]
 mod idle;
 #[cfg(any(windows, test))]
@@ -10,6 +11,8 @@ mod invoke_plan;
 mod pending;
 #[cfg(any(windows, test))]
 mod pixels;
+#[cfg(any(windows, test))]
+mod pool;
 #[cfg(any(windows, test))]
 mod replaced;
 mod selection;
@@ -125,6 +128,12 @@ impl ShellMenuService {
         self.inner.health()
     }
 
+    /// Monotonic identifier of the currently active STA worker thread.
+    #[must_use]
+    pub fn current_worker_id(&self) -> u64 {
+        self.inner.current_worker_id()
+    }
+
     /// The native menu without a session: one shell-thread request reads it and tracks it at `point`.
     /// Poll with `wait_timeout`, never block: the menu and its dialogs call into the UI window.
     #[must_use]
@@ -150,6 +159,24 @@ impl MenuSession {
     #[must_use]
     pub fn menu(&self) -> &ShellMenu {
         &self.menu
+    }
+
+    /// Monotonic identifier of the STA worker that owns this session.
+    #[must_use]
+    pub fn worker_id(&self) -> u64 {
+        self.handle.worker_id()
+    }
+
+    /// Globally monotonic identifier of this opened session across all workers.
+    #[must_use]
+    pub fn session_id(&self) -> u64 {
+        self.handle.session_id()
+    }
+
+    /// `true` once the owning STA worker has been retired or replaced.
+    #[must_use]
+    pub fn is_retired(&self) -> bool {
+        self.handle.is_retired()
     }
 
     /// Answers within `FILL_BUDGET`, `Filled` or `Loading`; ask again later for the current state.

@@ -1,65 +1,73 @@
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use navo_core::shell_menu::Submenu;
 use windows::Win32::Foundation::HWND;
 
+use super::SessionHandle;
 use super::invoke::{self, Target};
 use super::loaded::LoadedMenu;
 use super::sta::{self, Ole, Window};
-use super::{Link, SessionHandle};
 use crate::shell_menu::fill::{self, Background, FillReply, Fills};
+use crate::shell_menu::identity::{SessionId, WorkerId};
 use crate::shell_menu::idle::{Idle, Prefill};
 use crate::shell_menu::pending::{Cancel, Reply, answer_unless_cancelled};
-use crate::shell_menu::station::{self, Health, Station};
+use crate::shell_menu::pool::{Link, WorkerSlot};
+use crate::shell_menu::station::{self, Station};
 use crate::shell_menu::{
     InvokeOptions, MenuError, MenuSession, MenuSource, ScreenPoint, WindowHandle,
 };
 
 pub(super) enum Request {
     Open {
+        worker: WorkerId,
         source: MenuSource,
         reply: Reply<MenuSession>,
         cancel: Cancel,
     },
     Fill {
-        session: u64,
+        worker: WorkerId,
+        session: SessionId,
         path: Vec<usize>,
         reply: FillReply,
     },
     Prefill {
-        session: u64,
+        worker: WorkerId,
+        session: SessionId,
         path: Vec<usize>,
         reply: FillReply,
     },
     Promote {
-        session: u64,
+        worker: WorkerId,
+        session: SessionId,
         path: Vec<usize>,
     },
     Invoke {
-        session: u64,
+        worker: WorkerId,
+        session: SessionId,
         command: u32,
         verb: Option<String>,
         options: InvokeOptions,
         reply: Reply<()>,
     },
     Classic {
-        session: u64,
+        worker: WorkerId,
+        session: SessionId,
         hwnd: WindowHandle,
         point: ScreenPoint,
         reply: Reply<Option<u32>>,
     },
     ClassicFor {
+        worker: WorkerId,
         source: MenuSource,
         hwnd: WindowHandle,
         point: ScreenPoint,
         reply: Reply<Option<u32>>,
     },
     Close {
-        session: u64,
+        worker: WorkerId,
+        session: SessionId,
     },
     Shutdown,
 }
@@ -73,24 +81,26 @@ impl Request {
     }
 }
 
-pub(super) fn spawn() -> Result<(Link, JoinHandle<()>), MenuError> {
+pub(super) fn spawn() -> Result<WorkerSlot<Request>, MenuError> {
     let (sender, receiver) = mpsc::channel();
     let (ready_sender, ready) = mpsc::channel();
+    let worker_id = WorkerId::next();
     let thread = std::thread::Builder::new()
         .name("shell-menu".to_owned())
-        .spawn(move || run(&receiver, sender, &ready_sender))
+        .spawn(move || run(worker_id, &receiver, sender, &ready_sender))
         .map_err(|error| MenuError::Shell {
             context: "starting the shell menu thread",
             message: error.to_string(),
         })?;
     let link = ready.recv().unwrap_or(Err(MenuError::Stopped))?;
-    Ok((link, thread))
+    Ok(WorkerSlot { link, thread })
 }
 
 fn run(
+    worker_id: WorkerId,
     receiver: &Receiver<Request>,
     sender: Sender<Request>,
-    ready: &Sender<Result<Link, MenuError>>,
+    ready: &Sender<Result<Link<Request>, MenuError>>,
 ) {
     let started = Ole::init().and_then(|ole| Window::message_only().map(|window| (ole, window)));
     let (_ole, window) = match started {
@@ -100,28 +110,24 @@ fn run(
             return;
         }
     };
-    let link = Link {
-        sender,
-        window: window.hwnd().0 as isize,
-        retired: Arc::default(),
-        health: Health::default(),
-    };
-    let health = link.health.clone();
+    let link = Link::new(worker_id, sender, window.hwnd().0 as isize, sta::wake);
+    let health = link.health().clone();
     let _ = ready.send(Ok(link.clone()));
     let mut worker = Worker {
         link,
         sessions: HashMap::new(),
-        next_session: 1,
         background: Vec::new(),
         idle: Idle::default(),
     };
     station::serve(&mut worker, receiver, &health);
+    // Destroy COM menus and message window on this STA thread strictly before OleUninitialize.
+    drop(worker);
+    drop(window);
 }
 
 struct Worker {
-    link: Link,
-    sessions: HashMap<u64, LoadedMenu>,
-    next_session: u64,
+    link: Link<Request>,
+    sessions: HashMap<SessionId, LoadedMenu>,
     background: Vec<Background>,
     idle: Idle,
 }
@@ -138,6 +144,10 @@ impl Station for Worker {
     }
 
     fn settle_fills(&mut self) -> Option<Duration> {
+        if self.is_retired() {
+            self.background.clear();
+            return None;
+        }
         let sessions = &mut self.sessions;
         fill::settle(
             &mut self.background,
@@ -160,50 +170,130 @@ impl Station for Worker {
     }
 
     fn run_idle(&mut self) -> bool {
-        match self.idle.next() {
-            Some(prefill) => self.run_prefill(prefill),
-            None => return false,
+        if self.is_retired() {
+            self.idle.clear();
+            return false;
         }
-        true
+        while let Some(prefill) = self.idle.next() {
+            if !self.sessions.contains_key(&prefill.session) {
+                prefill.reply.send(Err(MenuError::Closed));
+                continue;
+            }
+            self.run_prefill(prefill);
+            return true;
+        }
+        false
     }
 }
 
 impl Worker {
+    fn worker_id(&self) -> WorkerId {
+        self.link.worker_id()
+    }
+
+    fn is_retired(&self) -> bool {
+        self.link.is_retired()
+    }
+
+    fn validate(&self, worker: WorkerId) -> Result<(), MenuError> {
+        if self.is_retired() || worker != self.worker_id() {
+            return Err(MenuError::Stopped);
+        }
+        Ok(())
+    }
+
     fn run_prefill(&mut self, prefill: Prefill) {
-        self.fill(prefill.session, prefill.path, prefill.reply);
+        self.fill(
+            self.worker_id(),
+            prefill.session,
+            prefill.path,
+            prefill.reply,
+        );
+    }
+
+    fn queue_prefill(
+        &mut self,
+        worker: WorkerId,
+        session: SessionId,
+        path: Vec<usize>,
+        reply: FillReply,
+    ) {
+        if let Err(error) = self.validate(worker) {
+            reply.send(Err(error));
+            return;
+        }
+        if !self.sessions.contains_key(&session) {
+            reply.send(Err(MenuError::Closed));
+            return;
+        }
+        self.idle.prefill(Prefill {
+            session,
+            path,
+            reply,
+        });
+    }
+
+    fn promote_prefill(&mut self, worker: WorkerId, session: SessionId, path: &[usize]) {
+        if self.is_retired() {
+            self.idle.clear();
+            return;
+        }
+        if worker != self.worker_id() {
+            return;
+        }
+        if !self.sessions.contains_key(&session) {
+            self.idle.close(session);
+            return;
+        }
+        if let Some(prefill) = self.idle.promote(session, path) {
+            self.run_prefill(prefill);
+        }
     }
 
     fn serve_request(&mut self, request: Request) -> bool {
         match request {
             Request::Open {
+                worker,
                 source,
                 reply,
                 cancel,
-            } => answer_unless_cancelled(&cancel, &reply, || self.open(&source)),
-            Request::Fill {
-                session,
-                path,
-                reply,
-            } => self.fill(session, path, reply),
-            Request::Prefill {
-                session,
-                path,
-                reply,
-            } => self.idle.prefill(Prefill {
-                session,
-                path,
-                reply,
-            }),
-            Request::Promote { session, path } => {
-                if let Some(prefill) = self.idle.promote(session, &path) {
-                    self.run_prefill(prefill);
+            } => {
+                if let Err(error) = self.validate(worker) {
+                    let _ = reply.send(Err(error));
+                } else {
+                    answer_unless_cancelled(&cancel, &reply, || self.open(&source));
                 }
             }
-            Request::Close { session } => {
-                self.sessions.remove(&session);
-                self.idle.close(session);
+            Request::Fill {
+                worker,
+                session,
+                path,
+                reply,
+            } => self.fill(worker, session, path, reply),
+            Request::Prefill {
+                worker,
+                session,
+                path,
+                reply,
+            } => self.queue_prefill(worker, session, path, reply),
+            Request::Promote {
+                worker,
+                session,
+                path,
+            } => self.promote_prefill(worker, session, &path),
+            Request::Close { worker, session } => {
+                if worker == self.worker_id() {
+                    self.sessions.remove(&session);
+                    self.idle.close(session);
+                    fill::close(&mut self.background, session);
+                }
             }
-            Request::Shutdown => return false,
+            Request::Shutdown => {
+                self.idle.clear();
+                self.background.clear();
+                self.sessions.clear();
+                return false;
+            }
             request => self.serve_command(request),
         }
         true
@@ -212,6 +302,7 @@ impl Worker {
     fn serve_command(&mut self, request: Request) {
         match request {
             Request::Invoke {
+                worker,
                 session,
                 command,
                 verb,
@@ -222,26 +313,31 @@ impl Worker {
                     command,
                     verb: verb.as_deref(),
                 };
-                let _ = reply.send(self.invoke(session, &target, options));
+                let _ = reply.send(self.invoke(worker, session, &target, options));
             }
             Request::Classic {
+                worker,
                 session,
                 hwnd,
                 point,
                 reply,
             } => {
                 let result = self
-                    .session(session)
+                    .session(worker, session)
                     .and_then(|menu| invoke::classic(menu, hwnd, point));
                 let _ = reply.send(result);
             }
             Request::ClassicFor {
+                worker,
                 source,
                 hwnd,
                 point,
                 reply,
             } => {
-                let _ = reply.send(classic_for(&source, hwnd, point));
+                let result = self
+                    .validate(worker)
+                    .and_then(|()| classic_for(&source, hwnd, point));
+                let _ = reply.send(result);
             }
             _ => {}
         }
@@ -249,16 +345,20 @@ impl Worker {
 
     fn invoke(
         &mut self,
-        session: u64,
+        worker: WorkerId,
+        session: SessionId,
         target: &Target<'_>,
         options: InvokeOptions,
     ) -> Result<(), MenuError> {
-        self.session(session)
+        self.session(worker, session)
             .and_then(|menu| invoke::invoke(menu, target, options))
     }
 
-    fn fill(&mut self, session: u64, path: Vec<usize>, reply: FillReply) {
-        match self.session(session).and_then(|menu| menu.fill(&path)) {
+    fn fill(&mut self, worker: WorkerId, session: SessionId, path: Vec<usize>, reply: FillReply) {
+        match self
+            .session(worker, session)
+            .and_then(|menu| menu.fill(&path))
+        {
             Ok(Submenu::Loading) => {
                 let fill = Background::new(session, path, reply, Instant::now());
                 self.background.push(fill);
@@ -281,14 +381,14 @@ impl Worker {
         })
     }
 
-    fn keep(&mut self, loaded: LoadedMenu) -> u64 {
-        let id = self.next_session;
-        self.next_session += 1;
+    fn keep(&mut self, loaded: LoadedMenu) -> SessionId {
+        let id = SessionId::next();
         self.sessions.insert(id, loaded);
         id
     }
 
-    fn session(&mut self, id: u64) -> Result<&mut LoadedMenu, MenuError> {
+    fn session(&mut self, worker: WorkerId, id: SessionId) -> Result<&mut LoadedMenu, MenuError> {
+        self.validate(worker)?;
         self.sessions.get_mut(&id).ok_or(MenuError::Closed)
     }
 }

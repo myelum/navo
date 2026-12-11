@@ -50,7 +50,10 @@ fn folder_of(offer: &UndoOffer) -> String {
         .steps
         .iter()
         .find_map(|step| match step {
-            Step::Rename { target, .. } | Step::WriteFile { target, .. } => target.parent(),
+            Step::Rename { target, .. }
+            | Step::WriteFile { target, .. }
+            | Step::CopyFile { target, .. }
+            | Step::MakeFolder { target } => target.parent(),
             _ => None,
         })
         .and_then(|folder| folder.name().map(|name| name.to_text()))
@@ -94,6 +97,20 @@ pub(super) fn ask_props(props: ConfirmProps, offer: &UndoOffer) -> ConfirmProps 
             .into(),
             confirm_label: tr("undo-ask-label").into(),
             summary: tr("undo-move-summary").into(),
+            ..props
+        };
+    }
+    if offer.plan.kind == OpKind::Copy {
+        return ConfirmProps {
+            title: t!(
+                "undo-copy-ask",
+                count = count,
+                items = format::bytes(count),
+                folder = folder_of(offer)
+            )
+            .into(),
+            confirm_label: tr("undo-ask-label").into(),
+            summary: tr("undo-copy-summary").into(),
             ..props
         };
     }

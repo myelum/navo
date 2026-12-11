@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use navo_core::shell_menu::Submenu;
 
+use super::identity::SessionId;
 use super::{FILL_BUDGET, MenuError, Pending};
 
 pub(super) const BACKGROUND_LIMIT: Duration = Duration::from_secs(10);
@@ -159,6 +160,13 @@ impl Fills {
         self.ask_as(path, true, send)
     }
 
+    pub(super) fn fail(&self, path: &[usize], error: MenuError) {
+        let asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = asked.get(path) {
+            entry.slot.finish(Err(error));
+        }
+    }
+
     fn ask_as(
         &self,
         path: Vec<usize>,
@@ -185,14 +193,19 @@ impl Fills {
 }
 
 pub(super) struct Background {
-    session: u64,
+    session: SessionId,
     path: Vec<usize>,
     reply: FillReply,
     deadline: Instant,
 }
 
 impl Background {
-    pub(super) fn new(session: u64, path: Vec<usize>, reply: FillReply, now: Instant) -> Self {
+    pub(super) fn new(
+        session: SessionId,
+        path: Vec<usize>,
+        reply: FillReply,
+        now: Instant,
+    ) -> Self {
         Self {
             session,
             path,
@@ -202,10 +215,21 @@ impl Background {
     }
 }
 
+pub(super) fn close(fills: &mut Vec<Background>, session: SessionId) {
+    fills.retain(|fill| {
+        if fill.session == session {
+            fill.reply.send(Err(MenuError::Closed));
+            false
+        } else {
+            true
+        }
+    });
+}
+
 pub(super) fn settle(
     fills: &mut Vec<Background>,
     now: Instant,
-    mut probe: impl FnMut(u64, &[usize]) -> Option<FillResult>,
+    mut probe: impl FnMut(SessionId, &[usize]) -> Option<FillResult>,
 ) -> Option<Duration> {
     fills.retain(|fill| {
         let result = probe(fill.session, &fill.path)

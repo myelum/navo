@@ -11,7 +11,7 @@ pub(super) fn matches(items: &[MenuItem], page: &[usize], query: &str) -> Vec<Ro
     };
     walk.visit(items, Inherited::default());
     let mut hits = walk.hits;
-    hits.sort_by_key(|(is_navo, row)| (!row.enabled, *is_navo));
+    hits.sort_by_key(|(is_navo, row)| (!row.enabled, !(*is_navo && !row.hidden), *is_navo));
     hits.into_iter().map(|(_, row)| Row::Item(row)).collect()
 }
 

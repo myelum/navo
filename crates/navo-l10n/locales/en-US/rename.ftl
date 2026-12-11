@@ -152,6 +152,11 @@ undo-move-ask = Undo the move of { $count ->
    *[other] { $items } items
 } in { $folder }?
 undo-move-summary = Items go back to where they came from. Items that changed since are left as they are.
+undo-copy-ask = Undo the copy of { $count ->
+    [one] { $items } item
+   *[other] { $items } items
+} in { $folder }?
+undo-copy-summary = Copied items are removed when still unchanged and their source is still there. Items that changed since are left as they are.
 undo-save-ask = Undo the save of { $count ->
     [one] { $count } file
    *[other] { $count } files

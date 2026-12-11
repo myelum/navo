@@ -1,8 +1,30 @@
-use navo_core::shell_menu::{Group, ItemId, ItemKind, MenuItem, NavoAction, ShellMenu, Submenu};
+use navo_core::shell_menu::{
+    Group, ItemId, ItemKind, MenuItem, NavoAction, ShellMenu, Submenu, navo_actions,
+};
 
 pub(super) const PROPERTIES_VERB: &str = "properties";
 
-/// Navo's own items around the shell list: `top` above it, `after_new` where Explorer shows New ▸, `hidden` reached by typing.
+/// Sample file menu for the UI gallery.
+#[must_use]
+pub fn merged_file_menu(shell: &[MenuItem]) -> ShellMenu {
+    let is_shell_only = |item: &MenuItem| {
+        matches!(
+            item.id,
+            ItemId::Navo(NavoAction::Properties | NavoAction::ClassicMenu)
+        )
+    };
+    let (hidden, top): (Vec<_>, Vec<_>) = navo_actions().into_iter().partition(is_shell_only);
+    merge(
+        shell,
+        &Own {
+            top,
+            hidden,
+            ..Own::default()
+        },
+    )
+}
+
+/// Gallery-only merge helper and shared lazy-submenu path collector.
 #[derive(Clone, Default)]
 pub(super) struct Own {
     pub top: Vec<MenuItem>,
@@ -10,55 +32,39 @@ pub(super) struct Own {
     pub hidden: Vec<MenuItem>,
 }
 
-pub(super) struct Merged {
-    pub menu: ShellMenu,
-    pub shell_at: Vec<Option<usize>>,
-}
-
-pub(super) fn shell_path(shell_at: &[Option<usize>], path: &[usize]) -> Option<Vec<usize>> {
-    let (first, rest) = path.split_first()?;
-    let at = (*shell_at.get(*first)?)?;
-    Some([&[at], rest].concat())
-}
-
-pub(super) fn merge(shell: &[MenuItem], own: &Own) -> Merged {
-    let mut merged = Merged {
-        menu: ShellMenu::default(),
-        shell_at: Vec::new(),
-    };
-    let mut push = |item: MenuItem, at: Option<usize>| {
-        merged.menu.items.push(item);
-        merged.shell_at.push(at);
-    };
-    own.top.iter().for_each(|item| push(item.clone(), None));
+pub(super) fn merge(shell: &[MenuItem], own: &Own) -> ShellMenu {
+    let mut menu = ShellMenu::default();
+    menu.items.extend(own.top.iter().cloned());
     if !own.top.is_empty() {
-        push(MenuItem::separator(Group::Navo), None);
+        menu.items.push(MenuItem::separator(Group::Navo));
     }
+    let has_native_properties = own
+        .top
+        .iter()
+        .any(|item| item.id == ItemId::Navo(NavoAction::Properties));
     let new_at = new_spot(shell);
     for (index, item) in shell.iter().enumerate() {
         if index == new_at {
-            own.after_new
-                .iter()
-                .for_each(|item| push(item.clone(), None));
+            menu.items.extend(own.after_new.iter().cloned());
         }
-        push(item.clone(), Some(index));
+        if has_native_properties && is_properties(item) {
+            continue;
+        }
+        menu.items.push(item.clone());
     }
     if new_at >= shell.len() {
-        own.after_new
-            .iter()
-            .for_each(|item| push(item.clone(), None));
+        menu.items.extend(own.after_new.iter().cloned());
     }
     for item in &own.hidden {
         if already_in_shell(item, shell) {
             continue;
         }
-        let hidden = MenuItem {
+        menu.items.push(MenuItem {
             hidden: true,
             ..item.clone()
-        };
-        push(hidden, None);
+        });
     }
-    merged
+    menu
 }
 
 fn already_in_shell(item: &MenuItem, shell: &[MenuItem]) -> bool {

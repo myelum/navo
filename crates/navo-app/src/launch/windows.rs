@@ -1,13 +1,18 @@
 #![allow(unsafe_code, reason = "launching through the shell requires Win32 FFI")]
 
+use std::ffi::OsStr;
 use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 use std::ptr;
 
-use windows_sys::Win32::Foundation::{ERROR_CANCELLED, RPC_E_CHANGED_MODE};
+use windows_sys::Win32::Foundation::{ERROR_CANCELLED, HWND, RPC_E_CHANGED_MODE};
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
-use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows_sys::Win32::UI::Shell::{
+    SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use super::LaunchRequest;
@@ -68,6 +73,44 @@ pub(super) fn start(request: LaunchRequest) {
     }
 }
 
+/// Opens the Windows shell Properties sheet for `path` via `ShellExecuteExW("properties")`.
+pub(crate) fn open_properties(path: &Path, hwnd: Option<isize>) -> io::Result<()> {
+    APARTMENT.with(|_| ());
+    let verb = wide("properties");
+    let file = wide_os(path.as_os_str())?;
+    let owner = hwnd.map_or(ptr::null_mut(), |handle| handle as HWND);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_INVOKEIDLIST,
+        hwnd: owner,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: `verb` and `file` stay NUL-terminated and alive until `ShellExecuteExW` returns.
+    if unsafe { ShellExecuteExW(&mut info) } != 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(ERROR_CANCELLED as i32) {
+        return Ok(());
+    }
+    Err(error)
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
+}
+
+fn wide_os(text: &OsStr) -> io::Result<Vec<u16>> {
+    let mut units: Vec<u16> = text.encode_wide().collect();
+    if units.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "path contains an interior NUL",
+        ));
+    }
+    units.push(0);
+    Ok(units)
 }

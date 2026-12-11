@@ -161,9 +161,11 @@ pub use settings_save::{SaveReport, SaveSettings};
 use settings_sheet::SettingsPanel as Panel;
 pub use settings_sheet::{FindLine, KeyLine, SettingsHooks};
 pub use shell_menu::{
-    BackgroundLook, MenuTarget, Reply, ScreenSpot, ShellHealth, ShellMenuProvider,
-    ShellMenuSession, merged_background_menu, merged_file_menu,
+    BackgroundLook, MenuTarget, OpenWithApp, OpenWithProvider, Reply, ScreenSpot, ShellHealth,
+    ShellMenuProvider, ShellMenuSession, merged_background_menu, merged_file_menu,
 };
+#[cfg(feature = "tester")]
+pub use shell_menu::{record_shell_call, record_shell_open_call};
 pub use sidewise_ui::window_view::ScreenOwner;
 /// A compare screen a host outside this window can own.
 ///
@@ -252,7 +254,6 @@ pub struct NavoWindow {
     recent: recent_sheet::RecentPanel,
     shell_menus: Option<Rc<dyn ShellMenuProvider>>,
     menu_run: Option<shell_menu::MenuRun>,
-    prefetch: shell_menu::Prefetches,
     menu_runs: u64,
     preview: preview::Preview,
     job_ui: jobs::JobUi,
@@ -330,7 +331,6 @@ impl NavoWindow {
             recent: recent_sheet::RecentPanel::new(cx),
             shell_menus: options.shell_menu,
             menu_run: None,
-            prefetch: shell_menu::Prefetches::default(),
             menu_runs: 0,
             preview: preview::Preview::new(Self::waker(cx), totals, cx),
             job_ui: jobs::JobUi::new(window, cx),
@@ -435,6 +435,26 @@ impl NavoWindow {
         self.show_command_result(command, result);
         let focus_changed = self.ensure_core_pane_focused(window, cx);
         if ok && !focus_changed && self.cached.refresh_pane(pane, cx) {
+            self.follow_cursor_now(window, cx);
+            self.watch_rest(cx);
+            return;
+        }
+        cx.notify();
+    }
+
+    /// Reconciles passive list scroll clamping without moving keyboard focus out of open overlays.
+    pub(super) fn sync_pane_scroll(
+        &mut self,
+        pane: PaneId,
+        to: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = Command::PaneScroll { to };
+        let result = self.browser.command(&command);
+        let ok = result.is_ok();
+        self.show_command_result(&command, result);
+        if ok && self.can_refresh_pane_only(cx) && self.cached.refresh_pane(pane, cx) {
             self.follow_cursor_now(window, cx);
             self.watch_rest(cx);
             return;

@@ -1,5 +1,6 @@
 use gpui_kit::TestAppContext;
 
+use super::super::super::shell_menu::MenuTarget;
 use super::super::{fake, settle, two_panes};
 use super::{Rig, rig, rig_on, rig_with, windows_menu};
 
@@ -56,10 +57,10 @@ fn an_empty_folder_at_rest_builds_no_background_menu(cx: &mut TestAppContext) {
     rig.wait(cx, 400);
     assert!(nothing_built(&rig));
     rig.press(cx, "menu");
-    rig.wait(cx, 50);
+    assert!(nothing_built(&rig));
     assert_eq!(
-        *rig.shell.backgrounds.borrow(),
-        [rig.location("home/empty")]
+        rig.target(cx),
+        Some(MenuTarget::Background(rig.location("home/empty")))
     );
     assert!(rig.is_open(cx));
 }
@@ -71,12 +72,12 @@ fn the_menu_key_builds_one_menu_after_a_rest(cx: &mut TestAppContext) {
     rig.press(cx, "down");
     rig.wait(cx, 400);
     rig.press(cx, "menu");
-    rig.wait(cx, 50);
+    assert!(nothing_built(&rig));
     assert_eq!(
-        *rig.shell.opened.borrow(),
-        [vec![rig.location("home/a.txt")]]
+        rig.target(cx),
+        Some(MenuTarget::Items(vec![rig.location("home/a.txt")]))
     );
-    assert!(rig.rows(cx).iter().any(|row| row == "7-Zip"));
+    assert!(rig.rows(cx).iter().any(|row| row == "Open"));
 }
 
 #[gpui_kit::test]
@@ -86,8 +87,7 @@ fn shift_f10_builds_one_menu_after_a_rest(cx: &mut TestAppContext) {
     rig.press(cx, "down");
     rig.wait(cx, 400);
     rig.press(cx, "shift-f10");
-    rig.wait(cx, 50);
-    assert_eq!(rig.shell.opened.borrow().len(), 1);
+    assert!(nothing_built(&rig));
     assert!(rig.is_open(cx));
 }
 
@@ -100,7 +100,7 @@ fn a_long_right_press_builds_one_menu(cx: &mut TestAppContext) {
     rig.right_button(cx, 1, true);
     rig.wait(cx, 560);
     assert!(rig.is_open(cx));
-    assert_eq!(rig.shell.opened.borrow().len(), 1);
+    assert!(nothing_built(&rig));
 }
 
 #[gpui_kit::test]
@@ -113,6 +113,10 @@ fn more_than_100_marked_items_still_open_a_menu_on_demand(cx: &mut TestAppContex
     rig.wait(cx, 400);
     assert!(nothing_built(&rig));
     rig.press(cx, "menu");
-    rig.wait(cx, 50);
-    assert_eq!(rig.shell.opened.borrow().len(), 1);
+    assert!(nothing_built(&rig));
+    assert!(rig.is_open(cx));
+    assert_eq!(
+        rig.target(cx).map(|target| target.locations().len()),
+        Some(103)
+    );
 }

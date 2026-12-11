@@ -1,5 +1,5 @@
-use super::super::{SharedJournal, held, identity, lock};
-use navo_core::{FsError, FsErrorKind, Location, OpKind, OperationPlan};
+use super::super::{SharedJournal, copy_undo, held, identity, lock};
+use navo_core::{FsError, FsErrorKind, Location, OpKind};
 use navo_fs::{
     CancelToken, FileIdentity, FileStamp, HeldFile, JobContext, JobLog, JobOutcome, Journaled,
     KeptCopy, ProviderOps, StepOutcome, clean_up, roll_back, unmarked_removals,
@@ -84,7 +84,7 @@ fn roll_back_job(
     held: &held::Held,
     (ops, experimental): (&dyn ProviderOps, bool),
 ) -> (JobState, Vec<Location>) {
-    let Ok(plan) = serde_json::from_slice::<OperationPlan>(&job.plan) else {
+    let Ok(plan) = copy_undo::decode_plan(&job.plan) else {
         return (unrestored(&held.files, false), Vec::new());
     };
     let renames = plan.kind == OpKind::Rename || super::moves::has_plain_moves(&plan);
@@ -105,12 +105,14 @@ fn roll_back_job(
     done.extend(&settled.completed);
     done.sort_unstable();
     let unmarked = unmarked_removals(&plan, pending_steps(job));
+    let mut placed = held.placed.clone();
+    placed.extend(copy_undo::placed_files(&plan, job));
     let outcome = roll_back(
         &Journaled {
             plan: &plan,
             done: &done,
             held: &held.files,
-            placed: &held.placed,
+            placed: &placed,
             held_unreadable: held.unreadable > 0,
             unsure: unsure_step(plan.kind, job),
             unmarked_removals: Some(unmarked),

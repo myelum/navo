@@ -1,3 +1,8 @@
+mod direct;
+mod open_with;
+#[cfg(feature = "tester")]
+mod tester;
+
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -6,11 +11,12 @@ use std::time::Duration;
 use navo_core::Location;
 use navo_core::shell_menu::{ItemId, ShellMenu, Submenu};
 use navo_shell::{
-    InvokeOptions, MenuPaths, MenuSession, Pending, ScreenPoint, ShellMenuService, Show,
-    WindowHandle,
+    InvokeOptions, MenuError, MenuPaths, MenuSession, Pending, ScreenPoint, ShellMenuService, Show,
+    WindowHandle, WorkerHealth,
 };
 use navo_ui::window_view::{
-    MenuTarget, Reply, ScreenSpot, ShellHealth, ShellMenuProvider, ShellMenuSession,
+    MenuTarget, OpenWithProvider, Reply, ScreenSpot, ShellHealth, ShellMenuProvider,
+    ShellMenuSession,
 };
 
 const NOT_LOCAL: &str = "the Windows menu works only on local files";
@@ -30,12 +36,127 @@ pub fn provider() -> Option<Rc<dyn ShellMenuProvider>> {
 
 fn started() -> Option<Rc<dyn ShellMenuProvider>> {
     let service = ShellMenuService::start().ok()?;
-    Some(Rc::new(Provider(service)))
+    let provider = provider_with(Rc::new(service));
+    #[cfg(feature = "tester")]
+    let provider = tester::wrap(provider);
+    Some(provider)
 }
 
-struct Provider(ShellMenuService);
+fn provider_with<S: ShellService>(service: Rc<S>) -> Rc<dyn ShellMenuProvider> {
+    #[cfg(windows)]
+    let open_with = open_with::OpenWithService::windows();
+    #[cfg(not(windows))]
+    let open_with = open_with::OpenWithService::empty();
+    let properties = direct::PropertiesService::platform();
+    Rc::new(Provider {
+        service,
+        open_with,
+        properties,
+    })
+}
 
-struct Session(MenuSession);
+trait ShellSession: 'static {
+    fn menu(&self) -> &ShellMenu;
+    fn worker_id(&self) -> u64;
+    fn is_retired(&self) -> bool;
+    fn fill(&self, path: &[usize]) -> Reply<Submenu>;
+    fn prefill(&self, path: &[usize]) -> Reply<Submenu>;
+    fn invoke(&self, id: &ItemId, at: ScreenSpot) -> Reply<()>;
+    fn classic(&self, at: ScreenSpot) -> Reply<()>;
+}
+
+trait ShellService: 'static {
+    type Session: ShellSession;
+    fn open_paths(&self, paths: MenuPaths, extended: bool) -> Reply<Self::Session>;
+    fn classic_for(&self, paths: MenuPaths, extended: bool, at: ScreenSpot) -> Reply<()>;
+    fn health(&self) -> WorkerHealth;
+    fn current_worker_id(&self) -> u64;
+}
+
+impl ShellSession for MenuSession {
+    fn menu(&self) -> &ShellMenu {
+        Self::menu(self)
+    }
+
+    fn worker_id(&self) -> u64 {
+        Self::worker_id(self)
+    }
+
+    fn is_retired(&self) -> bool {
+        Self::is_retired(self)
+    }
+
+    fn fill(&self, path: &[usize]) -> Reply<Submenu> {
+        reply(Self::fill(self, path), |submenu| submenu)
+    }
+
+    fn prefill(&self, path: &[usize]) -> Reply<Submenu> {
+        reply(Self::prefill(self, path), |submenu| submenu)
+    }
+
+    fn invoke(&self, id: &ItemId, at: ScreenSpot) -> Reply<()> {
+        reply(Self::invoke(self, id, options(at)), |()| ())
+    }
+
+    fn classic(&self, at: ScreenSpot) -> Reply<()> {
+        let (window, point) = spot(at);
+        reply(Self::classic(self, window, point), |_| ())
+    }
+}
+
+impl ShellService for ShellMenuService {
+    type Session = MenuSession;
+
+    fn open_paths(&self, paths: MenuPaths, extended: bool) -> Reply<Self::Session> {
+        reply(Self::open_paths(self, paths, extended), |session| session)
+    }
+
+    fn classic_for(&self, paths: MenuPaths, extended: bool, at: ScreenSpot) -> Reply<()> {
+        let (window, point) = spot(at);
+        reply(
+            Self::classic_for(self, paths, extended, (window, point)),
+            |_| (),
+        )
+    }
+
+    fn health(&self) -> WorkerHealth {
+        Self::health(self)
+    }
+
+    fn current_worker_id(&self) -> u64 {
+        Self::current_worker_id(self)
+    }
+}
+
+type WorkerLive = Rc<dyn Fn(u64) -> bool>;
+
+struct Provider<S: ShellService = ShellMenuService> {
+    service: Rc<S>,
+    open_with: open_with::OpenWithService,
+    properties: direct::PropertiesService,
+}
+
+struct Session<S: ShellSession> {
+    inner: S,
+    is_live_worker: WorkerLive,
+}
+
+impl<S: ShellSession> Session<S> {
+    fn is_stale(&self) -> bool {
+        self.inner.is_retired() || !(self.is_live_worker)(self.inner.worker_id())
+    }
+
+    fn guard<T: 'static>(&self, inner: Reply<T>) -> Reply<T> {
+        let worker_id = self.inner.worker_id();
+        let is_live_worker = Rc::clone(&self.is_live_worker);
+        Box::new(move || {
+            if !is_live_worker(worker_id) {
+                return Some(Err(MenuError::Stopped.to_string()));
+            }
+            inner()
+        })
+    }
+}
 
 struct Unavailable {
     menu: ShellMenu,
@@ -123,9 +244,22 @@ fn options(at: ScreenSpot) -> InvokeOptions {
     }
 }
 
-fn session_reply(pending: Pending<MenuSession>) -> Reply<Box<dyn ShellMenuSession>> {
-    reply(pending, |session| {
-        Box::new(Session(session)) as Box<dyn ShellMenuSession>
+fn session_reply<S: ShellSession>(
+    pending: Reply<S>,
+    is_live_worker: WorkerLive,
+) -> Reply<Box<dyn ShellMenuSession>> {
+    Box::new(move || {
+        let answer = pending()?;
+        Some(match answer {
+            Ok(session) if session.is_retired() || !is_live_worker(session.worker_id()) => {
+                Err(MenuError::Stopped.to_string())
+            }
+            Ok(session) => Ok(Box::new(Session {
+                inner: session,
+                is_live_worker: Rc::clone(&is_live_worker),
+            }) as Box<dyn ShellMenuSession>),
+            Err(error) => Err(error),
+        })
     })
 }
 
@@ -148,51 +282,74 @@ fn refused<T>(reason: String) -> Reply<T> {
     Box::new(move || Some(Err(reason.clone())))
 }
 
-impl ShellMenuProvider for Provider {
+impl<S: ShellService> ShellMenuProvider for Provider<S> {
     fn open(&self, target: &MenuTarget, extended: bool) -> Reply<Box<dyn ShellMenuSession>> {
         match paths_of(target) {
-            Ok(paths) => session_reply(self.0.open_paths(paths, extended)),
+            Ok(paths) => {
+                let service = Rc::clone(&self.service);
+                let is_live_worker: WorkerLive =
+                    Rc::new(move |worker_id| service.current_worker_id() == worker_id);
+                session_reply(self.service.open_paths(paths, extended), is_live_worker)
+            }
             Err(reason) => unavailable(reason),
         }
     }
 
     fn classic_for(&self, target: &MenuTarget, extended: bool, at: ScreenSpot) -> Reply<()> {
-        let (window, point) = spot(at);
         match paths_of(target) {
-            Ok(paths) => reply(self.0.classic_for(paths, extended, (window, point)), |_| ()),
+            Ok(paths) => self.service.classic_for(paths, extended, at),
             Err(reason) => refused(reason),
         }
     }
 
     fn health(&self) -> ShellHealth {
-        let health = self.0.health();
+        let health = self.service.health();
         ShellHealth {
             replaced: health.replaced,
             can_read_ahead: health.can_read_ahead,
         }
     }
+
+    fn open_with(&self) -> Option<&dyn OpenWithProvider> {
+        Some(&self.open_with)
+    }
+
+    fn open_properties(&self, target: &Location, hwnd: Option<isize>) -> Reply<()> {
+        self.properties.open_properties(target, hwnd)
+    }
 }
 
-impl ShellMenuSession for Session {
+impl<S: ShellSession> ShellMenuSession for Session<S> {
     fn menu(&self) -> &ShellMenu {
-        self.0.menu()
+        self.inner.menu()
     }
 
     fn fill(&self, path: &[usize]) -> Reply<Submenu> {
-        reply(self.0.fill(path), |submenu| submenu)
+        if self.is_stale() {
+            return refused(MenuError::Stopped.to_string());
+        }
+        self.guard(self.inner.fill(path))
     }
 
     fn prefill(&self, path: &[usize]) -> Reply<Submenu> {
-        reply(self.0.prefill(path), |submenu| submenu)
+        if self.is_stale() {
+            return refused(MenuError::Stopped.to_string());
+        }
+        self.guard(self.inner.prefill(path))
     }
 
     fn invoke(&self, id: &ItemId, at: ScreenSpot) -> Reply<()> {
-        reply(self.0.invoke(id, options(at)), |()| ())
+        if self.is_stale() {
+            return refused(MenuError::Stopped.to_string());
+        }
+        self.guard(self.inner.invoke(id, at))
     }
 
     fn classic(&self, at: ScreenSpot) -> Reply<()> {
-        let (window, point) = spot(at);
-        reply(self.0.classic(window, point), |_| ())
+        if self.is_stale() {
+            return refused(MenuError::Stopped.to_string());
+        }
+        self.guard(self.inner.classic(at))
     }
 }
 

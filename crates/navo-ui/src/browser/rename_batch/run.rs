@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use navo_core::{FsError, FsErrorKind, Location, OpKind, OperationPlan, Step};
 use navo_fs::{
-    HeldFile, JobContext, JobLog, JobOutcome, Progress, ProviderOps, RenameOutcome, StepOutcome,
-    is_rename_temporary, run_rename, undo_move,
+    HeldFile, JobContext, JobLog, JobOutcome, Journaled, PlacedFile, Progress, ProviderOps,
+    RenameOutcome, StepOutcome, is_rename_temporary, roll_back, run_rename, undo_move,
 };
 
 use super::hooks::{RenameReport, is_item};
@@ -83,6 +83,7 @@ struct Counting<'a> {
     progress: &'a mut dyn FnMut(&Progress),
     state: Progress,
     plan: &'a OperationPlan,
+    skipped: usize,
 }
 
 impl JobLog for Counting<'_> {
@@ -103,11 +104,14 @@ impl JobLog for Counting<'_> {
         let step = usize::try_from(seq)
             .ok()
             .and_then(|at| self.plan.steps.get(at));
+        if outcome == StepOutcome::Skipped && step.is_some_and(is_item) {
+            self.skipped += 1;
+        }
         if outcome == StepOutcome::Done
             && let Some(step) = step.filter(|step| is_item(step))
         {
             self.state.files_done += 1;
-            if let Step::Rename { target, .. } = step {
+            if let Step::Rename { target, .. } | Step::CopyFile { target, .. } = step {
                 self.state.current = Some(target.clone());
             }
             (self.progress)(&self.state);
@@ -120,6 +124,74 @@ impl JobLog for Counting<'_> {
     }
 }
 
+fn run_copy_undo(
+    plan: &OperationPlan,
+    done: &[u32],
+    ctx: &mut JobContext<'_>,
+) -> (JobOutcome, RenameReport) {
+    let mut placed = Vec::new();
+    for &seq in done {
+        let Some(Step::CopyFile { target, .. }) =
+            usize::try_from(seq).ok().and_then(|at| plan.steps.get(at))
+        else {
+            continue;
+        };
+        match ctx.log.rename_stamp(seq) {
+            Ok(Some(stamp)) => placed.push(PlacedFile {
+                target: target.clone(),
+                stamp,
+                source: None,
+            }),
+            Ok(None) => {}
+            Err(error) => {
+                return (JobOutcome::Failed { seq, error }, RenameReport::default());
+            }
+        }
+    }
+    let JobContext {
+        ops,
+        log,
+        cancel,
+        progress,
+    } = ctx;
+    let mut counting = Counting {
+        inner: &mut **log,
+        progress: &mut **progress,
+        state: Progress {
+            bytes_done: 0,
+            bytes_total: 0,
+            files_done: 0,
+            files_total: plan.totals.files,
+            current: None,
+            paused: false,
+        },
+        plan,
+        skipped: 0,
+    };
+    let outcome = roll_back(
+        &Journaled {
+            plan,
+            done,
+            held: &[],
+            placed: &placed,
+            held_unreadable: false,
+            unsure: None,
+            unmarked_removals: None,
+        },
+        &mut JobContext {
+            ops: *ops,
+            log: &mut counting,
+            cancel,
+            progress: &mut |_| {},
+        },
+    );
+    let report = RenameReport {
+        skipped: counting.skipped,
+        ..RenameReport::default()
+    };
+    (outcome, report)
+}
+
 pub fn run_undo(
     plan: &OperationPlan,
     done: &[u32],
@@ -127,6 +199,9 @@ pub fn run_undo(
 ) -> (JobOutcome, RenameReport) {
     if plan.kind == OpKind::Save {
         return run_save_undo(plan, done, ctx);
+    }
+    if plan.kind == OpKind::Copy {
+        return run_copy_undo(plan, done, ctx);
     }
     let JobContext {
         ops, log, progress, ..
@@ -144,6 +219,7 @@ pub fn run_undo(
             paused: false,
         },
         plan,
+        skipped: 0,
     };
     let done: HashSet<u32> = done.iter().copied().collect();
     let mut skipped = 0;

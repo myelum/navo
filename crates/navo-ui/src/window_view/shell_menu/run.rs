@@ -1,25 +1,28 @@
+//! Async shell-menu run state: lazy `Windows options` child, `Open with` lookup, nested fills,
+//! and snapshot-bound shell calls.
+
 use std::mem;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Entity, FocusHandle, Pixels, Point, SharedString, Subscription};
-use navo_core::PaneId;
-use navo_core::shell_menu::{
-    Group, ItemId, MenuItem, NavoAction, ShellMenu, Submenu, navo_actions,
-};
+use navo_core::shell_menu::{ItemId, MenuItem, ShellMenu, Submenu};
+use navo_core::{Location, PaneId};
 use navo_l10n::tr;
 
-use super::merge::{self, Own, PROPERTIES_VERB};
+use super::merge;
+use super::open_with::{self, OpenWithState};
 use super::provider::{MenuTarget, Reply, ScreenSpot, ShellMenuProvider, ShellMenuSession};
+use super::targets::{MenuCaps, MenuSnapshot};
+use super::windows_child;
 use crate::context_menu::ContextMenu;
 
-pub(super) const RETRY: &str = "shell_menu.retry";
-const SLOW_NOTE: &str = "shell_menu.slow";
-const LOADING_NOTE: &str = "shell_menu.loading";
 const SLOW_AFTER: Duration = Duration::from_secs(2);
-const WINDOWS_MENU: &str = "Windows menu";
 
 pub(super) enum Session {
+    /// Local-only native root; no Windows shell session has been opened.
+    Idle,
     Opening(Reply<Box<dyn ShellMenuSession>>),
     Ready(Box<dyn ShellMenuSession>),
     Missing(String),
@@ -28,7 +31,6 @@ pub(super) enum Session {
 pub(super) enum ShellCall {
     Invoke { id: ItemId, label: String },
     Classic,
-    Properties,
 }
 
 impl ShellCall {
@@ -36,18 +38,14 @@ impl ShellCall {
         match self {
             Self::Invoke { label, .. } => label,
             Self::Classic => "Classic menu",
-            Self::Properties => "Properties",
         }
     }
 }
 
 #[derive(Default)]
 pub(super) struct Step {
-    pub menu: Option<ShellMenu>,
     pub submenus: Vec<(Vec<usize>, Submenu)>,
     pub errors: Vec<String>,
-    pub fallback: bool,
-    pub reopen: bool,
 }
 
 #[derive(Clone)]
@@ -63,11 +61,14 @@ pub(super) struct MenuOpen {
     pub show: PendingView,
     pub pane: PaneId,
     pub target: MenuTarget,
+    pub snapshot: MenuSnapshot,
+    pub caps: MenuCaps,
     pub extended: bool,
+    pub auto_open_windows: bool,
     pub spot: ScreenSpot,
-    pub own: Own,
-    pub bare: Own,
+    pub root_items: Vec<MenuItem>,
     pub session: Session,
+    pub open_with: Option<OpenWithState>,
     pub provider: Option<Rc<dyn ShellMenuProvider>>,
     pub opened: Instant,
 }
@@ -81,25 +82,24 @@ struct Fill {
 struct Call {
     label: String,
     reply: Reply<()>,
-    is_fallback: bool,
 }
 
 pub(in crate::window_view) struct MenuRun {
     pub(super) id: u64,
     pub(super) pane: PaneId,
-    pub(super) target: MenuTarget,
+    pub(in crate::window_view) target: MenuTarget,
+    pub(super) snapshot: MenuSnapshot,
+    pub(super) caps: MenuCaps,
     pub(super) view: Option<(Entity<ContextMenu>, Subscription)>,
     pub(super) show: Option<PendingView>,
-    pub(super) polling: bool,
-    again: PendingView,
+    pub(super) auto_open_windows: bool,
+    pub(in crate::window_view) polling: bool,
     extended: bool,
     spot: ScreenSpot,
-    own: Own,
-    bare: Own,
-    layout: Vec<Option<usize>>,
+    root_items: Vec<MenuItem>,
     session: Session,
+    open_with: Option<OpenWithState>,
     provider: Option<Rc<dyn ShellMenuProvider>>,
-    open_error: Option<String>,
     opened_at: Instant,
     is_slow: bool,
     fills: Vec<Fill>,
@@ -109,24 +109,27 @@ pub(in crate::window_view) struct MenuRun {
 }
 
 impl MenuRun {
-    pub(super) fn new(open: MenuOpen) -> Self {
+    pub(super) fn new(mut open: MenuOpen) -> Self {
+        if matches!(open.session, Session::Opening(_)) {
+            windows_child::sync_submenu(&mut open.root_items, &windows_child::loading_submenu());
+        }
         Self {
             id: open.id,
             pane: open.pane,
             target: open.target,
+            snapshot: open.snapshot,
+            caps: open.caps,
             view: None,
             opened_at: open.opened,
-            again: open.show.clone(),
             show: Some(open.show),
+            auto_open_windows: open.auto_open_windows,
             polling: false,
             extended: open.extended,
             spot: open.spot,
-            own: open.own,
-            bare: open.bare,
-            layout: Vec::new(),
+            root_items: open.root_items,
             session: open.session,
+            open_with: open.open_with,
             provider: open.provider,
-            open_error: None,
             is_slow: false,
             fills: Vec::new(),
             to_prefill: Vec::new(),
@@ -135,9 +138,13 @@ impl MenuRun {
         }
     }
 
-    pub(super) fn is_pending(&self) -> bool {
+    pub(in crate::window_view) fn is_pending(&self) -> bool {
         self.show.is_some()
             || matches!(self.session, Session::Opening(_))
+            || self
+                .open_with
+                .as_ref()
+                .is_some_and(OpenWithState::is_loading)
             || !self.fills.is_empty()
             || !self.to_prefill.is_empty()
             || !self.calls.is_empty()
@@ -150,10 +157,32 @@ impl MenuRun {
             && self.waiting.is_empty()
     }
 
+    pub(super) fn first_menu(&self) -> ShellMenu {
+        ShellMenu {
+            items: self.root_items.clone(),
+        }
+    }
+
+    pub(super) fn windows_path(&self) -> Option<Vec<usize>> {
+        windows_child::path_in(&self.root_items)
+    }
+
     pub(super) fn start(&mut self, call: ShellCall) -> Option<String> {
         let reply = match &self.session {
+            Session::Idle | Session::Missing(_) if matches!(call, ShellCall::Classic) => {
+                return self.classic_for();
+            }
+            Session::Idle => {
+                let Some(provider) = self.provider.clone() else {
+                    return Some(format!("{}: {}", call.label(), super::NO_SHELL));
+                };
+                super::tester::set_active_menu(Some(self.id));
+                self.session = Session::Opening(provider.open(&self.target, self.extended));
+                self.waiting.push(call);
+                return None;
+            }
             Session::Opening(_) if self.is_slow && matches!(call, ShellCall::Classic) => {
-                let error = self.classic_for(false);
+                let error = self.classic_for();
                 self.session = Session::Missing(super::NO_SHELL.to_owned());
                 return error;
             }
@@ -165,89 +194,80 @@ impl MenuRun {
             Session::Ready(session) => match &call {
                 ShellCall::Invoke { id, .. } => session.invoke(id, self.spot),
                 ShellCall::Classic => session.classic(self.spot),
-                ShellCall::Properties => session.invoke(&properties(), self.spot),
             },
         };
         self.calls.push(Call {
             label: call.label().to_owned(),
             reply,
-            is_fallback: false,
         });
         None
     }
 
-    fn classic_for(&mut self, is_fallback: bool) -> Option<String> {
+    /// Dispatches the OS Properties sheet directly without opening a COM shell-menu session.
+    pub(super) fn start_properties(&mut self, target: &Location) -> Option<String> {
+        let label = tr("shell-menu-properties");
+        let Some(provider) = &self.provider else {
+            return Some(format!("{label}: {}", super::NO_SHELL));
+        };
+        super::tester::set_active_menu(Some(self.id));
+        let reply = provider.open_properties(target, self.spot.window);
+        self.calls.push(Call { label, reply });
+        None
+    }
+
+    fn classic_for(&mut self) -> Option<String> {
         let label = ShellCall::Classic.label().to_owned();
         let Some(provider) = &self.provider else {
             return Some(format!("{label}: {}", super::NO_SHELL));
         };
+        super::tester::set_active_menu(Some(self.id));
         let reply = provider.classic_for(&self.target, self.extended, self.spot);
-        self.calls.push(Call {
-            label,
-            reply,
-            is_fallback,
-        });
+        self.calls.push(Call { label, reply });
         None
     }
 
-    /// Hands the click to the native menu; a failure there brings back Navo's own list.
-    pub(super) fn fall_back(&mut self) -> Option<String> {
-        self.view = None;
-        self.show = None;
-        self.waiting.clear();
-        let reply = match &self.session {
-            Session::Ready(session) => session.classic(self.spot),
-            Session::Opening(_) | Session::Missing(_) => return self.classic_for(true),
-        };
-        self.calls.push(Call {
-            label: ShellCall::Classic.label().to_owned(),
-            reply,
-            is_fallback: true,
-        });
-        None
+    /// Starts loading `Windows options` when the user opens that lazy child submenu.
+    pub(super) fn open_windows_options(&mut self, path: &[usize], now: Instant) -> Option<Submenu> {
+        if self.windows_path().as_deref() != Some(path) {
+            return None;
+        }
+        if !matches!(self.session, Session::Idle | Session::Missing(_)) {
+            return None;
+        }
+        self.begin_windows_open(now)
     }
 
-    pub(super) fn reopen(&mut self) {
-        self.own = self.bare.clone();
-        self.show = Some(PendingView {
-            has_classic: false,
-            ..self.again.clone()
-        });
+    /// Restarts loading `Windows options` strictly inside its child submenu when slow or failed.
+    pub(super) fn retry_windows_options(&mut self, now: Instant) -> Option<(Vec<usize>, Submenu)> {
+        let can_retry = matches!(self.session, Session::Missing(_))
+            || (self.is_slow && matches!(self.session, Session::Opening(_)));
+        if !can_retry {
+            return None;
+        }
+        let path = self.windows_path()?;
+        let submenu = self.begin_windows_open(now)?;
+        Some((path, submenu))
     }
 
-    pub(super) fn retry(&mut self, now: Instant) -> Option<ShellMenu> {
+    fn begin_windows_open(&mut self, now: Instant) -> Option<Submenu> {
         let provider = self.provider.clone()?;
+        super::tester::child_request(self.id, "windows_options");
         self.session = Session::Opening(provider.open(&self.target, self.extended));
         self.opened_at = now;
         self.is_slow = false;
         self.fills.clear();
         self.to_prefill.clear();
-        Some(self.first_menu())
+        let loading = windows_child::loading_submenu();
+        windows_child::sync_submenu(&mut self.root_items, &loading);
+        Some(loading)
     }
 
-    pub(super) fn is_opening(&self) -> bool {
-        matches!(self.session, Session::Opening(_))
-    }
-
-    pub(super) fn first_menu(&mut self) -> ShellMenu {
-        let shell = if self.is_slow {
-            slow_items()
-        } else if self.is_opening() {
-            vec![note(LOADING_NOTE, &tr("shell-menu-loading"))]
-        } else {
-            Vec::new()
-        };
-        let merged = merge::merge(&shell, &self.own);
-        self.layout = merged.shell_at;
-        merged.menu
-    }
-
-    /// A submenu the user opened: asked now, or moved ahead of the other prefills.
+    /// A nested shell submenu the user opened: asked now, or promoted ahead of prefills.
     pub(super) fn fill(&mut self, path: &[usize]) {
         let Session::Ready(session) = &self.session else {
             return;
         };
-        let Some(shell_path) = merge::shell_path(&self.layout, path) else {
+        let Some(shell_path) = windows_child::shell_path(&self.root_items, path) else {
             return;
         };
         match self.fills.iter_mut().find(|fill| fill.path == path) {
@@ -264,14 +284,25 @@ impl MenuRun {
         }
     }
 
-    /// Runs once the menu shows: the shell fills its submenus while idle, so they open at once.
-    fn start_prefills(&mut self) {
+    /// Runs once the menu shows and the Windows session is ready: prefills nested lazy submenus
+    /// only while shell worker health permits read-ahead.
+    pub(super) fn start_prefills(&mut self) {
         let Session::Ready(session) = &self.session else {
             return;
         };
+        if self
+            .provider
+            .as_ref()
+            .is_some_and(|provider| !provider.health().can_read_ahead)
+        {
+            self.to_prefill.clear();
+            return;
+        }
         for path in mem::take(&mut self.to_prefill) {
             let is_asked = self.fills.iter().any(|fill| fill.path == path);
-            if let (false, Some(shell_path)) = (is_asked, merge::shell_path(&self.layout, &path)) {
+            if let (false, Some(shell_path)) =
+                (is_asked, windows_child::shell_path(&self.root_items, &path))
+            {
                 self.fills.push(Fill {
                     reply: session.prefill(&shell_path),
                     path,
@@ -281,19 +312,83 @@ impl MenuRun {
         }
     }
 
+    /// Starts an off-thread `Open with` lookup if `path` names that submenu; returns the inline
+    /// loading submenu so frame 1 paints without delay.
+    pub(super) fn open_with_submenu(&mut self, path: &[usize]) -> Option<Submenu> {
+        if open_with::path_in(&self.root_items).as_deref() != Some(path) {
+            return None;
+        }
+        let open_with = self.open_with.as_mut()?;
+        let provider = self.provider.as_deref()?.open_with()?;
+        if !open_with.start_lookup(provider) {
+            return None;
+        }
+        super::tester::child_request(self.id, "open_with");
+        let loading = open_with::loading_submenu();
+        open_with::sync_submenu(&mut self.root_items, &loading);
+        Some(loading)
+    }
+
+    pub(super) fn start_open_with_launch(
+        &mut self,
+        app_id: &str,
+        label: &str,
+        targets: &[PathBuf],
+    ) -> Option<String> {
+        let Some(open_with) = self
+            .provider
+            .as_deref()
+            .and_then(ShellMenuProvider::open_with)
+        else {
+            return Some(format!("{label}: {}", super::NO_SHELL));
+        };
+        let reply = open_with.launch_open_with(app_id, targets);
+        self.calls.push(Call {
+            label: label.to_owned(),
+            reply,
+        });
+        None
+    }
+
     pub(super) fn poll(&mut self, now: Instant) -> Step {
         let mut step = Step::default();
         self.poll_session(&mut step);
-        if !self.is_slow && self.is_opening() && now >= self.opened_at + SLOW_AFTER {
+        if !self.is_slow
+            && matches!(self.session, Session::Opening(_))
+            && now >= self.opened_at + SLOW_AFTER
+        {
             self.is_slow = true;
-            step.menu = Some(self.first_menu());
+            self.set_windows_submenu(&mut step, windows_child::slow_submenu());
         }
+        self.poll_open_with(&mut step);
         self.poll_fills(&mut step);
         self.poll_calls(&mut step);
         if self.view.is_some() {
             self.start_prefills();
         }
         step
+    }
+
+    fn set_windows_submenu(&mut self, step: &mut Step, submenu: Submenu) {
+        windows_child::sync_submenu(&mut self.root_items, &submenu);
+        if let Some(path) = self.windows_path() {
+            step.submenus.push((path, submenu));
+        }
+    }
+
+    fn poll_open_with(&mut self, step: &mut Step) {
+        let Some(submenu) = self.open_with.as_mut().and_then(OpenWithState::poll) else {
+            return;
+        };
+        let count = match &submenu {
+            Submenu::Filled(items) => items.len(),
+            _ => 0,
+        };
+        super::tester::child_complete(self.id, "open_with", count, true);
+        open_with::sync_submenu(&mut self.root_items, &submenu);
+        if let Some(path) = open_with::path_in(&self.root_items) {
+            step.submenus.push((path, submenu));
+        }
     }
 
     fn poll_session(&mut self, step: &mut Step) {
@@ -305,24 +400,26 @@ impl MenuRun {
         };
         match answer {
             Ok(session) if session.menu().has_named_item() => {
-                let merged = merge::merge(&session.menu().items, &self.own);
-                self.to_prefill = merge::lazy_paths(&merged.menu.items, &[]);
-                self.layout = merged.shell_at;
-                step.menu = Some(merged.menu);
+                let items = session.menu().items.clone();
+                super::tester::child_complete(self.id, "windows_options", items.len(), true);
+                if (self.view.is_some() || self.show.is_some())
+                    && let Some(path) = self.windows_path()
+                {
+                    self.to_prefill = merge::lazy_paths(&items, &path);
+                }
+                self.set_windows_submenu(step, Submenu::Filled(items));
                 self.session = Session::Ready(session);
             }
             Ok(session) => {
+                super::tester::child_complete(self.id, "windows_options", 0, true);
+                self.set_windows_submenu(step, windows_child::empty_submenu());
                 self.session = Session::Ready(session);
-                step.fallback = true;
             }
             Err(message) => {
-                self.session = Session::Missing(message.clone());
-                self.open_error = Some(message);
-                step.fallback = true;
+                super::tester::child_complete(self.id, "windows_options", 0, false);
+                self.session = Session::Missing(message);
+                self.set_windows_submenu(step, windows_child::failed_submenu());
             }
-        }
-        if step.fallback {
-            return;
         }
         for call in mem::take(&mut self.waiting) {
             step.errors.extend(self.start(call));
@@ -345,50 +442,13 @@ impl MenuRun {
     }
 
     fn poll_calls(&mut self, step: &mut Step) {
-        let open_error = self.open_error.clone();
         self.calls.retain(|call| match (call.reply)() {
             None => true,
             Some(Ok(())) => false,
-            Some(Err(message)) if call.is_fallback => {
-                step.reopen = true;
-                step.errors.push(match &open_error {
-                    Some(open) => format!("{WINDOWS_MENU}: {open}"),
-                    None => format!("{}: {message}", call.label),
-                });
-                false
-            }
             Some(Err(message)) => {
                 step.errors.push(format!("{}: {message}", call.label));
                 false
             }
         });
-    }
-}
-
-fn note(id: &'static str, text: &str) -> MenuItem {
-    MenuItem {
-        enabled: false,
-        ..MenuItem::new(ItemId::Action(id), text, Group::Other)
-    }
-}
-
-fn slow_items() -> Vec<MenuItem> {
-    let classic = ItemId::Navo(NavoAction::ClassicMenu);
-    let classic = navo_actions().into_iter().filter(|item| item.id == classic);
-    let retry = MenuItem::new(
-        ItemId::Action(RETRY),
-        &tr("context-menu-retry"),
-        Group::Other,
-    );
-    let mut items = vec![note(SLOW_NOTE, &tr("shell-menu-slow"))];
-    items.extend(classic);
-    items.push(retry);
-    items
-}
-
-fn properties() -> ItemId {
-    ItemId::Shell {
-        command: 0,
-        verb: Some(PROPERTIES_VERB.to_owned()),
     }
 }

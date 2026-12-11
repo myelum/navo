@@ -69,6 +69,31 @@ fn a_latency_ends_at_the_paint_after_it_is_ready() {
 }
 
 #[test]
+fn context_menu_records_root_ready_separately_from_paint() {
+    let now = Instant::now();
+    let mut recorder = Recorder::new(now);
+    recorder.begin(Latency::ContextMenu, now);
+    recorder.ready(Latency::ContextMenu, now + MS);
+    // Clock 1 (event -> interactive root) records immediately before any frame paints.
+    let before_paint: Vec<(Latency, f32)> = recorder
+        .recording
+        .latencies
+        .iter()
+        .map(|sample| (sample.kind, sample.ms.round()))
+        .collect();
+    assert_eq!(before_paint, [(Latency::ContextMenuRoot, 1.0)]);
+    // Clock 2 (event -> first paint) settles on frame paint.
+    frame(&mut recorder, now + 15 * MS, UiState::default());
+    assert_eq!(
+        latencies(recorder),
+        [
+            (Latency::ContextMenu, 18.0),
+            (Latency::ContextMenuRoot, 1.0),
+        ]
+    );
+}
+
+#[test]
 fn a_second_keystroke_before_the_paint_keeps_the_first_start() {
     let now = Instant::now();
     let mut recorder = Recorder::new(now);

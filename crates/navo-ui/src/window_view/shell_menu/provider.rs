@@ -1,8 +1,33 @@
+use std::path::PathBuf;
+
 use navo_core::Location;
 use navo_core::shell_menu::{ItemId, ShellMenu, Submenu};
 
 /// Answers `None` while the shell is still working; never blocks.
 pub type Reply<T> = Box<dyn Fn() -> Option<Result<T, String>>>;
+
+/// A validated executable association resolved for the `Open with` submenu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenWithApp {
+    /// Stable registered application identity used to authorize launch.
+    pub id: String,
+    /// Human-readable application name shown in the menu.
+    pub name: String,
+    /// Validated absolute `.exe` path (never a shell command string).
+    pub exe: PathBuf,
+}
+
+/// Asynchronous file-association cache and safe direct launcher for `Open with`.
+pub trait OpenWithProvider {
+    /// Returns cached associations for a normalized extension (e.g. `".txt"`) without I/O.
+    fn cached_open_with(&self, ext: &str) -> Option<Vec<OpenWithApp>>;
+    /// Starts an off-thread lookup for `ext` and returns a non-blocking reply handle.
+    fn lookup_open_with(&self, ext: &str) -> Reply<Vec<OpenWithApp>>;
+    /// Clears cached associations after an OS file-association change.
+    fn invalidate_open_with(&self);
+    /// Launches a previously resolved `app_id` with `targets` passed as raw argv (never via shell).
+    fn launch_open_with(&self, app_id: &str, targets: &[PathBuf]) -> Reply<()>;
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScreenSpot {
@@ -41,6 +66,17 @@ pub trait ShellMenuProvider {
     /// The native menu at `at`, read and shown in one go, for when no session could open.
     fn classic_for(&self, target: &MenuTarget, extended: bool, at: ScreenSpot) -> Reply<()>;
     fn health(&self) -> ShellHealth;
+
+    /// Optional `Open with` association provider (no shell extensions).
+    fn open_with(&self) -> Option<&dyn OpenWithProvider> {
+        None
+    }
+
+    /// Dispatches the OS Properties dialog for `target` directly without enumerating extensions.
+    fn open_properties(&self, target: &Location, hwnd: Option<isize>) -> Reply<()> {
+        let _ = (target, hwnd);
+        Box::new(|| Some(Err(navo_l10n::tr("shell-menu-properties-unavailable"))))
+    }
 }
 
 pub trait ShellMenuSession {

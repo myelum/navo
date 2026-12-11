@@ -7,6 +7,7 @@ use navo_fs::{CancelToken, CopyMode, JobKind, JobOutcome, JobSlot, Priority, vol
 use super::{Browser, Message, RenameReport};
 
 mod clashes;
+mod compress;
 mod from_results;
 mod keep;
 mod paste;

@@ -34,17 +34,19 @@ pub enum Latency {
     CommandCenterOpen,
     FolderOpen,
     ContextMenu,
+    ContextMenuRoot,
     DrawerOpen,
     MenuOpen,
     ScrollPaint,
 }
 
 impl Latency {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::CommandCenterKey,
         Self::CommandCenterOpen,
         Self::FolderOpen,
         Self::ContextMenu,
+        Self::ContextMenuRoot,
         Self::DrawerOpen,
         Self::MenuOpen,
         Self::ScrollPaint,
@@ -60,7 +62,11 @@ impl Latency {
             Self::ScrollPaint => 8_192,
             Self::CommandCenterKey => 2_048,
             Self::FolderOpen => 1_024,
-            Self::CommandCenterOpen | Self::ContextMenu | Self::DrawerOpen | Self::MenuOpen => 256,
+            Self::CommandCenterOpen
+            | Self::ContextMenu
+            | Self::ContextMenuRoot
+            | Self::DrawerOpen
+            | Self::MenuOpen => 256,
         }
     }
 }
