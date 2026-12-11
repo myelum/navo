@@ -2,6 +2,41 @@
 
 Each entry is a release or pre-release build for Windows. Downloads are on the GitHub releases page.
 
+## v1.1.0 - Native Context Menu, 4 New Palettes, Textured Chrome, and 10x Core Performance
+
+*2026-12-11*
+
+Navo v1.1.0 delivers a native zero-enumeration context menu with Open with, archive actions, and Ctrl+Z copy undo; four new colour palettes with opt-in fail-closed textured chrome; and a broad 10x-class performance and safety overhaul across F3 viewing, content search, sorting, folder sizing, local verified copies, the NTFS index engine, and spreadsheet guards.
+
+### Added and changed
+
+- **Native zero-enumeration context menu, Open with, archive actions, and Copy undo.** Right-clicking files and folders opens Navo's native context menu instantaneously (p95 sub-millisecond, zero shell COM enumeration on entry) with Open with, safe exclusive ZIP creation (`Compress to ZIP`) and extraction, and additive `Ctrl+Z` copy undo backed by `FileStamp` and `PlacedFile` protection. Passive scroll sync preserves keyboard focus cleanly.
+- **Four new palettes and opt-in textured chrome.** Adds **Pelagic Tide**, **Nordic Slate**, **Verdant Archive**, and **Glacier Brass** palettes alongside opt-in textured window chrome (`Off`, `Subtle`, `Rich`) with fail-closed contrast enforcement and system transparency/reduced-motion awareness.
+- **F3 read-only constant-RAM viewing and ephemeral file handles.** F3 opens above 1 MiB stay in constant-RAM `PagedView` without eagerly reading the full file or building `EditorState` until edit mode is explicitly requested (`Ctrl+E` or clicking the **Read-only** status pill). `PagedFile` now uses ephemeral per-miss/per-probe handles validated by OS file identity, leaving zero open handles while idle so Windows NTFS atomic replacements (`MoveFileExW`) succeed without sharing conflicts, while preventing V1/V2 generation splicing across page boundaries.
+- **SIMD chunk-prefilter content search and zero-allocation sorting.** Content search adds chunk-level SIMD prefiltering (`memchr`/`memmem`/rarest-byte ASCII case-folding and Unicode-aware prefilters) with multi-chunk parity and non-overlapping Unicode highlight spans (`U+0130` safe). Directory sorting eliminates per-entry `String` allocations via compact inline keys and arena-backed natural tie-breaking.
+- **Viewport-first instant folder sizes and cached folder lookup.** Automatic folder sizing prioritizes the visible viewport (`<= 64` folders streamed immediately), caches volume classification with a 30-second TTL (never caching transient `Unknown`), and adds a bounded `FolderIdCache` in `navo-index-service`.
+- **Leaner NTFS index RAM footprint and zero-clone batch apply.** Folder-only `Children` storage, packed `u32` `SizeColumn` with large-size overflow handling, and `Option<Box<NtfsIndex>>` zero-clone USN batch updates cut table memory by ~19.8% (~33.7 MB saved at 2.96M entries) with deadline-checked write-lock scans and non-starving manual rebuild scheduling.
+- **Single-pass XLSX/ODS spreadsheet guards, deterministic DST, and expanded fuzzing.** XLSX and ODS loading validates central directories, header consistency, compression ratios, row/column repeat limits, expanded cell payload caps (64 MiB), `text:s` space runs, `Event::GeneralRef` entities, and duplicate XML attributes without double decompression. Adds a 3,250+ seed `FaultyFs` deterministic crash-simulation suite and expands the fuzz suite to 8 lockfile-pinned targets wired into CI.
+- **Single-pass streaming BLAKE3 verified copies on Linux/macOS.** Non-Windows verified local copies hash source bytes in flight with post-pump handle and path re-stat fallback to `ReadAgain` on concurrent edits. Windows verified copies and moves continue to delegate through Win32 `CopyFile2` to preserve NTFS Alternate Data Streams (`Zone.Identifier`), Win32 file attributes, `COPY_FILE_NO_BUFFERING`, and SMB server-side offload.
+
+### Fixed
+
+- **Windows verbatim-path `..` validation in ZIP creation.** `archive::compress::validate_destination` now rejects `..` path segments before applying the Windows `\\?\` verbatim prefix so traversal destinations cannot escape the target directory on Windows.
+- **Security and dependency updates.** Updated `p521` to `0.14.1` and `ecdsa` to `0.17.1` (resolving `RUSTSEC-2026-0662`), and bumped `serde` to `1.0.230` across workspace and fuzz lockfiles.
+
+## v1.0.2 - Navigation Responsiveness and Totals Cache Cleanup
+
+*2026-12-08*
+
+- Eliminated arrow-key navigation lag via pane-local redraws and cached folder totals (`Weak<Selection>` pruning on closed tabs).
+
+## v1.0.1 - Delete Progress and Durable Replace Hardening
+
+*2026-12-07*
+
+- Added real-time delete progress reporting and fixed selection-bar scroll range.
+- Hardened handle-bound NTFS durable replace, Unix staging, and pinned CI gates.
+
 ## v1.0.0 — Floating Settings window, modular Automotive viewers, and Memory Workbench v2
 
 *2026-12-02*

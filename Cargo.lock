@@ -2156,9 +2156,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -6777,7 +6777,7 @@ dependencies = [
 
 [[package]]
 name = "navo-app"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -6836,7 +6836,7 @@ dependencies = [
 
 [[package]]
 name = "navo-automotive"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "a2lfile",
  "can-dbc",
@@ -6853,7 +6853,7 @@ dependencies = [
 
 [[package]]
 name = "navo-bench"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "aho-corasick",
  "blake3",
@@ -6870,7 +6870,7 @@ dependencies = [
 
 [[package]]
 name = "navo-cache"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "crc32fast",
  "lz4_flex",
@@ -6886,7 +6886,7 @@ dependencies = [
 
 [[package]]
 name = "navo-clipboard"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "rusqlite",
  "sha2 0.11.1",
@@ -6944,7 +6944,7 @@ dependencies = [
 
 [[package]]
 name = "navo-core"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "aho-corasick",
  "encoding_rs",
@@ -6964,7 +6964,7 @@ dependencies = [
 
 [[package]]
 name = "navo-diag"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "insta",
  "proptest",
@@ -6981,7 +6981,7 @@ dependencies = [
 
 [[package]]
 name = "navo-fs"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -7020,7 +7020,7 @@ dependencies = [
 
 [[package]]
 name = "navo-git"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "gix",
  "gix-config",
@@ -7035,7 +7035,7 @@ dependencies = [
 
 [[package]]
 name = "navo-icons"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "flate2",
@@ -7053,7 +7053,7 @@ dependencies = [
 
 [[package]]
 name = "navo-index"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "crc32fast",
  "gungraun",
@@ -7072,7 +7072,7 @@ dependencies = [
 
 [[package]]
 name = "navo-index-service"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "embed-resource",
@@ -7091,7 +7091,7 @@ dependencies = [
 
 [[package]]
 name = "navo-l10n"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "fluent-bundle",
  "sidewise-l10n",
@@ -7102,7 +7102,7 @@ dependencies = [
 
 [[package]]
 name = "navo-pdf"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "pdfium-render",
  "proptest",
@@ -7111,7 +7111,7 @@ dependencies = [
 
 [[package]]
 name = "navo-retention"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "navo-core",
  "navo-fs",
@@ -7126,7 +7126,7 @@ dependencies = [
 
 [[package]]
 name = "navo-setup"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "embed-resource",
  "futures",
@@ -7149,7 +7149,7 @@ dependencies = [
 
 [[package]]
 name = "navo-shell"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "navo-core",
  "rustix",
@@ -7164,7 +7164,7 @@ dependencies = [
 
 [[package]]
 name = "navo-store"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -7187,7 +7187,7 @@ dependencies = [
 
 [[package]]
 name = "navo-structured"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "calamine",
  "csv",
@@ -7206,7 +7206,7 @@ dependencies = [
 
 [[package]]
 name = "navo-syntax"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "gungraun",
  "proptest",
@@ -7220,7 +7220,7 @@ dependencies = [
 
 [[package]]
 name = "navo-term"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "alacritty_terminal",
  "getrandom 0.4.3",
@@ -7233,7 +7233,7 @@ dependencies = [
 
 [[package]]
 name = "navo-ui"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -7282,7 +7282,7 @@ dependencies = [
 
 [[package]]
 name = "navo-ui-automotive"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "gpui-kit",
  "navo-automotive",
@@ -7297,7 +7297,7 @@ dependencies = [
 
 [[package]]
 name = "navo-ui-gallery"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "gpui-kit",
@@ -7313,7 +7313,7 @@ dependencies = [
 
 [[package]]
 name = "navo-update"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "semver",
  "thiserror 2.0.21",
@@ -8109,9 +8109,9 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
  "ecdsa",
@@ -10190,9 +10190,9 @@ dependencies = [
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -10227,18 +10227,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -10464,7 +10464,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sidewise-core"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "aho-corasick",
  "chardetng",
@@ -10480,7 +10480,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-engine"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "fastcdc",
@@ -10499,7 +10499,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-fs"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "encoding_rs",
  "rustix",
@@ -10513,7 +10513,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-git"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "gix",
  "sidewise-core",
@@ -10523,14 +10523,14 @@ dependencies = [
 
 [[package]]
 name = "sidewise-git-address"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
 ]
 
 [[package]]
 name = "sidewise-git-remote"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "gix",
@@ -10545,7 +10545,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-host"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "encoding_rs",
@@ -10563,7 +10563,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-journal"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "proptest",
@@ -10576,7 +10576,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-kit"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "chrono",
  "codebook-tree-sitter-latex",
@@ -10606,7 +10606,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-l10n"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "fluent-bundle",
  "thiserror 2.0.21",
@@ -10616,7 +10616,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-ui"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "flate2",
  "gpui-kit",
@@ -10635,7 +10635,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-update"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "semver",
  "serde",
@@ -10646,7 +10646,7 @@ dependencies = [
 
 [[package]]
 name = "sidewise-winhttp"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "windows-sys 0.61.2",
 ]
@@ -13974,7 +13974,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "1.0.2"
+version = "1.1.0"
 dependencies = [
  "blake3",
  "dua-core",
