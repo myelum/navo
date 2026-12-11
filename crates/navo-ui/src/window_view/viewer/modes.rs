@@ -206,6 +206,7 @@ impl NavoWindow {
             None => false,
         };
         if reused {
+            viewer.swap = None;
             viewer.kind = Some(kind);
             viewer.relex(cx);
             window.focus(&viewer.focus_target(cx), cx);

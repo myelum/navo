@@ -2,10 +2,10 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, ScrollDelta, TestAppContext, point, px};
 
 use super::structured::open_named;
-use super::swap::until_swapped;
-use super::{Setup, editor_text, has_editor, redraw, text_of};
+use super::{Setup, editor_text, has_editor, kind, redraw, text_of};
 use crate::window_view::NavoWindow;
 use crate::window_view::tests::{press, type_in};
+use crate::window_view::viewer::PagedKind;
 use crate::window_view::viewer::markdown::MarkdownBody;
 
 fn with_body<T>(
@@ -87,7 +87,6 @@ fn html_and_math_render_as_literal_text(cx: &mut TestAppContext) {
 
 fn opens_as_text_with(cx: &mut TestAppContext, name: &str, source: &str, note: &str) {
     let (window, view) = open(cx, name, source);
-    until_swapped(cx, window, &view);
     assert!(has_editor(cx, &view), "{name} opens in the text view");
     assert_eq!(text_of(cx, window, "viewer-message"), note);
 }
@@ -95,7 +94,13 @@ fn opens_as_text_with(cx: &mut TestAppContext, name: &str, source: &str, note: &
 #[gpui_kit::test]
 fn markdown_over_1_mib_opens_as_text_with_a_note(cx: &mut TestAppContext) {
     let source = "a line\n".repeat(160_000);
-    opens_as_text_with(cx, "big.md", &source, "Large Markdown: shown as text.");
+    let (window, view) = open(cx, "big.md", &source);
+    assert_eq!(kind(cx, &view), Some(PagedKind::Text));
+    assert!(!has_editor(cx, &view));
+    assert_eq!(
+        text_of(cx, window, "paged-status"),
+        "Large Markdown: shown as text."
+    );
 }
 
 #[gpui_kit::test]

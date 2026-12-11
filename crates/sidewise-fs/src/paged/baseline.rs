@@ -4,10 +4,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use super::identity;
+use crate::FileIdentity;
+
+use super::identity::{self, Stamp};
 
 pub(super) struct Baseline {
-    held: File,
+    identity: Option<FileIdentity>,
     len: u64,
     modified: Option<SystemTime>,
     invalid: AtomicBool,
@@ -15,32 +17,37 @@ pub(super) struct Baseline {
 
 #[cfg(test)]
 thread_local! {
-    static FAIL_CLONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_IDENTITY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Makes the next `Baseline::new` on this thread see a failed handle clone.
+/// Makes the next `Baseline::new` on this thread see a failed identity query.
 #[cfg(test)]
-pub(super) fn fail_next_clone() {
-    FAIL_CLONE.with(|fail| fail.set(true));
+pub(super) fn fail_next_identity() {
+    FAIL_IDENTITY.with(|fail| fail.set(true));
 }
 
-fn clone_handle(file: &File) -> io::Result<File> {
+fn capture_identity(file: &File) -> io::Result<Option<FileIdentity>> {
     #[cfg(test)]
-    if FAIL_CLONE.with(|fail| fail.replace(false)) {
-        return Err(io::Error::other("descriptors exhausted"));
+    if FAIL_IDENTITY.with(|fail| fail.replace(false)) {
+        return Err(io::Error::other("identity query failed"));
     }
-    file.try_clone()
+    identity::of_file(file)
 }
 
 impl Baseline {
-    /// Fails when the handle cannot be cloned: without it a replacement of the same size and time would pass.
+    /// Captures file identity, length and mtime without keeping a handle open.
+    /// Fails when querying the identity errors so a same-size, same-time replacement cannot pass.
     pub(super) fn new(file: &File, metadata: &Metadata) -> io::Result<Self> {
         Ok(Self {
-            held: clone_handle(file)?,
+            identity: capture_identity(file)?,
             len: metadata.len(),
             modified: metadata.modified().ok(),
             invalid: AtomicBool::new(false),
         })
+    }
+
+    pub(super) fn identity(&self) -> Option<FileIdentity> {
+        self.identity
     }
 
     pub(super) fn check(&self, path: &Path, revision: &AtomicU64) -> io::Result<bool> {
@@ -57,17 +64,19 @@ impl Baseline {
             Err(error) => return Err(error),
         };
         let named_metadata = named.metadata()?;
-        let same = identity::same_identity(&self.held, &named);
-        let replaced = match same {
-            Some(same) => !same,
-            None => {
-                named_metadata.len() != self.len || named_metadata.modified().ok() != self.modified
-            }
+        let named_identity = identity::of_file(&named)?;
+        drop(named);
+        let same = identity::same_identity(self.identity, named_identity);
+        let previous = Stamp {
+            len: self.len,
+            modified: self.modified,
         };
-        let changed = replaced
-            || named_metadata.len() != self.len
-            || named_metadata.modified().ok() != self.modified
-            || !named_metadata.is_file();
+        let current = Stamp {
+            len: named_metadata.len(),
+            modified: named_metadata.modified().ok(),
+        };
+        let replaced = identity::is_replaced(same, previous, current);
+        let changed = replaced || current != previous || !named_metadata.is_file();
         if changed {
             self.invalid.store(true, Ordering::Release);
             revision.fetch_add(1, Ordering::AcqRel);

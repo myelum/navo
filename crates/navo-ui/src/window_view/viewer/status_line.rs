@@ -105,7 +105,19 @@ impl Viewer {
     /// Reads the line's model from the body; keeps the last one while the file is read again.
     pub(super) fn refresh_status(&mut self, cx: &App) {
         match &self.body {
-            Some(body) => self.status = body.status(cx),
+            Some(body) => {
+                let mut status = body.status(cx);
+                if let Some(Status {
+                    state: DocState::ReadOnly { can_edit },
+                    ..
+                }) = &mut status
+                    && !*can_edit
+                    && self.can_start_edit_swap(cx)
+                {
+                    *can_edit = true;
+                }
+                self.status = status;
+            }
             // No body and nothing being read: the load failed, so the old facts are stale.
             None if self.opening.is_none() => self.status = None,
             None => {}

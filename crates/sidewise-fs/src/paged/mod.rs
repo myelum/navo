@@ -4,16 +4,18 @@ mod hook;
 mod identity;
 mod index;
 
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use navo_core::paging::{ByteSource, LineIndex};
 
+use crate::FileIdentity;
 use baseline::Baseline;
+use identity::Stamp;
 
 pub use index::index_lines;
 
@@ -34,6 +36,7 @@ struct Page {
 
 struct Cache {
     applied: u64,
+    identity: Option<FileIdentity>,
     modified: Option<SystemTime>,
     pages: Vec<Page>,
     reads: u64,
@@ -41,9 +44,10 @@ struct Cache {
     read_end: u64,
 }
 
+/// Paged random-access reader using ephemeral file handles so idle viewers never pin a file
+/// against external atomic renames or log rotation (notably `MoveFileExW` on Windows NTFS).
 pub struct PagedFile {
     path: PathBuf,
-    file: RwLock<Arc<File>>,
     len: AtomicU64,
     baseline: Baseline,
     revision: AtomicU64,
@@ -60,7 +64,14 @@ struct Stat {
     seq: u64,
     len: u64,
     modified: Option<SystemTime>,
-    replacement: Option<File>,
+    identity: Option<FileIdentity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Apply {
+    Stale,
+    Same,
+    Replaced,
 }
 
 impl PagedFile {
@@ -72,19 +83,20 @@ impl PagedFile {
         if !metadata.is_file() {
             return Err("Only files open here.".to_owned());
         }
+        let baseline =
+            Baseline::new(&file, &metadata).map_err(|error| format!("Cannot open it: {error}"))?;
+        drop(file);
         let cache = Cache {
             applied: 0,
+            identity: baseline.identity(),
             modified: metadata.modified().ok(),
             pages: Vec::with_capacity(CACHE_PAGES),
             reads: 0,
             end_checked: None,
             read_end: 0,
         };
-        let baseline =
-            Baseline::new(&file, &metadata).map_err(|error| format!("Cannot open it: {error}"))?;
         Ok(Self {
             path: path.to_owned(),
-            file: RwLock::new(Arc::new(file)),
             len: AtomicU64::new(metadata.len()),
             baseline,
             revision: AtomicU64::new(0),
@@ -98,20 +110,9 @@ impl PagedFile {
         })
     }
 
-    fn handle(&self) -> Arc<File> {
-        self.file
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn replacement(&self, held: &File, held_metadata: &Metadata) -> Option<(File, Metadata)> {
+    fn open_ephemeral(&self) -> Result<File, String> {
         self.path_opens.fetch_add(1, Ordering::Relaxed);
-        let file = File::open(&self.path).ok()?;
-        let metadata = file.metadata().ok()?;
-        let same = identity::same_identity(held, &file);
-        let is_replaced = identity::is_replaced(same, held_metadata, &metadata);
-        (metadata.is_file() && is_replaced).then_some((file, metadata))
+        File::open(&self.path).map_err(|error| format!("Cannot open it: {error}"))
     }
 
     fn cache(&self) -> MutexGuard<'_, Cache> {
@@ -145,26 +146,38 @@ impl PagedFile {
         self.cache().pages.len()
     }
 
-    fn stat(&self, probes_path: bool) -> Option<Stat> {
+    fn stat_file(&self, file: &File) -> Option<Stat> {
         let seq = self.stats.fetch_add(1, Ordering::AcqRel);
-        let file = self.handle();
-        let held = file.metadata().ok()?;
-        let found = probes_path
-            .then(|| self.replacement(&file, &held))
-            .flatten();
-        let (metadata, replacement) = match found {
-            Some((file, metadata)) => (metadata, Some(file)),
-            None => (held, None),
-        };
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        let identity = identity::of_file(file).ok().flatten();
         Some(Stat {
             seq,
             len: metadata.len(),
             modified: metadata.modified().ok(),
-            replacement,
+            identity,
         })
     }
 
-    fn tail_changed(&self, cache: &Cache, old_len: u64, new_len: u64) -> bool {
+    #[cfg(test)]
+    fn stat_path(&self) -> Option<Stat> {
+        let file = self.open_ephemeral().ok()?;
+        self.stat_file(&file)
+    }
+
+    fn read_with(&self, file: Option<&File>, offset: u64, buf: &mut [u8]) -> Result<usize, String> {
+        match file {
+            Some(file) => read_file(file, offset, buf),
+            None => {
+                let file = self.open_ephemeral()?;
+                read_file(&file, offset, buf)
+            }
+        }
+    }
+
+    fn tail_changed(&self, cache: &Cache, old_len: u64, new_len: u64, file: Option<&File>) -> bool {
         if new_len < old_len {
             return true;
         }
@@ -183,67 +196,86 @@ impl PagedFile {
             return false;
         };
         let mut now = vec![0u8; kept.len()];
-        read_file(&self.handle(), from, &mut now).is_ok_and(|read| now[..read] != *kept)
+        self.read_with(file, from, &mut now)
+            .is_ok_and(|read| now[..read] != *kept)
     }
 
-    fn apply(&self, cache: &mut Cache, stat: Option<Stat>) -> bool {
-        let Some(mut stat) = stat else {
-            return true;
-        };
-        if stat.seq < cache.applied {
-            return false;
+    fn confirm_read_end(&self, cache: &mut Cache, len: &mut u64, file: Option<&File>) {
+        if *len >= cache.read_end {
+            return;
         }
-        cache.applied = stat.seq;
-        if stat.replacement.is_some() {
+        let mut byte = [0];
+        if self
+            .read_with(file, cache.read_end - 1, &mut byte)
+            .is_ok_and(|read| read != 0)
+        {
+            *len = cache.read_end;
+        } else {
             cache.read_end = 0;
         }
-        if stat.len < cache.read_end {
-            let mut byte = [0];
-            if read_file(&self.handle(), cache.read_end - 1, &mut byte).is_ok_and(|read| read != 0)
-            {
-                stat.len = cache.read_end;
-            } else {
-                cache.read_end = 0;
-            }
-        }
-        let old_len = self.len.load(Ordering::Acquire);
-        let is_rewrite = match stat.replacement {
-            Some(file) => {
-                *self.file.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(file);
-                cache.modified = None;
-                true
-            }
-            None => false,
+    }
+
+    fn apply(&self, cache: &mut Cache, stat: Option<Stat>, file: Option<&File>) -> Apply {
+        let Some(mut stat) = stat else {
+            return Apply::Same;
         };
+        if stat.seq < cache.applied {
+            return Apply::Stale;
+        }
+        cache.applied = stat.seq;
+        let same = identity::same_identity(cache.identity, stat.identity);
+        if same == Some(false) {
+            cache.read_end = 0;
+        }
+        self.confirm_read_end(cache, &mut stat.len, file);
+        let old_len = self.len.load(Ordering::Acquire);
+        let previous = Stamp {
+            len: old_len,
+            modified: cache.modified,
+        };
+        let current = Stamp {
+            len: stat.len,
+            modified: stat.modified,
+        };
+        let is_rewrite = identity::is_live_rewrite(same, previous, current);
         if is_rewrite || stat.len != old_len || stat.modified != cache.modified {
-            if is_rewrite || self.tail_changed(cache, old_len, stat.len) {
+            if is_rewrite || self.tail_changed(cache, old_len, stat.len, file) {
                 self.rewritten.store(true, Ordering::Release);
             }
             self.len.store(stat.len, Ordering::Release);
+            cache.identity = stat.identity;
             cache.modified = stat.modified;
             cache.pages.clear();
             self.changed.store(true, Ordering::Release);
             self.bump_revision();
         }
-        true
+        if is_rewrite {
+            Apply::Replaced
+        } else {
+            Apply::Same
+        }
     }
 
-    fn probe_end_with(&self, stat: Option<Stat>) -> Result<(), String> {
+    fn probe_end_on(&self, file: &File, stat: Option<Stat>) -> Result<(), String> {
         let mut cache = self.cache();
         let old_end = self.len.load(Ordering::Acquire);
-        let is_replaced = stat.as_ref().is_some_and(|stat| stat.replacement.is_some());
-        if !self.apply(&mut cache, stat) {
+        let outcome = self.apply(&mut cache, stat, Some(file));
+        if outcome == Apply::Stale {
             return Ok(());
         }
         cache.end_checked = Some(Instant::now());
         let len = self.len.load(Ordering::Acquire);
-        let offset = if is_replaced { len } else { old_end.min(len) };
+        let offset = if outcome == Apply::Replaced {
+            len
+        } else {
+            old_end.min(len)
+        };
         let mut bytes = vec![0; PAGE_SIZE];
-        let read = read_file(&self.handle(), offset, &mut bytes)?;
+        let read = read_file(file, offset, &mut bytes)?;
         cache.reads += 1;
         if read != 0 {
             let end = offset + read as u64;
-            if self.tail_changed(&cache, offset, end) {
+            if self.tail_changed(&cache, offset, end, Some(file)) {
                 self.rewritten.store(true, Ordering::Release);
             }
             cache.read_end = end;
@@ -253,6 +285,12 @@ impl PagedFile {
             self.bump_revision();
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn probe_end_with(&self, stat: Option<Stat>) -> Result<(), String> {
+        let file = self.open_ephemeral()?;
+        self.probe_end_on(&file, stat)
     }
 
     fn past_end(&self, offset: u64) -> bool {
@@ -269,9 +307,9 @@ impl PagedFile {
             }
             due
         };
-        if due {
-            let stat = self.stat(true);
-            let _ = self.apply(&mut self.cache(), stat);
+        if due && let Ok(file) = self.open_ephemeral() {
+            let stat = self.stat_file(&file);
+            let _ = self.apply(&mut self.cache(), stat, Some(&file));
         }
         offset >= self.len.load(Ordering::Acquire)
     }
@@ -297,16 +335,19 @@ impl PagedFile {
         if let Some(count) = self.copy_cached(number, within, buf) {
             return Ok(count);
         }
-        let stat = self.stat(false);
+        let file = self.open_ephemeral()?;
+        let stat = self.stat_file(&file);
         #[cfg(test)]
         self.stat_hook.run();
         let mut bytes = vec![0u8; PAGE_SIZE];
-        let read = read_file(&self.handle(), number * PAGE, &mut bytes)?;
+        let read = read_file(&file, number * PAGE, &mut bytes)?;
         bytes.truncate(read);
         let count = copy_out(&bytes, within, buf);
         let mut cache = self.cache();
         cache.reads += 1;
-        if !self.apply(&mut cache, stat) {
+        let outcome = self.apply(&mut cache, stat, Some(&file));
+        drop(file);
+        if outcome == Apply::Stale {
             return Ok(count);
         }
         cache.pages.retain(|page| page.number != number);
@@ -327,7 +368,9 @@ fn copy_out(page: &[u8], within: usize, buf: &mut [u8]) -> usize {
 
 impl ByteSource for PagedFile {
     fn probe_end(&self) -> Result<(), String> {
-        self.probe_end_with(self.stat(true))
+        let file = self.open_ephemeral()?;
+        let stat = self.stat_file(&file);
+        self.probe_end_on(&file, stat)
     }
 
     fn len(&self) -> u64 {

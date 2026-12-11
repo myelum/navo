@@ -261,6 +261,10 @@ impl EditorView {
             .min_h_0()
             .min_w_0()
             .overflow_hidden()
+            // gpui-component 0.9.1's `Editor::render` delegates to `Input::from_state`, which
+            // unconditionally sets `value_exposed = true` (no public opt-out on `Editor`), so
+            // `gpui-base` clones `self.text.to_string()` per frame when a11y/test-support is
+            // active. Large read-only F3 views avoid this boundary by staying in `PagedView`.
             .child(Editor::new(&self.editor).h_full().readonly(!self.editing))
             .child(overlay(self.editor.clone(), look))
             .child(strip)

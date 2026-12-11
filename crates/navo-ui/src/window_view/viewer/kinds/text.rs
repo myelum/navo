@@ -17,7 +17,7 @@ const NEEDS_WHOLE_FILE: &str =
 
 enum TextLoad {
     Editor(EditorFile),
-    /// The paged view, its line lexer, and the editor to swap in later for a large editable file.
+    /// The paged view, its line lexer, and the on-demand editor plan for a large editable file.
     Paged(Paged, Option<Arc<dyn LineLexer>>, Option<EditorLater>),
 }
 
@@ -63,7 +63,7 @@ impl ViewerKind for Text {
     }
 
     /// Reads a small editable file whole for the editor; any other file opens paged, and a large
-    /// editable one also carries the editor to swap in once its text is read.
+    /// editable one carries the editor plan to load on demand when editing starts.
     fn load(&self, load: Load<'_>) -> Result<Loaded, String> {
         let Load {
             hooks,

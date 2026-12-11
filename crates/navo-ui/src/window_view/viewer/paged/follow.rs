@@ -139,7 +139,7 @@ impl PagedView {
         self.follower.state != Follow::Off
     }
 
-    pub(super) fn stop_following(&mut self) {
+    pub(in crate::window_view::viewer) fn stop_following(&mut self) {
         self.follower = Follower::default();
     }
 

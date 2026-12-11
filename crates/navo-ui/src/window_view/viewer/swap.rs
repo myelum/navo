@@ -1,5 +1,6 @@
-//! The editor swap for large text files: the paged Text view shows at once, the whole text is
-//! read on a background task after that first frame, and the editor replaces the paged view.
+//! On-demand editor swap for large editable text files: read-only F3 stays in the constant-RAM
+//! paged Text view; once the user asks to edit (`Ctrl+E` or switching into edit mode), the whole
+//! text is read on a background task and the editor replaces the paged view at its current line.
 
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{AnyView, Focusable, Subscription, WeakEntity, point};
@@ -12,7 +13,7 @@ use super::{BodyKeys, FileText, Viewer, ViewerBody};
 use crate::prelude::*;
 use crate::window_view::NavoWindow;
 
-/// Editable text files above this size (bytes) open paged first and get the editor later.
+/// Editable text files above this size (bytes) open paged read-only and load the editor on demand.
 pub(super) const SWAP_FROM: u64 = 1024 * 1024;
 
 /// What the editor needs besides the text, chosen while the file opened.
@@ -23,7 +24,7 @@ pub(super) struct EditorLater {
     pub edit: bool,
 }
 
-/// A pending swap: the editor to build, the paged view it replaces and the read text.
+/// A deferred or in-flight swap: the editor config, the paged view it replaces and the read text.
 pub(super) struct Swap {
     later: Option<EditorLater>,
     /// Editing starts once the editor is shown: asked for when the file opened, or Ctrl+E since.
@@ -31,8 +32,14 @@ pub(super) struct Swap {
     paged: Entity<PagedView>,
     file: Option<FileText>,
     staged: Option<Staged>,
-    _reading: Option<Opening>,
+    reading: Option<Opening>,
     retry: Option<Subscription>,
+}
+
+impl Swap {
+    fn is_started(&self) -> bool {
+        self.reading.is_some() || self.file.is_some() || self.staged.is_some()
+    }
 }
 
 /// The built editor, laid out unseen under the paged view until its top line is set.
@@ -47,13 +54,15 @@ struct Staged {
 }
 
 impl Viewer {
-    /// Remembers an edit request for the editor still to come; false when no swap is pending.
-    pub(super) fn edit_after_swap(&mut self) -> bool {
-        let Some(swap) = &mut self.swap else {
+    /// True when the active paged Text view can load the full editor on demand.
+    pub(super) fn can_start_edit_swap(&self, cx: &App) -> bool {
+        let Some(swap) = &self.swap else {
             return false;
         };
-        swap.edit = true;
-        true
+        let paged = self.body.as_deref().and_then(PagedBody::of);
+        paged.is_some_and(|paged| {
+            paged.0 == swap.paged && swap.paged.read(cx).kind == PagedKind::Text
+        })
     }
 
     /// The staged editor, drawn hidden under the paged view so it gets a layout.
@@ -86,8 +95,9 @@ fn scroll_to_row(state: &mut EditorState, row: usize, cx: &mut Context<EditorSta
 }
 
 impl NavoWindow {
-    /// Plans the swap for the paged body just shown; the read starts on the next frame, so
-    /// the paged view draws first.
+    /// Records the editor plan for the paged body just shown. Read-only opens (`!later.edit`)
+    /// stay dormant in `PagedView`; explicit edit opens schedule the background read after the
+    /// first frame so the paged view paints immediately.
     pub(super) fn plan_swap(
         &mut self,
         later: Option<EditorLater>,
@@ -100,19 +110,49 @@ impl NavoWindow {
         let Some(paged) = viewer.body.as_deref().and_then(PagedBody::of) else {
             return;
         };
+        let eager = later.edit;
         viewer.swap = Some(Swap {
-            edit: later.edit,
+            edit: eager,
             later: Some(later),
             paged: paged.0.clone(),
             file: None,
             staged: None,
-            _reading: None,
+            reading: None,
             retry: None,
         });
+        if !eager {
+            return;
+        }
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |view, cx| view.read_for_swap(window, cx));
         });
+    }
+
+    /// Starts (or joins) the on-demand editor swap when editing is requested on a paged Text view.
+    pub(super) fn start_edit_swap(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(viewer) = self.viewer.as_mut() else {
+            return false;
+        };
+        if !viewer.can_start_edit_swap(cx) {
+            return false;
+        }
+        let Some(swap) = viewer.swap.as_mut() else {
+            return false;
+        };
+        swap.edit = true;
+        let paged = swap.paged.clone();
+        let started = swap.is_started();
+        if paged.read(cx).is_following() {
+            paged.update(cx, |paged, cx| {
+                paged.stop_following();
+                cx.notify();
+            });
+        }
+        if !started {
+            self.read_for_swap(window, cx);
+        }
+        true
     }
 
     /// Reads the whole file for a pending swap on a background task.
@@ -128,7 +168,7 @@ impl NavoWindow {
             Self::swap_read,
         );
         if let Some(swap) = self.viewer.as_mut().and_then(|viewer| viewer.swap.as_mut()) {
-            swap._reading = Some(reading);
+            swap.reading = Some(reading);
         }
     }
 
@@ -146,10 +186,11 @@ impl NavoWindow {
         let Some(swap) = viewer.swap.as_mut() else {
             return;
         };
+        swap.reading = None;
         match read {
             Ok(file) => swap.file = Some(file),
             Err(message) => {
-                viewer.swap = None;
+                swap.edit = false;
                 viewer.say(message, cx);
                 cx.notify();
                 return;

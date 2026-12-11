@@ -34,7 +34,7 @@ impl Viewer {
         let body = self.body.as_ref();
         body.is_some_and(|body| body.can_start_editing(cx))
             || self.can_switch_to_edit()
-            || self.swap.is_some()
+            || self.can_start_edit_swap(cx)
     }
 }
 
@@ -54,17 +54,19 @@ impl NavoWindow {
     }
 
     fn edit_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewer) = &mut self.viewer else {
-            return;
-        };
-        if viewer.is_guide() {
+        if let Some(viewer) = &mut self.viewer
+            && viewer.is_guide()
+        {
             viewer.say(navo_l10n::tr("viewer-guide-read-only"), cx);
             cx.notify();
             return;
         }
-        if viewer.edit_after_swap() {
+        if self.start_edit_swap(window, cx) {
             return;
         }
+        let Some(viewer) = &mut self.viewer else {
+            return;
+        };
         let started = viewer
             .body
             .as_ref()

@@ -1,30 +1,54 @@
-use std::fs::{File, Metadata};
+use std::fs::File;
+use std::io;
+use std::time::SystemTime;
 
-pub(super) fn is_replaced(same_identity: Option<bool>, held: &Metadata, named: &Metadata) -> bool {
+use crate::FileIdentity;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Stamp {
+    pub len: u64,
+    pub modified: Option<SystemTime>,
+}
+
+/// Compares two optional file identities; returns `None` when either side lacks a stable ID.
+pub(super) fn same_identity(
+    previous: Option<FileIdentity>,
+    current: Option<FileIdentity>,
+) -> Option<bool> {
+    Some(previous? == current?)
+}
+
+pub(super) fn is_replaced(same_identity: Option<bool>, previous: Stamp, current: Stamp) -> bool {
     match same_identity {
         Some(same) => !same,
-        None => held.len() != named.len() || held.modified().ok() != named.modified().ok(),
+        None => previous != current,
     }
 }
 
-#[cfg(unix)]
-pub(super) fn same_identity(held: &File, named: &File) -> Option<bool> {
-    use std::os::unix::fs::MetadataExt;
-    let (held, named) = (held.metadata().ok()?, named.metadata().ok()?);
-    Some(held.dev() == named.dev() && held.ino() == named.ino())
+/// True when a live stat proves replacement or truncation rather than an in-place append.
+/// Without stable file IDs, pure growth is deferred to tail-byte checks.
+pub(super) fn is_live_rewrite(
+    same_identity: Option<bool>,
+    previous: Stamp,
+    current: Stamp,
+) -> bool {
+    match same_identity {
+        Some(same) => !same,
+        None => {
+            current.len < previous.len
+                || (current.len == previous.len && current.modified != previous.modified)
+        }
+    }
 }
 
-#[cfg(windows)]
-pub(super) fn same_identity(held: &File, named: &File) -> Option<bool> {
-    use same_file::Handle;
-    let held = Handle::from_file(held.try_clone().ok()?).ok()?;
-    let named = Handle::from_file(named.try_clone().ok()?).ok()?;
-    Some(held == named)
+#[cfg(any(unix, windows))]
+pub(super) fn of_file(file: &File) -> io::Result<Option<FileIdentity>> {
+    crate::native::identity::from_file(file)
 }
 
 #[cfg(not(any(unix, windows)))]
-pub(super) fn same_identity(_: &File, _: &File) -> Option<bool> {
-    None
+pub(super) fn of_file(_: &File) -> io::Result<Option<FileIdentity>> {
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -32,7 +56,15 @@ mod tests {
     use std::fs;
     use std::time::{Duration, SystemTime};
 
-    use super::is_replaced;
+    use super::{Stamp, is_live_rewrite, is_replaced};
+
+    fn stamp(path: &std::path::Path) -> Stamp {
+        let meta = fs::metadata(path).unwrap();
+        Stamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        }
+    }
 
     #[test]
     fn without_identity_a_different_size_or_time_means_replaced() {
@@ -40,9 +72,9 @@ mod tests {
         let (one, two) = (dir.path().join("one.log"), dir.path().join("two.log"));
         fs::write(&one, b"first").unwrap();
         fs::write(&two, b"second file").unwrap();
-        let held = fs::metadata(&one).unwrap();
-        assert!(!is_replaced(None, &held, &fs::metadata(&one).unwrap()));
-        assert!(is_replaced(None, &held, &fs::metadata(&two).unwrap()));
+        let held = stamp(&one);
+        assert!(!is_replaced(None, held, stamp(&one)));
+        assert!(is_replaced(None, held, stamp(&two)));
         fs::write(&two, b"fifth").unwrap();
         let later = SystemTime::now() + Duration::from_secs(60);
         fs::File::options()
@@ -51,7 +83,7 @@ mod tests {
             .unwrap()
             .set_modified(later)
             .unwrap();
-        assert!(is_replaced(None, &held, &fs::metadata(&two).unwrap()));
+        assert!(is_replaced(None, held, stamp(&two)));
     }
 
     #[test]
@@ -59,8 +91,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("one.log");
         fs::write(&path, b"first").unwrap();
-        let held = fs::metadata(&path).unwrap();
-        assert!(is_replaced(Some(false), &held, &held));
+        let held = stamp(&path);
+        assert!(is_replaced(Some(false), held, held));
     }
 
     #[test]
@@ -68,12 +100,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("one.log");
         fs::write(&path, b"first").unwrap();
-        let held = fs::metadata(&path).unwrap();
+        let held = stamp(&path);
         fs::write(&path, b"first and more").unwrap();
-        assert!(!is_replaced(
-            Some(true),
-            &held,
-            &fs::metadata(&path).unwrap()
+        assert!(!is_replaced(Some(true), held, stamp(&path)));
+    }
+
+    #[test]
+    fn without_identity_live_growth_defers_to_tail_check_while_truncation_is_a_rewrite() {
+        let now = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(10));
+        let later = Some(SystemTime::UNIX_EPOCH + Duration::from_secs(20));
+        let prev = Stamp {
+            len: 100,
+            modified: now,
+        };
+        assert!(!is_live_rewrite(
+            None,
+            prev,
+            Stamp {
+                len: 120,
+                modified: later
+            }
+        ));
+        assert!(is_live_rewrite(
+            None,
+            prev,
+            Stamp {
+                len: 50,
+                modified: later
+            }
+        ));
+        assert!(is_live_rewrite(
+            None,
+            prev,
+            Stamp {
+                len: 100,
+                modified: later
+            }
         ));
     }
 }

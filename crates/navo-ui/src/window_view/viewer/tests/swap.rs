@@ -1,8 +1,10 @@
-//! A large text file shows the paged Text view on its first frame; the editor is read on a
-//! background task and swapped in afterwards, keeping the scroll and a pending Ctrl+E (AU12).
+//! A large text file opens instantly in the paged Text view and stays there while reading;
+//! explicit edit entry (`Ctrl+E` or clicking the Read-only pill) reads the text on a background
+//! task and swaps the editor in at the current line (AU12).
 
 use std::sync::Arc;
 
+use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use navo_core::encoding::{Encoding, decode, detect};
 use navo_core::paging::{ByteSource, Laid, LineIndex, TextLayout};
@@ -140,6 +142,48 @@ pub(super) fn until_swapped(
 }
 
 #[gpui_kit::test]
+fn f3_read_only_on_a_large_file_stays_in_paged_view_without_reading_whole_file(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let bytes = large_text();
+    let whole_reads = Arc::new(AtomicUsize::new(0));
+    let count = whole_reads.clone();
+    let base = super::hooks(Setup::new(bytes.clone()), &super::Log::default());
+    let read = base.read.clone();
+    let files = FileHooks {
+        read: Arc::new(move |location| {
+            count.fetch_add(1, Ordering::Relaxed);
+            read(location)
+        }),
+        ..base
+    };
+    let (window, view) = window_with(cx, fake(), files, Kinds::builtin());
+    press(cx, window, &view, "down");
+    press_only(cx, window, "f3");
+    settle(cx, &view);
+    redraw(cx, window);
+    for _ in 0..SWAP_FRAMES {
+        next_frame(cx, window);
+    }
+    assert_eq!(
+        kind(cx, &view),
+        Some(PagedKind::Text),
+        "F3 read-only must stay in the constant-RAM paged view"
+    );
+    assert!(
+        !has_editor(cx, &view),
+        "F3 read-only must not eagerly construct EditorState"
+    );
+    assert_eq!(
+        whole_reads.load(Ordering::Relaxed),
+        0,
+        "F3 read-only must not read the whole file a second time"
+    );
+}
+
+#[gpui_kit::test]
 fn a_large_text_file_draws_its_first_frame_before_the_editor_is_built(cx: &mut TestAppContext) {
     let (window, view, bytes) = open_large(cx);
     assert_eq!(
@@ -148,6 +192,7 @@ fn a_large_text_file_draws_its_first_frame_before_the_editor_is_built(cx: &mut T
         "the first frame shows the paged Text view"
     );
     assert!(!has_editor(cx, &view), "the editor is not built yet");
+    press(cx, window, &view, "ctrl-e");
     until_swapped(cx, window, &view);
     let editor = editor_of(cx, &view).expect("the editor is swapped in");
     let len = editor.read_with(cx, |state, _| state.text().len());
@@ -162,6 +207,7 @@ fn the_swap_keeps_the_top_line_of_the_paged_view(cx: &mut TestAppContext) {
     let at = usize::try_from(top(cx, &view)).expect("offset");
     assert!(at > 0, "the paged view scrolled");
     let row = bytes[..at].iter().filter(|byte| **byte == b'\n').count();
+    press(cx, window, &view, "ctrl-e");
     for _ in 0..SWAP_FRAMES {
         next_frame(cx, window);
         let Some(editor) = editor_of(cx, &view) else {
@@ -184,6 +230,7 @@ fn ctrl_e_before_the_swap_starts_editing_after_it(cx: &mut TestAppContext) {
     assert!(!has_editor(cx, &view), "Ctrl+E reaches the paged view");
     press(cx, window, &view, "ctrl-e");
     assert_eq!(text_of(cx, window, "viewer-message"), "");
+    assert_eq!(text_of(cx, window, "paged-status"), "");
     until_swapped(cx, window, &view);
     let editing = view.read_with(cx, |view, cx| {
         let body = view.viewer.as_ref().and_then(|viewer| viewer.body.as_ref());
@@ -212,6 +259,7 @@ fn a_utf16_swap_after_ctrl_end_waits_for_the_paged_top_line(cx: &mut TestAppCont
         "Ctrl+End moved the paged view to the end"
     );
     let row = utf16_row(&bytes, at);
+    press(cx, window, &view, "ctrl-e");
     for frame in 0..2 * SWAP_FRAMES {
         if frame == 2 {
             let mut index = LineIndex::with_layout(layout);
@@ -248,6 +296,7 @@ fn a_late_pin_from_the_previous_file_does_not_show_the_next_files_editor(cx: &mu
     press_only(cx, window, "f3");
     settle(cx, &view);
     redraw(cx, window);
+    press(cx, window, &view, "ctrl-e");
     next_frame(cx, window);
     let title = |cx: &mut TestAppContext| {
         view.read_with(cx, |view, _| {
@@ -273,17 +322,18 @@ fn a_late_pin_from_the_previous_file_does_not_show_the_next_files_editor(cx: &mu
                 .is_some_and(|viewer| viewer.staged_view().is_some())
         })
     };
-    let mut staged_at = None;
-    for frame in 0..SWAP_FRAMES {
+    press_only(cx, window, "ctrl-e");
+    settle(cx, &view);
+    redraw(cx, window);
+    assert!(staged(cx), "b.txt's editor was staged first");
+    for frame in 1..=SWAP_FRAMES {
         next_frame(cx, window);
         let Some(editor) = editor_of(cx, &view) else {
-            staged_at = staged_at.or(staged(cx).then_some(frame));
             continue;
         };
-        let staged_at = staged_at.expect("b.txt's editor was staged first");
         assert!(
-            frame >= staged_at + 3,
-            "b.txt's editor is shown only after its own layout, pin and show frames"
+            frame >= 3,
+            "b.txt's editor is shown only after its own layout, pin and show frames (frame {frame})"
         );
         let rows = editor.read_with(cx, |state, _| state.visible_row_range());
         assert_eq!(rows.map(|rows| rows.start), Some(row));
@@ -295,6 +345,7 @@ fn a_late_pin_from_the_previous_file_does_not_show_the_next_files_editor(cx: &mu
 #[gpui_kit::test]
 fn a_large_text_file_disables_soft_wrap_to_avoid_full_file_shaping(cx: &mut TestAppContext) {
     let (window, view, _) = open_large(cx);
+    press(cx, window, &view, "ctrl-e");
     until_swapped(cx, window, &view);
     let wraps = view.read_with(cx, |view, cx| {
         let body = view
@@ -318,6 +369,7 @@ fn a_large_text_file_disables_soft_wrap_to_avoid_full_file_shaping(cx: &mut Test
 fn closing_f3_drops_the_viewer_editor_and_paged_entities(cx: &mut TestAppContext) {
     let (window, view, _) = open_large(cx);
     let weak_paged = paged(cx, &view).downgrade();
+    press(cx, window, &view, "ctrl-e");
     until_swapped(cx, window, &view);
     let (weak_editor_view, weak_editor_state) = view.read_with(cx, |view, cx| {
         let body = view
@@ -347,4 +399,45 @@ fn closing_f3_drops_the_viewer_editor_and_paged_entities(cx: &mut TestAppContext
         weak_editor_state.upgrade().is_none(),
         "EditorState must be released when F3 closes"
     );
+}
+
+#[gpui_kit::test]
+fn clicking_read_only_status_pill_on_a_large_file_starts_editing_at_the_current_line(
+    cx: &mut TestAppContext,
+) {
+    let (window, view, bytes) = open_large(cx);
+    press(cx, window, &view, "pagedown");
+    let at = usize::try_from(top(cx, &view)).expect("offset");
+    assert!(at > 0, "the paged view scrolled");
+    let row = bytes[..at].iter().filter(|byte| **byte == b'\n').count();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("status-state", cx);
+    })
+    .expect("window");
+    settle(cx, &view);
+    until_swapped(cx, window, &view);
+    let editor = editor_of(cx, &view).expect("the editor is swapped in");
+    assert_eq!(
+        editor
+            .read_with(cx, |state, _| state.visible_row_range())
+            .map(|rows| rows.start),
+        Some(row)
+    );
+    assert_eq!(text_of(cx, window, "status-state"), "Editing");
+}
+
+#[gpui_kit::test]
+fn switching_a_large_file_to_hex_lets_ctrl_e_start_hex_editing(cx: &mut TestAppContext) {
+    let (window, view, _) = open_large(cx);
+    press(cx, window, &view, "3");
+    assert_eq!(kind(cx, &view), Some(PagedKind::Hex));
+    press(cx, window, &view, "ctrl-e");
+    for _ in 0..SWAP_FRAMES {
+        next_frame(cx, window);
+    }
+    assert!(!has_editor(cx, &view), "Hex Ctrl+E must not swap to text");
+    assert_eq!(kind(cx, &view), Some(PagedKind::Hex));
+    assert_eq!(text_of(cx, window, "status-state"), "Editing");
+    assert_eq!(text_of(cx, window, "status-mode"), "Overwrite");
 }

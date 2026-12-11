@@ -234,11 +234,13 @@ fn a_follow_probe_sees_appends_while_the_writer_stays_open() {
     writer.write_all(b"new lines\n").unwrap();
 
     let mut byte = [0];
+    let probe = file.open_ephemeral().unwrap();
     assert_eq!(
-        read_file(&file.handle(), 100, &mut byte).unwrap(),
+        read_file(&probe, 100, &mut byte).unwrap(),
         1,
-        "appended bytes must already be readable from the held handle"
+        "appended bytes must already be readable from an ephemeral handle"
     );
+    drop(probe);
     assert_eq!(&byte, b"n");
 
     let source = navo_core::paging::Laid::new(file, Default::default());
@@ -264,12 +266,12 @@ fn length_and_change_flag_never_wait_for_a_page_read() {
 fn an_older_stat_never_undoes_a_newer_one() {
     let (_dir, path) = file_with(PAGE);
     let file = PagedFile::open(&path).unwrap();
-    let older = file.stat(false);
+    let older = file.stat_path();
     append(&path, b"later bytes");
-    let newer = file.stat(false);
-    assert!(file.apply(&mut file.cache(), newer));
+    let newer = file.stat_path();
+    assert_ne!(file.apply(&mut file.cache(), newer, None), Apply::Stale);
     assert_eq!(file.len(), PAGE + 11);
-    assert!(!file.apply(&mut file.cache(), older));
+    assert_eq!(file.apply(&mut file.cache(), older, None), Apply::Stale);
     assert_eq!(file.len(), PAGE + 11);
 }
 
@@ -328,17 +330,22 @@ fn a_file_rewritten_in_place_and_grown_is_reported() {
 }
 
 #[test]
-fn page_misses_never_open_the_path_and_end_probes_are_throttled() {
+fn cache_hits_never_open_the_path_and_end_probes_are_throttled() {
     let (_dir, path) = file_with(40 * PAGE);
     let file = PagedFile::open(&path).unwrap();
+    assert_eq!(file.path_opens(), 0);
     for page in 0..40 {
         let _ = read(&file, page * PAGE, 16);
     }
-    assert_eq!(file.path_opens(), 0);
+    assert_eq!(file.path_opens(), 40);
+    for _ in 0..20 {
+        let _ = read(&file, 39 * PAGE, 16);
+    }
+    assert_eq!(file.path_opens(), 40, "cache hits must not open the path");
     for _ in 0..20 {
         let _ = read(&file, file.len(), 1);
     }
-    assert_eq!(file.path_opens(), 1);
+    assert_eq!(file.path_opens(), 41, "end probes stay throttled");
 }
 
 #[test]
@@ -349,7 +356,7 @@ fn a_follow_probe_reads_appends_despite_stale_metadata() {
     let mut writer = OpenOptions::new().append(true).open(&path).unwrap();
     writer.write_all(b"new lines\n").unwrap();
     let stale = || {
-        let mut stat = file.stat(true).unwrap();
+        let mut stat = file.stat_path().unwrap();
         stat.len = 100;
         Some(stat)
     };
@@ -358,7 +365,7 @@ fn a_follow_probe_reads_appends_despite_stale_metadata() {
     assert!(file.take_changed());
     assert!(!file.take_rewritten());
     assert_eq!(file.len(), 110);
-    assert!(file.apply(&mut file.cache(), stale()));
+    assert_ne!(file.apply(&mut file.cache(), stale(), None), Apply::Stale);
     assert_eq!(file.len(), 110);
     assert_eq!(read(&file, 100, 10), b"new lines\n");
     file.probe_end_with(stale()).unwrap();
@@ -420,7 +427,7 @@ fn a_follow_probe_resets_read_confirmed_growth_after_truncation() {
     let (_dir, path) = file_with(100);
     let file = PagedFile::open(&path).unwrap();
     append(&path, b"new lines\n");
-    let mut stale = file.stat(true).unwrap();
+    let mut stale = file.stat_path().unwrap();
     stale.len = 100;
     file.probe_end_with(Some(stale)).unwrap();
     assert_eq!(file.len(), 110);
@@ -435,9 +442,60 @@ fn a_follow_probe_resets_read_confirmed_growth_after_truncation() {
 }
 
 #[test]
-fn a_failed_handle_clone_fails_the_open_instead_of_weakening_the_baseline() {
+fn a_failed_identity_query_fails_the_open_instead_of_weakening_the_baseline() {
     let (_dir, path) = file_with(100);
-    baseline::fail_next_clone();
+    baseline::fail_next_identity();
     assert!(PagedFile::open(&path).is_err());
     assert!(PagedFile::open(&path).is_ok(), "the hook fires once");
+}
+
+#[cfg(target_os = "linux")]
+fn open_fds_for(path: &Path) -> usize {
+    let Ok(target) = fs::canonicalize(path) else {
+        return 0;
+    };
+    let Ok(entries) = fs::read_dir("/proc/self/fd") else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| fs::read_link(entry.path()).ok().as_ref() == Some(&target))
+        .count()
+}
+
+#[test]
+fn idle_paged_file_holds_zero_open_handles_and_detects_atomic_replace() {
+    let (dir, path) = file_with(2 * PAGE);
+    let file = PagedFile::open(&path).unwrap();
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0, "open must not keep a handle open");
+
+    let _ = read(&file, 0, 64);
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0, "read_at must close its handle");
+
+    let _ = read(&file, 0, 64);
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0, "cache hit must not hold a handle");
+
+    file.probe_end().unwrap();
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0, "probe_end must close its handle");
+
+    assert!(file.revalidate().unwrap());
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0, "revalidate must close its handle");
+
+    replace_by_rename(&dir, &path, b"atomically replaced\n");
+    file.probe_end().unwrap();
+    assert!(file.take_changed());
+    assert!(file.take_rewritten());
+    assert_eq!(file.len(), 20);
+    assert_eq!(read(&file, 0, 64), b"atomically replaced\n");
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        open_fds_for(&path),
+        0,
+        "post-replace probe and read must leave zero open handles"
+    );
 }
