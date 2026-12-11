@@ -27,8 +27,14 @@ impl Compiled {
         out.clear();
         match &self.kind {
             Kind::Empty => {}
-            Kind::Literal(needle) => push_literal(text, needle, out),
-            Kind::Fold(matcher) => push_folded(matcher, text, out),
+            Kind::Literal(finder) => push_literal(text, finder, out),
+            Kind::Fold { ascii, unicode } => {
+                if let Some(fold) = ascii.as_ref().filter(|_| text.is_ascii()) {
+                    push_ascii_folded(fold, text, out);
+                } else {
+                    push_folded(unicode, text, out);
+                }
+            }
             Kind::Regex(regex) => out.extend(regex.find_iter(text).map(|found| found.range())),
             Kind::Bytes(needle) => push_hex_row(text, needle, out),
         }
@@ -39,12 +45,20 @@ impl Compiled {
     pub fn first_span(&self, text: &str) -> Option<Range<usize>> {
         match &self.kind {
             Kind::Empty => None,
-            Kind::Literal(needle) => (!needle.is_empty())
-                .then(|| {
-                    memmem::find(text.as_bytes(), needle).map(|start| start..start + needle.len())
-                })
-                .flatten(),
-            Kind::Fold(matcher) => first_folded(matcher, text),
+            Kind::Literal(finder) => {
+                let len = finder.needle().len();
+                (len > 0)
+                    .then(|| finder.find(text.as_bytes()).map(|start| start..start + len))
+                    .flatten()
+            }
+            Kind::Fold { ascii, unicode } => {
+                if let Some(fold) = ascii.as_ref().filter(|_| text.is_ascii()) {
+                    fold.find(text.as_bytes())
+                        .map(|start| start..start + fold.len())
+                } else {
+                    first_folded(unicode, text)
+                }
+            }
             Kind::Regex(regex) => regex.find(text).map(|found| found.range()),
             Kind::Bytes(needle) => {
                 let mut out = Vec::new();
@@ -121,12 +135,25 @@ fn rewind_chars(slice: &str, count: usize) -> Option<usize> {
 }
 
 /// Pushes a range per literal occurrence, matching whole bytes only.
-fn push_literal(text: &str, needle: &[u8], out: &mut Vec<Range<usize>>) {
-    if needle.is_empty() {
+fn push_literal(text: &str, finder: &memmem::Finder<'static>, out: &mut Vec<Range<usize>>) {
+    let len = finder.needle().len();
+    if len == 0 {
         return;
     }
-    let len = needle.len();
-    out.extend(memmem::find_iter(text.as_bytes(), needle).map(|start| start..start + len));
+    out.extend(
+        finder
+            .find_iter(text.as_bytes())
+            .map(|start| start..start + len),
+    );
+}
+
+/// Pushes a range per ASCII case-folded occurrence without allocating.
+fn push_ascii_folded(fold: &super::prefilter::AsciiFold, text: &str, out: &mut Vec<Range<usize>>) {
+    let len = fold.len();
+    fold.visit(text.as_bytes(), |start| {
+        out.push(start..start + len);
+        true
+    });
 }
 
 /// Pushes a range per case-folded occurrence, mapped back to `text`'s char boundaries.

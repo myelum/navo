@@ -155,6 +155,18 @@ impl Decoders {
             visit(&narrow.decode(bytes));
         }
     }
+
+    /// Whether every selected narrow decoder preserves valid UTF-8 bytes unchanged.
+    pub(super) fn is_utf8_compatible(self) -> bool {
+        self.narrow[..self.len]
+            .iter()
+            .all(|narrow| matches!(narrow, Narrow::Auto | Narrow::Utf8))
+    }
+
+    /// Whether only one narrow decoder is active for narrow files.
+    pub(super) fn is_single(self) -> bool {
+        self.len == 1
+    }
 }
 
 /// Returns at most `TEXT_LIMIT` characters of `text` around `column`.

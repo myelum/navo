@@ -10,9 +10,11 @@ use regex::{Regex, RegexBuilder};
 
 use super::{FindQuery, NameFilter};
 use decode::{Decoders, bom_len, snippet};
+use prefilter::{AsciiFold, Prefilter};
 
 mod bytes;
 mod decode;
+mod prefilter;
 mod spans;
 
 #[cfg(test)]
@@ -28,14 +30,18 @@ thread_local! {
 
 pub struct Compiled {
     kind: Kind,
+    prefilter: Prefilter,
     name: Option<NameFilter>,
     decoders: Decoders,
 }
 
 enum Kind {
     Empty,
-    Literal(Vec<u8>),
-    Fold(AhoCorasick),
+    Literal(Box<memmem::Finder<'static>>),
+    Fold {
+        ascii: Option<AsciiFold>,
+        unicode: AhoCorasick,
+    },
     Regex(Regex),
     Bytes(Vec<u8>),
 }
@@ -44,10 +50,11 @@ impl Compiled {
     /// Compiles a find query into a matcher, rejecting invalid token combinations.
     pub fn new(query: &FindQuery) -> Result<Self, String> {
         validate_query(query)?;
-        let kind = compile_kind(query)?;
+        let (kind, prefilter) = compile_kind(query)?;
         let name = query.name.as_deref().map(NameFilter::new).transpose()?;
         Ok(Self {
             kind,
+            prefilter,
             name,
             decoders: Decoders::new(&query.encodings),
         })
@@ -68,13 +75,19 @@ impl Compiled {
     fn visit(&self, text: &str, fold: &mut FoldScratch, mut visit: impl FnMut(usize) -> bool) {
         match &self.kind {
             Kind::Empty | Kind::Bytes(_) => {}
-            Kind::Literal(needle) => {
-                memmem::find_iter(text.as_bytes(), needle).all(visit);
+            Kind::Literal(finder) => {
+                finder.find_iter(text.as_bytes()).all(visit);
             }
             Kind::Regex(regex) => {
                 regex.find_iter(text).all(|found| visit(found.start()));
             }
-            Kind::Fold(matcher) => visit_folded(matcher, text, fold, visit),
+            Kind::Fold { ascii, unicode } => {
+                if let Some(fast) = ascii.as_ref().filter(|_| text.is_ascii()) {
+                    fast.visit(text.as_bytes(), visit);
+                } else {
+                    visit_folded(unicode, text, fold, visit);
+                }
+            }
         }
     }
 }
@@ -94,16 +107,17 @@ fn validate_query(query: &FindQuery) -> Result<(), String> {
     Ok(())
 }
 
-fn compile_kind(query: &FindQuery) -> Result<Kind, String> {
+fn compile_kind(query: &FindQuery) -> Result<(Kind, Prefilter), String> {
     if let Some(hex) = &query.hex {
-        return Ok(if hex.is_empty() {
+        let kind = if hex.is_empty() {
             Kind::Empty
         } else {
             Kind::Bytes(hex.clone())
-        });
+        };
+        return Ok((kind, Prefilter::Empty));
     }
     if query.text.is_empty() {
-        return Ok(Kind::Empty);
+        return Ok((Kind::Empty, Prefilter::Empty));
     }
     if query.word || query.regex {
         let pattern = match (query.word, query.regex) {
@@ -111,18 +125,23 @@ fn compile_kind(query: &FindQuery) -> Result<Kind, String> {
             (true, true) => Cow::Owned(format!(r"\b(?:{})\b", query.text)),
             (true, false) => Cow::Owned(format!(r"\b(?:{})\b", regex::escape(&query.text))),
         };
-        return RegexBuilder::new(&pattern)
+        let regex = RegexBuilder::new(&pattern)
             .case_insensitive(!query.case)
             .build()
-            .map(Kind::Regex)
-            .map_err(|error| error.to_string());
+            .map_err(|error| error.to_string())?;
+        let prefilter = Prefilter::build(query, Some(&pattern));
+        return Ok((Kind::Regex(regex), prefilter));
     }
     if query.case {
-        return Ok(Kind::Literal(query.text.as_bytes().to_vec()));
+        let finder = Box::new(memmem::Finder::new(query.text.as_bytes()).into_owned());
+        let prefilter = Prefilter::build(query, None);
+        return Ok((Kind::Literal(finder), prefilter));
     }
-    AhoCorasick::new([query.text.to_lowercase()])
-        .map(Kind::Fold)
-        .map_err(|error| error.to_string())
+    let lower = query.text.to_lowercase();
+    let ascii = lower.is_ascii().then(|| AsciiFold::new(lower.as_bytes()));
+    let unicode = AhoCorasick::new([lower]).map_err(|error| error.to_string())?;
+    let prefilter = Prefilter::build(query, None);
+    Ok((Kind::Fold { ascii, unicode }, prefilter))
 }
 
 /// Reusable folding buffers, cleared per line so they never reallocate per line.
@@ -182,7 +201,7 @@ pub fn scan(
     if let Kind::Bytes(needle) = &compiled.kind {
         return bytes::scan_bytes(reader, needle, cancel);
     }
-    let mut head = vec![0; PROBE];
+    let mut head = [0u8; PROBE];
     let mut filled = 0;
     while filled < head.len() && !cancel.load(Ordering::Relaxed) {
         let count = read_chunk(&mut reader, &mut head[filled..])?;
@@ -191,12 +210,12 @@ pub fn scan(
         }
         filled += count;
     }
-    head.truncate(filled);
-    let mut scanner = Scanner::new(&head, compiled, cancel);
-    if scanner.cancelled() || scanner.is_binary(&head) {
+    let head = &head[..filled];
+    let mut scanner = Scanner::new(head, compiled, cancel);
+    if scanner.cancelled() || scanner.is_binary(head) {
         return Ok(scanner.found);
     }
-    let skip = bom_len(&head);
+    let skip = bom_len(head);
     scanner.push(&head[skip..]);
     CHUNK_BUFFER.with(|cell| {
         let mut fallback = Vec::new();
@@ -251,6 +270,7 @@ struct Scanner<'a> {
     wide: Option<&'static encoding_rs::Encoding>,
     decoders: Decoders,
     fold: FoldScratch,
+    seen: Vec<u32>,
     pending: Vec<u8>,
     line: u64,
     found: FileHits,
@@ -265,6 +285,7 @@ impl<'a> Scanner<'a> {
             wide,
             decoders: compiled.decoders,
             fold: FoldScratch::default(),
+            seen: Vec::new(),
             pending: Vec::new(),
             line: 1,
             found: FileHits::default(),
@@ -280,7 +301,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn is_binary(&mut self, head: &[u8]) -> bool {
-        if self.wide.is_none() && head.contains(&0) {
+        if self.wide.is_none() && memchr::memchr(0, head).is_some() {
             self.found.skipped = Some(Skip::Binary);
             return true;
         }
@@ -288,23 +309,75 @@ impl<'a> Scanner<'a> {
     }
 
     fn push(&mut self, bytes: &[u8]) {
-        let unit = if self.wide.is_some() { 2 } else { 1 };
-        let previous = self.pending.len() / unit * unit;
+        if self.wide.is_some() {
+            self.push_wide(bytes);
+            return;
+        }
+        if bytes.is_empty() {
+            return;
+        }
+        let Some(first_nl) = memchr::memchr(b'\n', bytes) else {
+            self.pending.extend_from_slice(bytes);
+            return;
+        };
+        self.flush_first_line(&bytes[..first_nl]);
+        if self.cancelled() {
+            return;
+        }
+        let rest = &bytes[first_nl + 1..];
+        let Some(last_nl) = memchr::memrchr(b'\n', rest) else {
+            self.pending.extend_from_slice(rest);
+            return;
+        };
+        self.scan_narrow_chunk(&rest[..=last_nl]);
+        if !self.cancelled() {
+            self.pending.extend_from_slice(&rest[last_nl + 1..]);
+        }
+    }
+
+    fn flush_first_line(&mut self, prefix: &[u8]) {
+        if self.pending.is_empty() {
+            self.record_narrow_line(prefix);
+        } else {
+            self.pending.extend_from_slice(prefix);
+            let pending = std::mem::take(&mut self.pending);
+            self.record_narrow_line(&pending);
+            self.pending = pending;
+            self.pending.clear();
+        }
+        self.line = self.line.saturating_add(1);
+    }
+
+    fn scan_narrow_chunk(&mut self, chunk: &[u8]) {
+        let mut line = self.line;
+        self.compiled
+            .prefilter
+            .scan_chunk(chunk, self.decoders, &mut line, |row, line_no| {
+                self.line = line_no;
+                self.record_line(row);
+                !self.cancelled()
+            });
+        self.line = line;
+    }
+
+    fn push_wide(&mut self, bytes: &[u8]) {
+        const UNIT: usize = 2;
+        let previous = self.pending.len() / UNIT * UNIT;
         self.pending.extend_from_slice(bytes);
         let pending = std::mem::take(&mut self.pending);
         let mut start = 0;
-        for at in (previous..pending.len() / unit * unit).step_by(unit) {
-            let newline = match self.wide {
-                Some(encoding) if encoding == UTF_16BE => pending[at..at + 2] == [0, 10],
-                Some(_) => pending[at..at + 2] == [10, 0],
-                None => pending[at] == b'\n',
-            };
-            if !newline {
+        let target = if self.wide == Some(UTF_16BE) {
+            [0, 10]
+        } else {
+            [10, 0]
+        };
+        for at in (previous..pending.len() / UNIT * UNIT).step_by(UNIT) {
+            if pending[at..at + UNIT] != target {
                 continue;
             }
             self.record_line(&pending[start..at]);
             self.line = self.line.saturating_add(1);
-            start = at + unit;
+            start = at + UNIT;
             if self.cancelled() {
                 break;
             }
@@ -313,16 +386,24 @@ impl<'a> Scanner<'a> {
         self.pending.drain(..start);
     }
 
+    fn record_narrow_line(&mut self, bytes: &[u8]) {
+        if self.compiled.prefilter.line_may_match(bytes, self.decoders) {
+            self.record_line(bytes);
+        }
+    }
+
     fn record_line(&mut self, bytes: &[u8]) {
-        let mut seen = Vec::new();
+        self.seen.clear();
+        let single = self.wide.is_some() || self.decoders.is_single();
         self.decoders.decode(bytes, self.wide, |decoded| {
-            self.visit_text(decoded.strip_suffix('\r').unwrap_or(decoded), &mut seen);
+            self.visit_text(decoded.strip_suffix('\r').unwrap_or(decoded), single);
         });
     }
 
-    fn visit_text(&mut self, text: &str, seen: &mut Vec<u32>) {
+    fn visit_text(&mut self, text: &str, single_decoder: bool) {
         let mut previous = 0;
         let mut column = 0;
+        let mut last_col = None;
         self.compiled.visit(text, &mut self.fold, |start| {
             if self.cancel.load(Ordering::Relaxed) {
                 return false;
@@ -330,10 +411,9 @@ impl<'a> Scanner<'a> {
             column += text[previous..start].chars().count();
             previous = start;
             let at = u32::try_from(column + 1).unwrap_or(u32::MAX);
-            if seen.contains(&at) {
+            if !record_seen_column(at, single_decoder, &mut last_col, &mut self.seen) {
                 return true;
             }
-            seen.push(at);
             self.found.total = self.found.total.saturating_add(1);
             if self.found.hits.len() < HIT_LIMIT {
                 self.found.hits.push(LineHit {
@@ -349,7 +429,22 @@ impl<'a> Scanner<'a> {
     fn finish(&mut self) {
         if !self.pending.is_empty() && !self.cancelled() {
             let pending = std::mem::take(&mut self.pending);
-            self.record_line(&pending);
+            if self.wide.is_some() {
+                self.record_line(&pending)
+            } else {
+                self.record_narrow_line(&pending)
+            }
         }
     }
+}
+
+fn record_seen_column(at: u32, single: bool, last: &mut Option<u32>, seen: &mut Vec<u32>) -> bool {
+    if single {
+        return last.replace(at) != Some(at);
+    }
+    if seen.contains(&at) {
+        return false;
+    }
+    seen.push(at);
+    true
 }

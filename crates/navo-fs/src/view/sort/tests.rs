@@ -241,3 +241,105 @@ fn matches_the_reference_order_for_every_key_and_direction() {
         }
     }
 }
+
+#[test]
+fn unicode_lowercase_and_long_extensions_match_reference() {
+    let rows = vec![
+        entry("Äpfel.txt", EntryKind::File, 10, 1),
+        entry("apfel.TXT", EntryKind::File, 10, 1),
+        entry("Éclair.verylongextension", EntryKind::File, 10, 1),
+        entry("éclair.VERYLONGEXTENSION", EntryKind::File, 10, 1),
+        entry("Größe.anotherlongext", EntryKind::File, 10, 1),
+        entry("größe.rs", EntryKind::File, 20, 2),
+        entry("İstanbul.md", EntryKind::File, 20, 2),
+        entry("istanbul.md", EntryKind::File, 20, 2),
+        entry("ΑΒΣ.txt", EntryKind::File, 10, 1),
+        entry("αβς.txt", EntryKind::File, 10, 1),
+        entry("αβσ.txt", EntryKind::File, 10, 1),
+        entry("Яблоко", EntryKind::Folder, 0, 5),
+        entry("яблоко", EntryKind::Folder, 0, 5),
+    ];
+    for by in [SortBy::Name, SortBy::Ext, SortBy::Size, SortBy::Date] {
+        for descending in [false, true] {
+            for folders_first in [false, true] {
+                let key = SortKey { by, descending };
+                let order = sort_order(&rows, key, folders_first, &CancelToken::new()).unwrap();
+                assert_eq!(
+                    order,
+                    reference(&rows, key, folders_first),
+                    "unicode mismatch for {key:?} folders_first={folders_first}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn size_and_date_ties_use_natural_order_for_pairs_and_large_buckets() {
+    let rows = vec![
+        // 2-element tie bucket (size=10, date=100)
+        entry("pair10.txt", EntryKind::File, 10, 100),
+        entry("Pair2.txt", EntryKind::File, 10, 100),
+        // >2-element tie bucket (size=50, date=200)
+        entry("item20.log", EntryKind::File, 50, 200),
+        entry("ITEM2.log", EntryKind::File, 50, 200),
+        entry("item10.log", EntryKind::File, 50, 200),
+        entry("item01.log", EntryKind::File, 50, 200),
+        entry("item1.log", EntryKind::File, 50, 200),
+        entry("Item001.log", EntryKind::File, 50, 200),
+        entry("same", EntryKind::File, 50, 200),
+        entry("SAME", EntryKind::File, 50, 200),
+        // Singleton bucket (size=99, date=300)
+        entry("solo.rs", EntryKind::File, 99, 300),
+    ];
+    let expected_asc = [
+        "Pair2.txt",
+        "pair10.txt",
+        "item1.log",
+        "item01.log",
+        "Item001.log",
+        "ITEM2.log",
+        "item10.log",
+        "item20.log",
+        "same",
+        "SAME",
+        "solo.rs",
+    ];
+    let expected_desc = [
+        "solo.rs",
+        "item1.log",
+        "item01.log",
+        "Item001.log",
+        "ITEM2.log",
+        "item10.log",
+        "item20.log",
+        "same",
+        "SAME",
+        "Pair2.txt",
+        "pair10.txt",
+    ];
+    for by in [SortBy::Size, SortBy::Date] {
+        let asc = sort_order(
+            &rows,
+            SortKey {
+                by,
+                descending: false,
+            },
+            false,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(names(&rows, &asc), expected_asc, "{by:?} asc");
+        let desc = sort_order(
+            &rows,
+            SortKey {
+                by,
+                descending: true,
+            },
+            false,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert_eq!(names(&rows, &desc), expected_desc, "{by:?} desc");
+    }
+}

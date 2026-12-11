@@ -3,6 +3,7 @@ mod decode;
 mod docs;
 mod matcher;
 mod names;
+mod parity;
 mod print;
 mod query;
 mod spans;
