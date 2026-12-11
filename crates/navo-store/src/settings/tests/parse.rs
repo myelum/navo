@@ -87,9 +87,34 @@ fn every_color_theme_parses() {
         ("fine-mesh", ColorTheme::FineMesh),
         ("grain", ColorTheme::Grain),
         ("ink-and-amber", ColorTheme::InkAndAmber),
+        ("pelagic-tide", ColorTheme::PelagicTide),
+        ("nordic-slate", ColorTheme::NordicSlate),
+        ("verdant-archive", ColorTheme::VerdantArchive),
+        ("glacier-brass", ColorTheme::GlacierBrass),
     ] {
         let text = format!("[appearance]\ncolor-theme = \"{name}\"\n");
-        assert_eq!(parsed(&text).appearance.color_theme, theme, "{name}");
+        let parsed_settings = parsed(&text);
+        assert_eq!(parsed_settings.appearance.color_theme, theme, "{name}");
+        assert_eq!(
+            parsed(&to_toml(&parsed_settings)),
+            parsed_settings,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn every_chrome_texture_parses_and_round_trips() {
+    for (name, texture) in [
+        ("off", ChromeTexture::Off),
+        ("subtle", ChromeTexture::Subtle),
+        ("rich", ChromeTexture::Rich),
+    ] {
+        let text = format!("[appearance]\nchrome-texture = \"{name}\"\n");
+        let (settings, unknown) = parse(&text).unwrap();
+        assert!(unknown.is_empty(), "{unknown:?}");
+        assert_eq!(settings.appearance.chrome_texture, texture, "{name}");
+        assert_eq!(parsed(&to_toml(&settings)), settings, "{name}");
     }
 }
 
@@ -101,6 +126,59 @@ fn an_unknown_color_theme_falls_back_to_open_sea_and_the_rest_loads() {
     assert_eq!(settings.appearance.font_size, 15);
     assert_eq!(settings.files.hidden_files, HiddenFiles::Hidden);
     assert!(unknown.is_empty(), "{unknown:?}");
+}
+
+#[test]
+fn legacy_config_without_chrome_texture_defaults_to_subtle() {
+    let (settings, unknown) = parse("[appearance]\ncolor-theme = \"grain\"\n").unwrap();
+    assert!(unknown.is_empty(), "{unknown:?}");
+    assert_eq!(settings.appearance.chrome_texture, ChromeTexture::Subtle);
+    assert_eq!(
+        settings.value_at("appearance.chrome-texture"),
+        Some(SettingValue::Text("subtle".into()))
+    );
+}
+
+#[test]
+fn saving_new_palette_and_rich_texture_survives_mode_change_and_reload() {
+    let dir = tmp();
+    let path = settings_file(&dir);
+    let (mut store, _) = SettingsStore::load(&path);
+    store
+        .save_preserving_edits(
+            "appearance.color-theme",
+            Some(SettingValue::Text("pelagic-tide".into())),
+        )
+        .unwrap();
+    store
+        .save_preserving_edits(
+            "appearance.chrome-texture",
+            Some(SettingValue::Text("rich".into())),
+        )
+        .unwrap();
+    store
+        .save_preserving_edits("appearance.mode", Some(SettingValue::Text("dark".into())))
+        .unwrap();
+    let (reloaded, report) = SettingsStore::load(&path);
+    assert_eq!(report.error, None);
+    assert!(report.unknown_keys.is_empty(), "{:?}", report.unknown_keys);
+    assert_eq!(reloaded.current().appearance.mode, ThemeMode::Dark);
+    assert_eq!(
+        reloaded.current().appearance.color_theme,
+        ColorTheme::PelagicTide
+    );
+    assert_eq!(
+        reloaded.current().appearance.chrome_texture,
+        ChromeTexture::Rich
+    );
+    assert_eq!(
+        reloaded.current().value_at("appearance.color-theme"),
+        Some(SettingValue::Text("pelagic-tide".into()))
+    );
+    assert_eq!(
+        reloaded.current().value_at("appearance.chrome-texture"),
+        Some(SettingValue::Text("rich".into()))
+    );
 }
 
 #[test]

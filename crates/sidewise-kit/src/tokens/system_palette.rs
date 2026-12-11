@@ -19,6 +19,22 @@ pub struct SystemPalette {
 pub fn contrast_theme(base: &Theme, p: &SystemPalette) -> Theme {
     let mut theme = base.clone();
     theme.is_contrast = true;
+    theme.chrome_texture = match (
+        theme.chrome_texture.strength,
+        theme.chrome_texture.forced_off_reason,
+    ) {
+        (ChromeTexture::Off, None) => EffectiveTexture::OFF,
+        (_, Some(TextureOverrideReason::ReducedEffects | TextureOverrideReason::Both)) => {
+            EffectiveTexture {
+                strength: ChromeTexture::Off,
+                forced_off_reason: Some(TextureOverrideReason::Both),
+            }
+        }
+        _ => EffectiveTexture {
+            strength: ChromeTexture::Off,
+            forced_off_reason: Some(TextureOverrideReason::HighContrast),
+        },
+    };
     theme.colors = contrast_colors(p);
     theme.terminal = TerminalColors::follow(theme.mode, &theme.colors);
     theme.surfaces = contrast_surfaces(p);
@@ -203,8 +219,33 @@ impl Theme {
     }
 }
 
-pub fn with_system_palette(base: &Theme, read: impl FnOnce() -> Option<SystemPalette>) -> Theme {
-    read().map_or_else(|| base.clone(), |palette| contrast_theme(base, &palette))
+/// Result of querying the OS High Contrast system palette, preserving query failure separately
+/// from High Contrast being inactive so callers can fail closed on decorative chrome.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SystemPaletteRead {
+    Active(SystemPalette),
+    Inactive,
+    QueryFailed,
+}
+
+impl SystemPaletteRead {
+    pub const fn palette(self) -> Option<SystemPalette> {
+        match self {
+            Self::Active(palette) => Some(palette),
+            Self::Inactive | Self::QueryFailed => None,
+        }
+    }
+
+    pub const fn query_failed(self) -> bool {
+        matches!(self, Self::QueryFailed)
+    }
+}
+
+pub fn with_system_palette(base: &Theme, read: impl FnOnce() -> SystemPaletteRead) -> Theme {
+    match read() {
+        SystemPaletteRead::Active(palette) => contrast_theme(base, &palette),
+        SystemPaletteRead::Inactive | SystemPaletteRead::QueryFailed => base.clone(),
+    }
 }
 
 pub fn map_contrast_colors(theme: &Theme, k: &mut gpui_kit::component::theme::ThemeColor) {
@@ -262,14 +303,162 @@ pub fn from_colorref(value: u32) -> Hsla {
     gpui_kit::rgb(((value & 0xff) << 16) | (value & 0xff00) | ((value >> 16) & 0xff)).into()
 }
 
-static READER: OnceLock<fn() -> Option<SystemPalette>> = OnceLock::new();
+static READER: OnceLock<fn() -> SystemPaletteRead> = OnceLock::new();
+static TRANSPARENCY_READER: OnceLock<fn() -> Option<bool>> = OnceLock::new();
+static ANIMATIONS_READER: OnceLock<fn() -> Option<bool>> = OnceLock::new();
 
-pub fn set_system_palette_reader(read: fn() -> Option<SystemPalette>) {
+/// Effective chrome texture strength rendered on allowlisted Navo surfaces.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ChromeTexture {
+    Off,
+    #[default]
+    Subtle,
+    Rich,
+}
+
+impl ChromeTexture {
+    /// All chrome texture strengths in Settings display order.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Subtle, Self::Rich];
+
+    /// True when no chrome texture may be drawn.
+    pub const fn is_off(self) -> bool {
+        matches!(self, Self::Off)
+    }
+}
+
+/// Accessibility policy that forced a non-`Off` chrome texture choice flat.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TextureOverrideReason {
+    /// System High Contrast palette is active.
+    HighContrast,
+    /// Reduced motion or disabled transparency effects (or a failed OS query) vetoed texture.
+    ReducedEffects,
+    /// Both High Contrast and reduced effects are active simultaneously.
+    Both,
+    /// System accessibility policy query failed; chrome fails closed to flat.
+    SystemPolicyUnavailable,
+}
+
+/// Effective chrome texture after applying OS accessibility overrides without mutating storage.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EffectiveTexture {
+    pub strength: ChromeTexture,
+    pub forced_off_reason: Option<TextureOverrideReason>,
+}
+
+impl EffectiveTexture {
+    /// Flat chrome with no accessibility override active (e.g. Sidewise or stored `Off`).
+    pub const OFF: Self = Self {
+        strength: ChromeTexture::Off,
+        forced_off_reason: None,
+    };
+
+    /// True when allowlisted chrome surfaces may draw texture.
+    pub const fn is_active(self) -> bool {
+        !self.strength.is_off()
+    }
+}
+
+impl Default for EffectiveTexture {
+    fn default() -> Self {
+        Self::OFF
+    }
+}
+
+/// Resolves the effective chrome texture from the stored user choice and live OS policy signals.
+///
+/// Both `palette` and `transparency_effects` are fail-closed: `SystemPaletteRead::QueryFailed`
+/// forces flat chrome without applying High Contrast colors, and only `Some(true)` allows
+/// transparency effects.
+pub fn resolve_chrome_texture(
+    stored: ChromeTexture,
+    palette: SystemPaletteRead,
+    reduce_motion: bool,
+    transparency_effects: Option<bool>,
+) -> EffectiveTexture {
+    if stored.is_off() {
+        return EffectiveTexture::OFF;
+    }
+    let reduced_effects = reduce_motion || transparency_effects != Some(true);
+    let forced_off_reason = match (palette, reduced_effects) {
+        (SystemPaletteRead::Active(_), true) => Some(TextureOverrideReason::Both),
+        (SystemPaletteRead::Active(_), false) => Some(TextureOverrideReason::HighContrast),
+        (SystemPaletteRead::QueryFailed, true) => Some(TextureOverrideReason::ReducedEffects),
+        (SystemPaletteRead::QueryFailed, false) => {
+            Some(TextureOverrideReason::SystemPolicyUnavailable)
+        }
+        (SystemPaletteRead::Inactive, true) => Some(TextureOverrideReason::ReducedEffects),
+        (SystemPaletteRead::Inactive, false) => None,
+    };
+    EffectiveTexture {
+        strength: if forced_off_reason.is_some() {
+            ChromeTexture::Off
+        } else {
+            stored
+        },
+        forced_off_reason,
+    }
+}
+
+/// Per-app accessibility policy overrides for isolated tests; unset fields fall back to OS readers.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SystemPolicyOverride {
+    pub system_palette: Option<SystemPaletteRead>,
+    pub transparency_effects: Option<Option<bool>>,
+    pub animations_enabled: Option<Option<bool>>,
+}
+
+impl gpui_kit::Global for SystemPolicyOverride {}
+
+pub fn set_system_palette_reader(read: fn() -> SystemPaletteRead) {
     let _ = READER.set(read);
 }
 
-pub fn system_palette() -> Option<SystemPalette> {
-    READER.get().and_then(|read| read())
+pub fn system_palette() -> SystemPaletteRead {
+    READER
+        .get()
+        .map_or(SystemPaletteRead::Inactive, |read| read())
+}
+
+/// Registers the OS transparency-effects reader (`Some(true)` allowed, `Some(false)` or `None` veto).
+pub fn set_transparency_effects_reader(read: fn() -> Option<bool>) {
+    let _ = TRANSPARENCY_READER.set(read);
+}
+
+/// Reads whether OS transparency effects are enabled; defaults to `Some(true)` when unregistered.
+pub fn transparency_effects_enabled() -> Option<bool> {
+    TRANSPARENCY_READER.get().map_or(Some(true), |read| read())
+}
+
+/// Registers the OS client-area animations reader (`Some(true)` enabled, `Some(false)` or `None` veto).
+pub fn set_animations_enabled_reader(read: fn() -> Option<bool>) {
+    let _ = ANIMATIONS_READER.set(read);
+}
+
+/// Reads whether OS animations are enabled; defaults to `Some(true)` when unregistered.
+pub fn animations_enabled() -> Option<bool> {
+    ANIMATIONS_READER.get().map_or(Some(true), |read| read())
+}
+
+/// Reads the active system contrast palette, respecting per-app test overrides when set.
+pub fn effective_system_palette(cx: &gpui_kit::App) -> SystemPaletteRead {
+    cx.try_global::<SystemPolicyOverride>()
+        .and_then(|policy| policy.system_palette)
+        .unwrap_or_else(system_palette)
+}
+
+/// Reads whether transparency effects are allowed, respecting per-app test overrides when set.
+pub fn effective_transparency_effects(cx: &gpui_kit::App) -> Option<bool> {
+    cx.try_global::<SystemPolicyOverride>()
+        .and_then(|policy| policy.transparency_effects)
+        .unwrap_or_else(transparency_effects_enabled)
+}
+
+/// Reads whether OS animations are enabled, respecting per-app test overrides when set.
+pub fn effective_animations_enabled(cx: &gpui_kit::App) -> Option<bool> {
+    cx.try_global::<SystemPolicyOverride>()
+        .and_then(|policy| policy.animations_enabled)
+        .unwrap_or_else(animations_enabled)
 }
 
 /// The black and white system fixtures that both high-contrast tests drive.
@@ -369,9 +558,16 @@ mod tests {
     fn injected_none_preserves_the_entire_theme() {
         let mut base = Theme::new(Mode::Dark);
         base.scale(150);
-        assert_eq!(with_system_palette(&base, || None), base);
         assert_eq!(
-            with_system_palette(&base, || Some(palette(true))),
+            with_system_palette(&base, || SystemPaletteRead::Inactive),
+            base
+        );
+        assert_eq!(
+            with_system_palette(&base, || SystemPaletteRead::QueryFailed),
+            base
+        );
+        assert_eq!(
+            with_system_palette(&base, || SystemPaletteRead::Active(palette(true))),
             contrast_theme(&base, &palette(true))
         );
     }
@@ -412,6 +608,86 @@ mod tests {
                 .entries()
                 .iter()
                 .all(|(_, color)| color.a == 1.)
+        );
+    }
+
+    #[test]
+    fn chrome_texture_override_matrix_covers_normal_contrast_and_reduced_effects() {
+        let active = SystemPaletteRead::Active(palette(true));
+        let inactive = SystemPaletteRead::Inactive;
+        let failed = SystemPaletteRead::QueryFailed;
+
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Off, inactive, false, Some(true)),
+            EffectiveTexture::OFF
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Off, active, true, Some(false)),
+            EffectiveTexture::OFF
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Off, failed, false, Some(true)),
+            EffectiveTexture::OFF
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Subtle, inactive, false, Some(true)),
+            EffectiveTexture {
+                strength: ChromeTexture::Subtle,
+                forced_off_reason: None,
+            }
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Rich, failed, false, Some(true)),
+            EffectiveTexture {
+                strength: ChromeTexture::Off,
+                forced_off_reason: Some(TextureOverrideReason::SystemPolicyUnavailable),
+            }
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Rich, inactive, true, Some(true)),
+            EffectiveTexture {
+                strength: ChromeTexture::Off,
+                forced_off_reason: Some(TextureOverrideReason::ReducedEffects),
+            }
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Rich, inactive, false, Some(false)),
+            EffectiveTexture {
+                strength: ChromeTexture::Off,
+                forced_off_reason: Some(TextureOverrideReason::ReducedEffects),
+            }
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Rich, inactive, false, None),
+            EffectiveTexture {
+                strength: ChromeTexture::Off,
+                forced_off_reason: Some(TextureOverrideReason::ReducedEffects),
+            }
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Rich, active, false, Some(true)),
+            EffectiveTexture {
+                strength: ChromeTexture::Off,
+                forced_off_reason: Some(TextureOverrideReason::HighContrast),
+            }
+        );
+        assert_eq!(
+            resolve_chrome_texture(ChromeTexture::Rich, active, true, Some(false)),
+            EffectiveTexture {
+                strength: ChromeTexture::Off,
+                forced_off_reason: Some(TextureOverrideReason::Both),
+            }
+        );
+        let mut rich_base = Theme::new(Mode::Dark);
+        rich_base.chrome_texture = EffectiveTexture {
+            strength: ChromeTexture::Rich,
+            forced_off_reason: None,
+        };
+        let contrasted = contrast_theme(&rich_base, &palette(true));
+        assert_eq!(contrasted.chrome_texture.strength, ChromeTexture::Off);
+        assert_eq!(
+            contrasted.chrome_texture.forced_off_reason,
+            Some(TextureOverrideReason::HighContrast)
         );
     }
 }

@@ -41,6 +41,7 @@ pub struct Settings {
 pub struct Appearance {
     pub mode: ThemeMode,
     pub color_theme: ColorTheme,
+    pub chrome_texture: ChromeTexture,
     #[serde(deserialize_with = "theme_name")]
     pub light_theme: String,
     #[serde(deserialize_with = "theme_name")]
@@ -79,6 +80,7 @@ impl Default for Appearance {
         Self {
             mode: ThemeMode::default(),
             color_theme: ColorTheme::default(),
+            chrome_texture: ChromeTexture::default(),
             light_theme: "Navo Light".to_owned(),
             dark_theme: "Navo Dark".to_owned(),
             font: "Inter".to_owned(),
@@ -100,6 +102,7 @@ pub enum ThemeMode {
     Dark,
 }
 
+/// Built-in colour palettes persisted in `navo.toml` under `appearance.color-theme`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ColorTheme {
@@ -108,9 +111,44 @@ pub enum ColorTheme {
     FineMesh,
     Grain,
     InkAndAmber,
+    PelagicTide,
+    NordicSlate,
+    VerdantArchive,
+    GlacierBrass,
     #[default]
     #[serde(other)]
     OpenSea,
+}
+
+impl ColorTheme {
+    /// All built-in palettes in Settings display order (`sidewise-kit::ColorTheme::ALL`).
+    pub const ALL: [Self; 10] = [
+        Self::OpenSea,
+        Self::RedBill,
+        Self::BlackCap,
+        Self::FineMesh,
+        Self::Grain,
+        Self::InkAndAmber,
+        Self::PelagicTide,
+        Self::NordicSlate,
+        Self::VerdantArchive,
+        Self::GlacierBrass,
+    ];
+}
+
+/// Strength of chrome texture painted on allowlisted surfaces (`appearance.chrome-texture`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChromeTexture {
+    Off,
+    #[default]
+    Subtle,
+    Rich,
+}
+
+impl ChromeTexture {
+    /// All chrome texture strengths in Settings display order.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Subtle, Self::Rich];
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

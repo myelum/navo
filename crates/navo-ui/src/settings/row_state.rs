@@ -9,7 +9,7 @@ use super::values::{Change, Values};
 use super::{Handler, SheetEvent};
 use crate::prelude::*;
 use crate::primitives::{Button, ButtonVariant, IconName, icon};
-use crate::tokens::Theme;
+use crate::tokens::{TextureOverrideReason, Theme};
 
 const DOT: f32 = 6.;
 /// Width of the left gutter that holds a row's changed dot (px).
@@ -134,15 +134,41 @@ fn taken_note(
     }
 }
 
+/// The element id and Fluent key explaining why chrome texture is currently forced off.
+fn texture_override_note(
+    field: Field,
+    reason: Option<TextureOverrideReason>,
+) -> Option<(&'static str, &'static str)> {
+    if field != Field::ChromeTexture {
+        return None;
+    }
+    let key = match reason? {
+        TextureOverrideReason::HighContrast => "settings-chrome-texture-override-high-contrast",
+        TextureOverrideReason::ReducedEffects => "settings-chrome-texture-override-reduced-effects",
+        TextureOverrideReason::Both => "settings-chrome-texture-override-both",
+        TextureOverrideReason::SystemPolicyUnavailable => {
+            "settings-chrome-texture-override-policy-unavailable"
+        }
+    };
+    Some(("settings-chrome-texture-override", key))
+}
+
 /// `taken` says whether the summon key and the clipboard key were refused.
 pub(super) fn notes(
     t: &Theme,
     field: Field,
     taken: (bool, bool),
 ) -> impl Iterator<Item = AnyElement> + use<> {
-    taken_note(field, taken)
-        .map(|(id, key)| note(t, id, navo_l10n::tr(key).into(), t.colors.mark))
-        .into_iter()
+    let taken_el = taken_note(field, taken)
+        .map(|(id, key)| note(t, id, navo_l10n::tr(key).into(), t.colors.mark));
+    let override_color = if t.is_contrast {
+        t.colors.text
+    } else {
+        t.colors.muted
+    };
+    let texture_el = texture_override_note(field, t.chrome_texture.forced_off_reason)
+        .map(|(id, key)| note(t, id, navo_l10n::tr(key).into(), override_color));
+    taken_el.into_iter().chain(texture_el)
 }
 
 /// Module-row status flags shown under the Automotive and Terminal rows in Settings → Modules.
@@ -294,5 +320,51 @@ mod tests {
         assert_eq!(taken_note(Field::SummonKey, (false, true)), None);
         assert_eq!(taken_note(Field::ClipboardKey, (false, false)), None);
         assert_eq!(taken_note(Field::Font, (true, true)), None);
+    }
+
+    #[test]
+    fn texture_override_notes_only_chrome_texture_with_a_reason() {
+        assert_eq!(texture_override_note(Field::ChromeTexture, None), None);
+        assert_eq!(
+            texture_override_note(Field::Theme, Some(TextureOverrideReason::HighContrast)),
+            None
+        );
+        assert_eq!(
+            texture_override_note(
+                Field::ChromeTexture,
+                Some(TextureOverrideReason::HighContrast)
+            ),
+            Some((
+                "settings-chrome-texture-override",
+                "settings-chrome-texture-override-high-contrast",
+            ))
+        );
+        assert_eq!(
+            texture_override_note(
+                Field::ChromeTexture,
+                Some(TextureOverrideReason::ReducedEffects)
+            ),
+            Some((
+                "settings-chrome-texture-override",
+                "settings-chrome-texture-override-reduced-effects",
+            ))
+        );
+        assert_eq!(
+            texture_override_note(Field::ChromeTexture, Some(TextureOverrideReason::Both)),
+            Some((
+                "settings-chrome-texture-override",
+                "settings-chrome-texture-override-both",
+            ))
+        );
+        assert_eq!(
+            texture_override_note(
+                Field::ChromeTexture,
+                Some(TextureOverrideReason::SystemPolicyUnavailable)
+            ),
+            Some((
+                "settings-chrome-texture-override",
+                "settings-chrome-texture-override-policy-unavailable",
+            ))
+        );
     }
 }

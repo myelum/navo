@@ -11,9 +11,9 @@ use gpui_kit::base::TestSupportExt;
 use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Decorations, InteractiveElement, IntoElement, ParentElement,
-    Pixels, RenderOnce, SharedString, Size, Styled, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, div, px, size, transparent_black,
+    AnyElement, App, ClickEvent, Corners, Decorations, InteractiveElement, IntoElement,
+    ParentElement, Pixels, RenderOnce, SharedString, Size, Styled, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, div, px, size, transparent_black,
 };
 
 use crate::primitives::{IconButton, IconName};
@@ -74,6 +74,7 @@ pub struct NavoTitleBar {
     header_inset: Pixels,
     trailing: Vec<AnyElement>,
     is_on_mica: bool,
+    textured_chrome: bool,
     on_close: Option<WindowHandler>,
     on_minimize: Option<(SharedString, WindowHandler)>,
     app_button: Option<(bool, AppButtonHandler)>,
@@ -94,6 +95,7 @@ impl NavoTitleBar {
             header_inset: px(CENTRE_INSET),
             trailing: Vec::new(),
             is_on_mica: false,
+            textured_chrome: false,
             on_close: None,
             on_minimize: None,
             app_button: None,
@@ -143,6 +145,14 @@ impl NavoTitleBar {
     #[must_use]
     pub fn on_mica(mut self) -> Self {
         self.is_on_mica = true;
+        self
+    }
+
+    /// Opt in to painting the active chrome texture strip behind the title bar.
+    /// Shared callers default to `false` so secondary windows and Sidewise stay flat.
+    #[must_use]
+    pub fn textured_chrome(mut self, enabled: bool) -> Self {
+        self.textured_chrome = enabled;
         self
     }
 
@@ -334,8 +344,33 @@ fn minimize_button(label: SharedString, handler: WindowHandler) -> AnyElement {
         .into_any_element()
 }
 
+fn title_bar_texture(window: &Window, cx: &mut App) -> Option<AnyElement> {
+    let base_fill = tokens::current(cx).colors.background;
+    let radii = gpui_kit::component::window_corner_radii(window, cx);
+    let corners = Corners {
+        top_left: radii.top_left,
+        top_right: radii.top_right,
+        bottom_left: px(0.),
+        bottom_right: px(0.),
+    };
+    crate::chrome_texture::chrome_layer(
+        crate::chrome_texture::ChromeLayerSpec {
+            surface: crate::chrome_texture::ChromeSurface::TitleBar,
+            base_fill,
+            corners,
+        },
+        window,
+        cx,
+    )
+}
+
 impl RenderOnce for NavoTitleBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let texture = self
+            .textured_chrome
+            .then(|| title_bar_texture(window, cx))
+            .flatten();
+        let has_texture = texture.is_some();
         let t = tokens::current(cx);
         let has_inline = self.inline_header.is_some();
         let mut items = self.header.into_iter();
@@ -362,6 +397,7 @@ impl RenderOnce for NavoTitleBar {
                 bar.bg(transparent_black())
                     .border_color(transparent_black())
             })
+            .when(has_texture, |bar| bar.bg(transparent_black()))
             .relative();
         let trailing = items.chain(self.trailing);
         let bar = match (self.leading, self.inline_header) {
@@ -394,10 +430,19 @@ impl RenderOnce for NavoTitleBar {
                     bar.child(held(minimize_button(label, handler)))
                 }),
         };
-        bar.when_some(self.on_close, |bar, handler| {
+        let bar = bar.when_some(self.on_close, |bar, handler| {
             bar.on_close_window(move |_, window, cx| {
                 handler(window, cx);
             })
-        })
+        });
+        match texture {
+            Some(layer) => div()
+                .relative()
+                .flex_shrink_0()
+                .child(layer)
+                .child(bar)
+                .into_any_element(),
+            None => bar.into_any_element(),
+        }
     }
 }

@@ -316,7 +316,7 @@ pub(super) fn row(look: &Look, index: usize, spec: &FieldSpec, cx: &App) -> AnyE
     let value = look.values.get(spec.field);
     let subtitle = row_state::module_desc(content_look.theme, index, spec);
     let notes: Vec<AnyElement> = row_state::notes(
-        t,
+        content_look.theme,
         spec.field,
         (look.summon_key_taken, look.clipboard_key_taken),
     )

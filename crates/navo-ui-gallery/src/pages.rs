@@ -208,6 +208,7 @@ pub enum Page {
     Terminal,
     SettingsWindow390,
     SettingsWindow1040,
+    ChromeTextures,
 }
 
 #[derive(Clone, Copy)]

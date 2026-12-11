@@ -615,8 +615,16 @@ fn button_bar_picker_caches_bounded_previews_and_clears_on_close(cx: &mut TestAp
             remaining, 0,
             "close_button_bar_editor must clear PickerRasterCache"
         );
+        let tile = crate::chrome_texture::stats(cx);
+        assert!(
+            tile.live_tiles <= 1,
+            "chrome texture cache exceeded 1 live tile: {}",
+            tile.live_tiles
+        );
         assert_eq!(
-            read_tally(&GPU_IMAGES, cx).items,
+            read_tally(&GPU_IMAGES, cx)
+                .items
+                .saturating_sub(tile.live_tiles as u64),
             0,
             "close_button_bar_editor must release all picker GPU images"
         );
@@ -689,6 +697,25 @@ fn button_bar_picker_tall_scaled_tabler_has_zero_single_frame_evictions(cx: &mut
     });
 }
 
+fn assert_picker_and_chrome_released(cx: &TestAppContext, phase: &str) {
+    cx.read(|cx| {
+        let remaining = cx
+            .try_global::<PickerRasterCache>()
+            .map_or(0, PickerRasterCache::len);
+        assert_eq!(remaining, 0, "{phase} must clear PickerRasterCache");
+        assert_eq!(
+            crate::chrome_texture::stats(cx).live_tiles,
+            0,
+            "{phase} must evict the chrome texture tile"
+        );
+        assert_eq!(
+            read_tally(&GPU_IMAGES, cx).items,
+            0,
+            "{phase} must release all GPU images"
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn button_bar_picker_clears_cache_on_hide_to_tray_and_window_close(cx: &mut TestAppContext) {
     let hidden = Arc::new(Mutex::new(Vec::new()));
@@ -732,17 +759,7 @@ fn button_bar_picker_clears_cache_on_hide_to_tray_and_window_close(cx: &mut Test
     cx.run_until_parked();
     assert!(!closed, "keep-in-tray should hide rather than close");
     assert_eq!(*hidden.lock().expect("hidden"), vec![false]);
-    cx.read(|cx| {
-        let remaining = cx
-            .try_global::<PickerRasterCache>()
-            .map_or(0, PickerRasterCache::len);
-        assert_eq!(remaining, 0, "hide-to-tray must clear PickerRasterCache");
-        assert_eq!(
-            read_tally(&GPU_IMAGES, cx).items,
-            0,
-            "hide-to-tray must release all picker GPU images"
-        );
-    });
+    assert_picker_and_chrome_released(cx, "hide-to-tray");
 
     cx.update_window(rig.window, |_, window, cx| {
         window.render_frame(cx);
@@ -764,17 +781,7 @@ fn button_bar_picker_clears_cache_on_hide_to_tray_and_window_close(cx: &mut Test
         .expect("close");
     cx.run_until_parked();
     assert!(closed, "window close should succeed");
-    cx.read(|cx| {
-        let remaining = cx
-            .try_global::<PickerRasterCache>()
-            .map_or(0, PickerRasterCache::len);
-        assert_eq!(remaining, 0, "window close must clear PickerRasterCache");
-        assert_eq!(
-            read_tally(&GPU_IMAGES, cx).items,
-            0,
-            "window close must release all picker GPU images"
-        );
-    });
+    assert_picker_and_chrome_released(cx, "window close");
 }
 
 #[gpui_kit::test]
@@ -813,8 +820,16 @@ fn button_bar_picker_clears_cache_when_viewer_opens(cx: &mut TestAppContext) {
             remaining, 0,
             "show_viewer must clear PickerRasterCache when covering the editor"
         );
+        let tile = crate::chrome_texture::stats(cx);
+        assert!(
+            tile.live_tiles <= 1,
+            "chrome texture cache exceeded 1 live tile: {}",
+            tile.live_tiles
+        );
         assert_eq!(
-            read_tally(&GPU_IMAGES, cx).items,
+            read_tally(&GPU_IMAGES, cx)
+                .items
+                .saturating_sub(tile.live_tiles as u64),
             0,
             "show_viewer must release all picker GPU images"
         );

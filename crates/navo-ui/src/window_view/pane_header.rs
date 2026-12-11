@@ -2,11 +2,12 @@
 //! breadcrumbs, and a title line with the folder's name, Git state and totals.
 
 use gpui_kit::base::TestSupportExt;
-use gpui_kit::{Background, Role, linear_color_stop, linear_gradient};
+use gpui_kit::{Background, Corners, Role, linear_color_stop, linear_gradient, transparent_black};
 use navo_core::{Command, PaneId};
 use navo_l10n::{t, tr};
 
 use super::NavoWindow;
+use crate::chrome_texture::{ChromeLayerSpec, ChromeSurface, chrome_layer_owned};
 use crate::pane_chrome::{PaneMarks, number_badge, path_segments, target_pill};
 use crate::prelude::*;
 use crate::primitives::{IconName, Tooltip, icon};
@@ -68,6 +69,31 @@ fn lift(t: &Theme) -> Background {
     )
 }
 
+/// Builds the corner-clipped textured chrome layer for the focused pane header.
+fn active_header_texture(
+    pane: PaneId,
+    top_radius: Pixels,
+    window: &Window,
+    cx: &mut Context<NavoWindow>,
+) -> Option<AnyElement> {
+    let corners = Corners {
+        top_left: top_radius,
+        top_right: top_radius,
+        bottom_left: px(0.),
+        bottom_right: px(0.),
+    };
+    chrome_layer_owned(
+        ChromeLayerSpec {
+            surface: ChromeSurface::ActivePaneHeader,
+            base_fill: transparent_black(),
+            corners,
+        },
+        pane.get(),
+        window,
+        cx,
+    )
+}
+
 impl NavoWindow {
     pub(super) fn pane_marks(&self, pane: PaneId, window: &Window) -> PaneMarks {
         let number = self
@@ -84,6 +110,7 @@ impl NavoWindow {
         &self,
         pane: PaneId,
         parts: HeaderParts,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let t = tokens::current(cx).clone();
@@ -92,7 +119,16 @@ impl NavoWindow {
         let has_tabs = tabs.is_some();
         let crumbs = self.crumb_line(pane, (parts.marks, parts.path), cx);
         let title = self.title_line(pane, parts.status, cx);
+        let top_radius = if has_tabs {
+            px(0.)
+        } else {
+            t.radii.pane - px(2.)
+        };
+        let texture = is_active
+            .then(|| active_header_texture(pane, top_radius, window, cx))
+            .flatten();
         let head = div()
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
@@ -101,8 +137,9 @@ impl NavoWindow {
             .pb(t.spacing.sm)
             .pl(t.spacing.md)
             .pr(t.spacing.lg)
-            .when(!has_tabs, |head| head.rounded_t(t.radii.pane - px(2.)))
+            .when(!has_tabs, |head| head.rounded_t(top_radius))
             .when(is_active, |head| head.bg(lift(&t)))
+            .children(texture)
             .child(crumbs)
             .child(title);
         div()

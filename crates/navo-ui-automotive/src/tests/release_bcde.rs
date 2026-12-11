@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use gpui_kit::{AppContext as _, TestAppContext};
 use navo_core::Location;
 use navo_core::paging::{ByteSource, LineIndex};
-use navo_ui::primitives::{GPU_IMAGES, read_tally};
-use navo_ui::test_support::{fake_with, press, viewer_open, visible, window_with};
+use navo_ui::test_support::{fake_with, gpu_images_held, press, viewer_open, visible, window_with};
 use navo_ui::window_view::{
     Attach, FileHooks, FileText, Head, Host, Kinds, Load, Paged, Sniff, ViewerKind,
 };
@@ -192,11 +191,7 @@ fn assert_kind_releases(
         0,
         "{name}: file handle still open"
     );
-    assert_eq!(
-        cx.read(|cx| read_tally(&GPU_IMAGES, cx).items),
-        0,
-        "{name}: GPU image still held"
-    );
+    assert_eq!(gpu_images_held(cx), 0, "{name}: GPU image still held");
 }
 
 #[gpui_kit::test]

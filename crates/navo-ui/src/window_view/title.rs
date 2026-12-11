@@ -246,6 +246,7 @@ impl NavoWindow {
         });
         let bar = NavoTitleBar::new(navo_core::brand::NAME)
             .on_mica()
+            .textured_chrome(true)
             .app_button(self.app_menu.is_some(), toggle);
         let bar = match self.title_workspaces(window, cx) {
             Some(pills) => bar.leading(pills),

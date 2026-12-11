@@ -340,6 +340,8 @@ fn finish_settings(
     let loaded = load();
     metrics::mark("settings read");
     navo_ui::tokens::set_system_palette_reader(contrast::system_palette);
+    navo_ui::tokens::set_animations_enabled_reader(contrast::animations_enabled);
+    navo_ui::tokens::set_transparency_effects_reader(contrast::transparency_effects_enabled);
     settings::live(loaded, follow)
 }
 

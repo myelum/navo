@@ -113,8 +113,7 @@ fn the_echo_of_a_sheet_change_applies_nothing(cx: &mut TestAppContext) {
     let rig = rig(cx, ThemeChoice::System);
     rig.press(cx, "ctrl-,");
     settle_motion(cx, &rig);
-    rig.press_in(cx, Target::Settings, "down");
-    rig.press_in(cx, Target::Settings, "down");
+    super::settings_sheet::go_to(cx, &rig, Field::Density);
     rig.press_in(cx, Target::Settings, "right");
     assert_eq!(density(cx), Density::Comfortable);
     send(cx, &rig, on_disk(Density::Comfortable));

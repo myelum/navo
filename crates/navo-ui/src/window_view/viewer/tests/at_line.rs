@@ -81,13 +81,28 @@ fn open_at_key(cx: &mut TestAppContext, window: AnyWindowHandle, view: &Entity<N
     redraw(cx, window);
 }
 
+fn go_to_field(
+    cx: &mut TestAppContext,
+    settings: AnyWindowHandle,
+    view: &Entity<NavoWindow>,
+    field: Field,
+) {
+    let target = field.row();
+    for _ in 0..32 {
+        if view.read_with(cx, |view, _| view.settings_row()) == target {
+            return;
+        }
+        press(cx, settings, view, "down");
+    }
+    panic!("{field:?} is not reachable with the down key");
+}
+
 #[gpui_kit::test]
 fn f3_on_a_row_opens_navo_toml_at_its_key(cx: &mut TestAppContext) {
     let (window, view) = settings_window(cx);
     press(cx, window, &view, "ctrl-,");
     let settings = settings_handle(cx, &view);
-    press(cx, settings, &view, "down");
-    press(cx, settings, &view, "down");
+    go_to_field(cx, settings, &view, Field::Density);
     open_at_key(cx, window, &view);
     let location = view.read_with(cx, |view, _| view.viewer_location().cloned());
     assert!(location.is_some_and(|at| at.as_str().ends_with("navo.toml")));
@@ -99,9 +114,7 @@ fn a_key_that_is_not_in_the_file_opens_at_its_section_header_with_a_note(cx: &mu
     let (window, view) = settings_window(cx);
     press(cx, window, &view, "ctrl-,");
     let settings = settings_handle(cx, &view);
-    press(cx, settings, &view, "down");
-    press(cx, settings, &view, "down");
-    press(cx, settings, &view, "down");
+    go_to_field(cx, settings, &view, Field::FontSize);
     open_at_key(cx, window, &view);
     assert_eq!(cursor_line(cx, &view), Some(1));
     let note = viewer_note(cx, window).unwrap_or_default();
@@ -139,8 +152,7 @@ fn a_key_in_the_file_opens_without_a_note(cx: &mut TestAppContext) {
     let (window, view) = settings_window(cx);
     press(cx, window, &view, "ctrl-,");
     let settings = settings_handle(cx, &view);
-    press(cx, settings, &view, "down");
-    press(cx, settings, &view, "down");
+    go_to_field(cx, settings, &view, Field::Density);
     open_at_key(cx, window, &view);
     assert_eq!(viewer_note(cx, window), None);
 }
@@ -228,8 +240,7 @@ fn f3_right_after_a_change_waits_for_its_save(cx: &mut TestAppContext) {
     let (window, view, log) = waiting_window(cx);
     press(cx, window, &view, "ctrl-,");
     let settings = settings_handle(cx, &view);
-    press(cx, settings, &view, "down");
-    press(cx, settings, &view, "down");
+    go_to_field(cx, settings, &view, Field::Density);
     cx.update_window(settings, |_, window, cx| {
         window.press("left", cx);
         window.press("f3", cx);

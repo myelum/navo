@@ -231,8 +231,17 @@ impl Rig {
 
     /// The GPU images the screen holds: two pictures, plus the mask once it is drawn.
     fn gpu(&self, cx: &mut TestAppContext) -> u64 {
-        cx.read(|cx| crate::primitives::read_tally(&GPU_IMAGES, cx))
-            .items
+        cx.read(|cx| {
+            let tile = crate::chrome_texture::stats(cx);
+            assert!(
+                tile.live_tiles <= 1,
+                "chrome texture cache exceeded 1 live tile: {}",
+                tile.live_tiles
+            );
+            crate::primitives::read_tally(&GPU_IMAGES, cx)
+                .items
+                .saturating_sub(tile.live_tiles as u64)
+        })
     }
 }
 

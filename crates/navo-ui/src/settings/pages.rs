@@ -106,7 +106,7 @@ const fn group(label: &'static str, fields: &'static [F]) -> Group {
 pub const GROUPS: [Group; 28] = [
     group(
         "settings-group-look",
-        &[F::Theme, F::ColorTheme, F::Density],
+        &[F::Theme, F::ColorTheme, F::ChromeTexture, F::Density],
     ),
     group(
         "settings-group-text-and-size",

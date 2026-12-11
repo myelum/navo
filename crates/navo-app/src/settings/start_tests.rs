@@ -37,6 +37,7 @@ fn a_fresh_start_writes_every_setting_and_records_the_defaults() {
     let text = fs::read_to_string(&at.file).unwrap();
     for key in [
         "mode = \"system\"",
+        "chrome-texture = \"subtle\"",
         "sort = \"name\"",
         "provider = \"system\"",
         "[text.view]\nline-numbers = true",
@@ -46,7 +47,7 @@ fn a_fresh_start_writes_every_setting_and_records_the_defaults() {
     ] {
         assert!(text.contains(key), "{key} missing from {text}");
     }
-    assert_eq!(recorded(&at.ledger), 109);
+    assert_eq!(recorded(&at.ledger), 110);
     assert_eq!(started.default_changes, []);
     let settings = hooks(started.loaded);
     assert_eq!(settings.values, Values::default());
@@ -122,7 +123,7 @@ fn the_background_start_gives_the_same_result() {
     )
     .finish();
     assert!(started.loaded.is_some());
-    assert_eq!(recorded(&at.ledger), 109);
+    assert_eq!(recorded(&at.ledger), 110);
     assert!(
         fs::read_to_string(&at.file)
             .unwrap()

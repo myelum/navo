@@ -67,8 +67,8 @@ use gpui_kit::{Entity, FocusHandle, RenderOnce, Role, ScrollHandle};
 pub use compare_options::compare_options;
 pub use content::{SettingsContent, content};
 pub use fields::{
-    COLOR_THEMES, Choice, Control, DENSITIES, FIELDS, Field, FieldSpec, HIDDEN, HINTS, Look,
-    PRESETS, SORTS, SYNTAX_THEMES, Section, THEMES,
+    CHROME_TEXTURES, COLOR_THEMES, Choice, Control, DENSITIES, FIELDS, Field, FieldSpec, HIDDEN,
+    HINTS, Look, PRESETS, SORTS, SYNTAX_THEMES, Section, THEMES,
 };
 pub use find::{Filter, Line, lines};
 pub use find_bar::find_field;
@@ -516,6 +516,8 @@ impl RenderOnce for SettingsBody {
         let shortcuts = self.shortcuts.take();
         let shown = (!shows_shortcuts).then_some(section);
         let is_narrow = layout == inspector::Layout::Narrow;
+        let hero = (section == Section::Appearance && !shows_shortcuts && self.filter.is_empty())
+            .then(|| view::appearance_hero(&t, layout, window, cx));
         let (navigation, content) = {
             let look = self.build_look(
                 &t,
@@ -530,8 +532,14 @@ impl RenderOnce for SettingsBody {
                 let nav = nav::NavState::new(shown, window);
                 nav::nav(&look, &nav).into_any_element()
             };
-            let content =
-                keyboard_page::content(&look, section, shortcuts, self.scroll.as_ref(), window, cx);
+            let content = keyboard_page::content(
+                &look,
+                (section, hero),
+                shortcuts,
+                self.scroll.as_ref(),
+                window,
+                cx,
+            );
             (navigation, content)
         };
         let notice = shown

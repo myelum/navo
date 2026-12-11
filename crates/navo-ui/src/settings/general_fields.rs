@@ -1,6 +1,7 @@
 use super::fields::{
-    COLOR_THEMES, COPY_MODES, COPY_VERIFY, Choice, Control, DENSITIES, DROP_CONFIRMS, F, FieldSpec,
-    HIDDEN, HINTS, Look, RIGHT_BUTTONS, S, SIZE_MODES, SORTS, THEMES, choice, spec,
+    CHROME_TEXTURES, COLOR_THEMES, COPY_MODES, COPY_VERIFY, Choice, Control, DENSITIES,
+    DROP_CONFIRMS, F, FieldSpec, HIDDEN, HINTS, Look, RIGHT_BUTTONS, S, SIZE_MODES, SORTS, THEMES,
+    choice, spec,
 };
 
 const TERMINAL_PROVIDERS: [Choice; 5] = [
@@ -14,7 +15,7 @@ const TERMINAL_PROVIDERS: [Choice; 5] = [
     choice("settings-terminal-provider-custom", "custom"),
 ];
 
-pub(super) const GENERAL: [FieldSpec; 34] = [
+pub(super) const GENERAL: [FieldSpec; 35] = [
     spec(
         (F::Theme, S::Appearance, "appearance.mode"),
         ("Theme", "settings-theme-help"),
@@ -29,6 +30,11 @@ pub(super) const GENERAL: [FieldSpec; 34] = [
         (F::ColorTheme, S::Appearance, "appearance.color-theme"),
         ("settings-color-theme", "settings-color-theme-help"),
         Control::Choices(&COLOR_THEMES, Look::ColorPictures),
+    ),
+    spec(
+        (F::ChromeTexture, S::Appearance, "appearance.chrome-texture"),
+        ("settings-chrome-texture", "settings-chrome-texture-help"),
+        Control::Choices(&CHROME_TEXTURES, Look::Segments),
     ),
     spec(
         (F::LightTheme, S::Appearance, "appearance.light-theme"),

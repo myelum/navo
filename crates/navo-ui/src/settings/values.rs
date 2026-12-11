@@ -3,7 +3,7 @@ mod copy;
 use gpui_kit::SharedString;
 use navo_core::Tiles;
 use navo_fs::CopyMode;
-use navo_store::AltF7Opens;
+use navo_store::{AltF7Opens, ChromeTexture};
 
 use super::fields::{Control, FIELDS, Field, FieldSpec, PRESETS};
 use super::git_page::AUTO as AUTO_TOOL;
@@ -54,6 +54,11 @@ impl Change {
 
     pub fn color_theme(theme: ColorTheme) -> Self {
         Self::pick(Field::ColorTheme, &ColorTheme::ALL, &theme)
+    }
+
+    /// Builds a change setting `appearance.chrome-texture`.
+    pub fn chrome_texture(texture: ChromeTexture) -> Self {
+        Self::pick(Field::ChromeTexture, &ChromeTexture::ALL, &texture)
     }
 
     pub fn density(density: Density) -> Self {
@@ -108,7 +113,7 @@ pub struct Values {
 fn default_of(spec: &FieldSpec) -> Value {
     let text = |text: &'static str| Value::Text(SharedString::new_static(text));
     match spec.field {
-        Field::Density => Value::Pick(1),
+        Field::Density | Field::ChromeTexture => Value::Pick(1),
         Field::LightTheme => text("Navo Light"),
         Field::DarkTheme => text("Navo Dark"),
         Field::Font => text("Inter"),
@@ -278,6 +283,14 @@ impl Values {
     pub fn color_theme(&self) -> ColorTheme {
         ColorTheme::ALL
             .get(self.pick(Field::ColorTheme))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Returns the stored chrome texture strength (`appearance.chrome-texture`).
+    pub fn chrome_texture(&self) -> ChromeTexture {
+        ChromeTexture::ALL
+            .get(self.pick(Field::ChromeTexture))
             .copied()
             .unwrap_or_default()
     }

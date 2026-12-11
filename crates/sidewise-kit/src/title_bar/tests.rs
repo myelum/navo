@@ -441,3 +441,127 @@ fn height_and_inline_header_render_in_flow_between_brand_and_trailing(cx: &mut T
     })
     .expect("window");
 }
+
+struct TexturedTitleShell {
+    opt_in: bool,
+    on_mica: bool,
+}
+
+impl Render for TexturedTitleShell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let bar = NavoTitleBar::new("Navo")
+            .header(HeaderSearch::new())
+            .textured_chrome(self.opt_in);
+        let bar = if self.on_mica { bar.on_mica() } else { bar };
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(bar)
+            .child(div().flex_1())
+    }
+}
+
+fn set_title_bar_theme(
+    cx: &mut TestAppContext,
+    color_theme: tokens::ColorTheme,
+    mode: Mode,
+    strength: tokens::ChromeTexture,
+) {
+    cx.update(|cx| {
+        let mut theme = tokens::Theme::with_look(
+            mode,
+            tokens::ThemeLook {
+                color_theme,
+                ..tokens::ThemeLook::default()
+            },
+        );
+        theme.chrome_texture = tokens::EffectiveTexture {
+            strength,
+            forced_off_reason: None,
+        };
+        cx.set_global(theme);
+    });
+}
+
+#[gpui_kit::test]
+fn non_opt_in_title_bar_draws_zero_texture_even_when_rich(cx: &mut TestAppContext) {
+    let window = open_view(cx, || TexturedTitleShell {
+        opt_in: false,
+        on_mica: false,
+    });
+    set_title_bar_theme(
+        cx,
+        tokens::ColorTheme::PelagicTide,
+        Mode::Dark,
+        tokens::ChromeTexture::Rich,
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("render");
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("render");
+
+    let s = cx.read(crate::chrome_texture::stats);
+    assert_eq!(s.generations, 0);
+    assert_eq!(s.live_tiles, 0);
+    assert_eq!(s.total_draws(), 0);
+}
+
+#[gpui_kit::test]
+fn opt_in_title_bar_draws_bounded_tile_and_preserves_hit_regions(cx: &mut TestAppContext) {
+    let window = open_view(cx, || TexturedTitleShell {
+        opt_in: true,
+        on_mica: true,
+    });
+    set_title_bar_theme(
+        cx,
+        tokens::ColorTheme::GlacierBrass,
+        Mode::Dark,
+        tokens::ChromeTexture::Rich,
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("first paint");
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("title-bar");
+        let search = window.find("title-bar-search");
+        assert!(bar.visible());
+        assert!(search.visible());
+        window.drag_to("title-bar-search", "title-bar-search-key", cx);
+        window.double_click("title-bar-search", cx);
+        assert!(window.find("title-bar-header").visible());
+    })
+    .expect("textured title bar frame");
+
+    let s = cx.read(crate::chrome_texture::stats);
+    assert_eq!(s.generations, 1);
+    assert_eq!(s.live_tiles, 1);
+    assert_eq!(s.live_bytes, crate::chrome_texture::TILE_BYTES);
+    assert!(s.draws_for(crate::chrome_texture::ChromeSurface::TitleBar) >= 1);
+
+    // Turning Off immediately evicts the cached tile and skips draws.
+    set_title_bar_theme(
+        cx,
+        tokens::ColorTheme::GlacierBrass,
+        Mode::Dark,
+        tokens::ChromeTexture::Off,
+    );
+    cx.update(crate::chrome_texture::reset_stats);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+    })
+    .expect("off paint");
+    cx.run_until_parked();
+    let s = cx.read(crate::chrome_texture::stats);
+    assert_eq!(s.live_tiles, 0);
+    assert_eq!(s.live_bytes, 0);
+    assert_eq!(s.total_draws(), 0);
+}

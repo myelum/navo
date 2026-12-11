@@ -131,7 +131,9 @@ fn card(color_theme: ColorTheme, mode: Mode) -> Div {
 }
 
 fn family(t: &Theme, index: usize, color_theme: ColorTheme) -> Div {
-    let name = COLOR_THEMES[index].text();
+    let name: SharedString = COLOR_THEMES
+        .get(index)
+        .map_or_else(|| color_theme.toml().into(), |choice| choice.text());
     div()
         .flex()
         .flex_col()

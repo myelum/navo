@@ -40,9 +40,13 @@ pub use shadows::Shadows;
 pub use surfaces::Surfaces;
 pub use syntax::{SyntaxTheme, TintLook, highlight_theme, on_tint};
 pub use system_palette::{
-    SystemPalette, contrast_theme, from_colorref, set_system_palette_reader, system_palette,
+    ChromeTexture, EffectiveTexture, SystemPalette, SystemPaletteRead, SystemPolicyOverride,
+    TextureOverrideReason, animations_enabled, contrast_theme, effective_animations_enabled,
+    effective_system_palette, effective_transparency_effects, from_colorref, map_contrast_colors,
+    resolve_chrome_texture, set_animations_enabled_reader, set_system_palette_reader,
+    set_transparency_effects_reader, system_palette, transparency_effects_enabled,
+    with_system_palette,
 };
-pub use system_palette::{map_contrast_colors, with_system_palette};
 pub use terminal::{GUTTER, HEADER_HEIGHT, RULER, SIDE_WIDTH, TerminalColors};
 pub use terminal_schemes::TerminalScheme;
 pub use treemap::{TreemapLook, treemap_look};
@@ -205,6 +209,7 @@ pub struct Theme {
     pub mode: Mode,
     pub is_contrast: bool,
     pub color_theme: ColorTheme,
+    pub chrome_texture: EffectiveTexture,
     pub colors: Colors,
     pub terminal: TerminalColors,
     pub typography: Typography,
@@ -252,6 +257,7 @@ impl Theme {
             mode,
             is_contrast: false,
             color_theme: look.color_theme,
+            chrome_texture: EffectiveTexture::OFF,
             colors,
             terminal,
             typography: design_b::typography(),

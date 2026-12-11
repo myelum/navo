@@ -10,6 +10,7 @@ mod find;
 mod git;
 mod kit;
 mod light_dark;
+mod palettes;
 mod panes;
 mod surfaces;
 mod terminal;

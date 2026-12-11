@@ -162,6 +162,9 @@ impl WindowsWindowInner {
             WM_IME_COMPOSITION => self.handle_ime_composition(handle, lparam),
             WM_SETCURSOR => self.handle_set_cursor(handle, lparam),
             WM_SETTINGCHANGE => self.handle_system_settings_changed(handle, wparam, lparam),
+            WM_THEMECHANGED | WM_SYSCOLORCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+                self.handle_system_appearance_changed(handle)
+            }
             WM_INPUTLANGCHANGE => self.handle_input_language_changed(),
             WM_SHOWWINDOW => self.handle_window_visibility_changed(handle, wparam),
             WM_GPUI_EXTERNAL_DRAG => self.handle_external_drag(),
@@ -1246,41 +1249,72 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        let policy_changed = self.system_settings().refresh_visual_policy();
         if wparam.0 != 0 {
             self.state.click_state.system_update(wparam.0);
             self.state.border_offset.update(handle).log_err();
             // system settings may emit a window message which wants to take the refcell self.state, so drop it
 
             self.system_settings().update(wparam.0);
+            if policy_changed || is_appearance_spi(wparam.0) {
+                self.notify_appearance_changed(handle);
+            }
         } else {
-            self.handle_system_theme_changed(handle, lparam)?;
+            self.handle_system_theme_changed(handle, lparam, policy_changed)?;
         };
 
         Some(0)
     }
 
-    fn handle_system_theme_changed(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
+    fn handle_system_appearance_changed(&self, handle: HWND) -> Option<isize> {
+        let _ = self.system_settings().refresh_visual_policy();
+        self.notify_appearance_changed(handle);
+        Some(0)
+    }
+
+    fn notify_appearance_changed(&self, handle: HWND) {
+        if let Some(new_appearance) = system_appearance()
+            .context("unable to get system appearance when handling system settings change")
+            .log_err()
+            && new_appearance != self.state.appearance.get()
+        {
+            self.state.appearance.set(new_appearance);
+            configure_dwm_dark_mode(handle, new_appearance);
+        }
+        if let Some(mut callback) = self.state.callbacks.appearance_changed.take() {
+            callback();
+            self.state.callbacks.appearance_changed.set(Some(callback));
+        }
+    }
+
+    fn handle_system_theme_changed(
+        &self,
+        handle: HWND,
+        lparam: LPARAM,
+        policy_changed: bool,
+    ) -> Option<isize> {
         // lParam is a pointer to a string that indicates the area containing the system parameter
-        // that was changed.
+        // that was changed, or NULL when broadcasting across all policy areas.
+        let mut should_notify = policy_changed || lparam.0 == 0;
         let parameter = PCWSTR::from_raw(lparam.0 as _);
         if unsafe { !parameter.is_null() && !parameter.is_empty() }
             && let Some(parameter_string) = unsafe { parameter.to_string() }.log_err()
         {
             log::info!("System settings changed: {}", parameter_string);
-            if parameter_string.as_str() == "ImmersiveColorSet" {
-                let new_appearance = system_appearance()
-                    .context("unable to get system appearance when handling ImmersiveColorSet")
-                    .log_err()?;
-
-                if new_appearance != self.state.appearance.get() {
-                    self.state.appearance.set(new_appearance);
-                    let mut callback = self.state.callbacks.appearance_changed.take()?;
-
-                    callback();
-                    self.state.callbacks.appearance_changed.set(Some(callback));
-                    configure_dwm_dark_mode(handle, new_appearance);
-                }
+            if matches!(
+                parameter_string.as_str(),
+                "ImmersiveColorSet"
+                    | "UserPreferencesMask"
+                    | "VisualEffects"
+                    | "Policy"
+                    | "WindowsThemeElement"
+                    | "Accessibility"
+            ) {
+                should_notify = true;
             }
+        }
+        if should_notify {
+            self.notify_appearance_changed(handle);
         }
         Some(0)
     }
@@ -1850,6 +1884,20 @@ fn popup_edge_hit(point: POINT, size: (i32, i32), band: i32) -> Option<u32> {
         (.., true) => Some(HTBOTTOM),
         _ => None,
     }
+}
+
+fn is_appearance_spi(wparam: usize) -> bool {
+    matches!(
+        SYSTEM_PARAMETERS_INFO_ACTION(wparam as u32),
+        SPI_GETHIGHCONTRAST
+            | SPI_SETHIGHCONTRAST
+            | SPI_GETCLIENTAREAANIMATION
+            | SPI_SETCLIENTAREAANIMATION
+            | SPI_GETANIMATION
+            | SPI_SETANIMATION
+            | SPI_GETUIEFFECTS
+            | SPI_SETUIEFFECTS
+    )
 }
 
 fn get_frame_thicknessx(dpi: u32) -> i32 {

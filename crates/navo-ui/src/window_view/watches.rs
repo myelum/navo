@@ -57,7 +57,7 @@ impl NavoWindow {
         true
     }
 
-    fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn appearance_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_theme(window, cx);
         cx.notify();
     }

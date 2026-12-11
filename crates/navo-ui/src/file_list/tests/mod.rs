@@ -82,6 +82,7 @@ pub(super) struct Harness {
     pub right_button: RightButton,
     pub is_finished: bool,
     pub listed: u64,
+    pub find_results: Option<bool>,
 }
 
 impl Render for Harness {
@@ -90,6 +91,7 @@ impl Render for Harness {
             .track_focus(&self.focus)
             .right_button(self.right_button)
             .listing((self.is_finished, self.listed))
+            .find_results(self.find_results)
             .on_command(cx.listener(|this, command: &Command, _, _| {
                 this.commands.push(command.clone());
             }))
@@ -125,6 +127,7 @@ pub(super) fn open_list_with(
         right_button,
         is_finished: false,
         listed: 0,
+        find_results: None,
     });
     cx.update_window(window, |_, window, cx| {
         let focus = harness.read(cx).focus.clone();

@@ -100,6 +100,7 @@ mod multi_rename;
 mod off_thread;
 mod offline;
 mod one_pane;
+mod pane_header;
 mod pane_popups;
 mod pane_swap;
 #[cfg(feature = "tester")]

@@ -28,17 +28,36 @@ fn appearance() -> impl Strategy<Value = Appearance> {
         Just(ColorTheme::BlackCap),
         Just(ColorTheme::FineMesh),
         Just(ColorTheme::Grain),
-        Just(ColorTheme::InkAndAmber)
+        Just(ColorTheme::InkAndAmber),
+        Just(ColorTheme::PelagicTide),
+        Just(ColorTheme::NordicSlate),
+        Just(ColorTheme::VerdantArchive),
+        Just(ColorTheme::GlacierBrass),
     ];
-    let looks = (mode, color_theme, TEXT, TEXT, TEXT, any::<u16>(), density);
+    let chrome_texture = prop_oneof![
+        Just(ChromeTexture::Off),
+        Just(ChromeTexture::Subtle),
+        Just(ChromeTexture::Rich),
+    ];
+    let looks = (
+        mode,
+        color_theme,
+        chrome_texture,
+        TEXT,
+        TEXT,
+        TEXT,
+        any::<u16>(),
+        density,
+    );
     (looks, hints, any::<u16>()).prop_map(
         |(
-            (mode, color_theme, light_theme, dark_theme, font, font_size, density),
+            (mode, color_theme, chrome_texture, light_theme, dark_theme, font, font_size, density),
             modifier_hints,
             modifier_hints_delay_ms,
         )| Appearance {
             mode,
             color_theme,
+            chrome_texture,
             light_theme,
             dark_theme,
             font,

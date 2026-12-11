@@ -914,3 +914,55 @@ fn the_memory_budget_keeps_to_the_stores_range() {
         Some(Value::Number(1025))
     );
 }
+
+#[test]
+fn color_theme_choices_align_with_kit_catalog_order() {
+    let toml: Vec<&str> = COLOR_THEMES.iter().map(|choice| choice.toml).collect();
+    let expected: Vec<&str> = crate::tokens::ColorTheme::ALL
+        .iter()
+        .map(|theme| theme.toml())
+        .collect();
+    assert_eq!(toml, expected);
+    for choice in COLOR_THEMES {
+        let text = choice.text();
+        assert!(!text.is_empty() && !text.starts_with("settings-"), "{text}");
+    }
+}
+
+#[test]
+fn chrome_texture_row_defaults_to_subtle_and_round_trips_independently() {
+    use navo_store::{ChromeTexture, SettingValue};
+
+    let row = spec(Field::ChromeTexture);
+    assert_eq!(
+        (row.section, row.key),
+        (Section::Appearance, "appearance.chrome-texture")
+    );
+    assert!(!row.label().starts_with("settings-"));
+    assert!(!row.help().starts_with("settings-"));
+    let Control::Choices(options, Look::Segments) = row.control else {
+        panic!("chrome texture is not segments: {:?}", row.control);
+    };
+    let toml: Vec<&str> = options.iter().map(|option| option.toml).collect();
+    assert_eq!(toml, ["off", "subtle", "rich"]);
+    let values = Values::default();
+    assert_eq!(values.chrome_texture(), ChromeTexture::Subtle);
+    assert!(!values.is_changed(Field::ChromeTexture));
+    let saved = values
+        .with(&Change::color_theme(crate::tokens::ColorTheme::PelagicTide))
+        .with(&Change::chrome_texture(ChromeTexture::Rich))
+        .with(&Change::theme(ThemeChoice::Dark));
+    assert_eq!(saved.color_theme(), crate::tokens::ColorTheme::PelagicTide);
+    assert_eq!(saved.chrome_texture(), ChromeTexture::Rich);
+    assert_eq!(saved.theme(), ThemeChoice::Dark);
+    assert_eq!(
+        stored_value(&Change::chrome_texture(ChromeTexture::Rich)),
+        Some(SettingValue::Text("rich".into()))
+    );
+    assert_eq!(
+        stored_value(&Change::color_theme(
+            crate::tokens::ColorTheme::GlacierBrass
+        )),
+        Some(SettingValue::Text("glacier-brass".into()))
+    );
+}

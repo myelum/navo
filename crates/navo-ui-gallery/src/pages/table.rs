@@ -268,8 +268,8 @@ const MORE: [PageInfo; 170] = join(&MID, &clip_palette::ALL);
 const SETUP: [PageInfo; 193] = join(&MORE, &setup::ALL);
 
 /// Job cards for moves that kept files in place, at desktop width and in a 390 px column,
-/// followed by the terminal grid showcase and standalone Settings window pages.
-const KEPT: [PageInfo; 5] = [
+/// followed by the terminal grid showcase, standalone Settings window pages, and textured chrome showcase.
+const KEPT: [PageInfo; 6] = [
     info(Page::KeptJobs, "Kept files", "mr1d4-kept", false),
     info(
         Page::KeptJobs390,
@@ -290,6 +290,12 @@ const KEPT: [PageInfo; 5] = [
         "sw13-settings-1040",
         false,
     ),
+    info(
+        Page::ChromeTextures,
+        "Textures",
+        "tx9-chrome-textures",
+        true,
+    ),
 ];
 
-pub const PAGES: [PageInfo; 198] = join(&SETUP, &KEPT);
+pub const PAGES: [PageInfo; 199] = join(&SETUP, &KEPT);

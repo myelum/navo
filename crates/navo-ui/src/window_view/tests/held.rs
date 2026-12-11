@@ -256,7 +256,16 @@ pub(in crate::window_view) fn held_in(cx: &mut TestAppContext, tally: &'static T
 }
 
 pub(in crate::window_view) fn gpu_images(cx: &mut TestAppContext) -> MemoryUse {
-    held_in(cx, &GPU_IMAGES)
+    let mut used = held_in(cx, &GPU_IMAGES);
+    let tile = cx.read(crate::chrome_texture::stats);
+    assert!(
+        tile.live_tiles <= 1,
+        "chrome texture cache exceeded 1 live tile: {}",
+        tile.live_tiles
+    );
+    used.items = used.items.saturating_sub(tile.live_tiles as u64);
+    used.bytes = used.bytes.saturating_sub(tile.live_bytes as u64);
+    used
 }
 
 pub(in crate::window_view) fn assert_released(

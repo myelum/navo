@@ -16,6 +16,7 @@ pub enum Field {
     Theme,
     Density,
     ColorTheme,
+    ChromeTexture,
     LightTheme,
     DarkTheme,
     Font,
@@ -140,13 +141,23 @@ pub const THEMES: [Choice; 3] = [
     choice("Light", "light"),
     choice("Dark", "dark"),
 ];
-pub const COLOR_THEMES: [Choice; 6] = [
+pub const COLOR_THEMES: [Choice; 10] = [
     choice("settings-color-theme-open-sea", "open-sea"),
     choice("settings-color-theme-red-bill", "red-bill"),
     choice("settings-color-theme-black-cap", "black-cap"),
     choice("settings-color-theme-fine-mesh", "fine-mesh"),
     choice("settings-color-theme-grain", "grain"),
     choice("settings-color-theme-ink-and-amber", "ink-and-amber"),
+    choice("settings-color-theme-pelagic-tide", "pelagic-tide"),
+    choice("settings-color-theme-nordic-slate", "nordic-slate"),
+    choice("settings-color-theme-verdant-archive", "verdant-archive"),
+    choice("settings-color-theme-glacier-brass", "glacier-brass"),
+];
+/// Settings choices for `appearance.chrome-texture`, aligned with `ChromeTexture::ALL`.
+pub const CHROME_TEXTURES: [Choice; 3] = [
+    choice("settings-chrome-texture-off", "off"),
+    choice("settings-chrome-texture-subtle", "subtle"),
+    choice("settings-chrome-texture-rich", "rich"),
 ];
 pub const DENSITIES: [Choice; 3] = [
     choice("Compact", "compact"),
@@ -244,7 +255,7 @@ pub(super) const fn spec(
 pub(super) use Field as F;
 pub(super) use Section as S;
 
-pub const FIELDS: [FieldSpec; 110] = join([
+pub const FIELDS: [FieldSpec; 111] = join([
     &GENERAL,
     &SEARCH_ROWS,
     &GIT_FIELDS,

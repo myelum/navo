@@ -78,6 +78,7 @@ impl NavoWindow {
         self.close_settings_on_app_exit(cx);
         self.close_terminal_on_app_exit(cx);
         super::button_bar::raster_cache::clear_picker_cache(cx);
+        crate::chrome_texture::evict(cx);
         self.save_now(window, cx);
         true
     }
@@ -105,6 +106,7 @@ impl NavoWindow {
             return self.close(window, cx);
         }
         super::button_bar::raster_cache::clear_picker_cache(cx);
+        crate::chrome_texture::evict(cx);
         self.save_now(window, cx);
         !self.set_window_shown(window, false) && self.close(window, cx)
     }

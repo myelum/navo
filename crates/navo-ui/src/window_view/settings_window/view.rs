@@ -39,6 +39,14 @@ impl SettingsWindow {
             }));
         }
         watches.push(cx.observe_global::<tokens::Theme>(|_, cx| cx.notify()));
+        watches.push(cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() {
+                defer_theme_refresh(view.main, cx);
+            }
+        }));
+        watches.push(cx.observe_window_appearance(window, |view, _, cx| {
+            defer_theme_refresh(view.main, cx);
+        }));
         watches.push(cx.observe_window_bounds(window, |view, window, cx| {
             let shown = super::place::settings_shown(window, cx);
             defer_bounds(view.main, shown, cx);
@@ -59,6 +67,16 @@ impl SettingsWindow {
         self.snapshot = snapshot;
         cx.notify();
     }
+}
+
+/// Defers re-evaluating Navo's theme and accessibility overrides until this window's update lease ends.
+fn defer_theme_refresh(main: WindowHandle<NavoWindow>, cx: &mut App) {
+    cx.defer(move |cx| {
+        let _ = update_navo(&main, cx, |navo, window, cx| {
+            navo.apply_theme(window, cx);
+            cx.notify();
+        });
+    });
 }
 
 /// Defers forwarding Settings bounds updates to Navo until this window's update lease ends.

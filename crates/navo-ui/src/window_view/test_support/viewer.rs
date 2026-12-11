@@ -69,10 +69,20 @@ pub fn viewer_documents_held(cx: &mut TestAppContext) -> u64 {
     cx.read(|cx| read_tally(&VIEWER_DOCUMENTS, cx).items)
 }
 
-/// Returns the current number of uploaded GPU images tracked in the footprint tally.
+/// Returns the current number of uploaded non-chrome GPU images tracked in the footprint tally.
 #[must_use]
 pub fn gpu_images_held(cx: &mut TestAppContext) -> u64 {
-    cx.read(|cx| read_tally(&GPU_IMAGES, cx).items)
+    cx.read(|cx| {
+        let tile = crate::chrome_texture::stats(cx);
+        assert!(
+            tile.live_tiles <= 1,
+            "chrome texture cache exceeded 1 live tile: {}",
+            tile.live_tiles
+        );
+        read_tally(&GPU_IMAGES, cx)
+            .items
+            .saturating_sub(tile.live_tiles as u64)
+    })
 }
 
 /// Returns the items of the currently open viewer menu (such as the Alt+V View menu), if open.

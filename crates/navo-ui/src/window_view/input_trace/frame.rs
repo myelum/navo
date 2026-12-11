@@ -15,7 +15,7 @@ pub(in crate::window_view) fn frame(window: &Window, cx: &App) -> Option<impl In
         canvas(
             |_, _, _| (),
             move |_, (), _, cx| {
-                cx.defer(move |cx| state.finish(id, cx.background_executor().now() - started));
+                cx.defer(move |cx| state.finish(id, cx.background_executor().now() - started, cx));
             },
         )
         .absolute()

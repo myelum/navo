@@ -6,9 +6,9 @@ use navo_ui::prelude::*;
 use navo_ui::primitives::TextFieldState;
 use navo_ui::settings::{
     self, Change, DefaultShift, Field, Filter, Folds, GitPage, IndexProgress, Moved, SearchPage,
-    ServiceStatus, SettingsBody, Split, Values, VolumeProgress, find_field,
+    ServiceStatus, SettingsBody, Split, Value, Values, VolumeProgress, find_field,
 };
-use navo_ui::tokens::{Mode, Theme, ThemeChoice};
+use navo_ui::tokens::{ChromeTexture, Mode, Theme, ThemeChoice};
 use navo_ui::window_view::UpdateView;
 
 #[derive(Clone, Default)]
@@ -136,6 +136,13 @@ pub fn frame(t: &Theme, body: SettingsBody) -> AnyElement {
     root.into_any_element()
 }
 
+fn chrome_texture_pick(strength: ChromeTexture) -> usize {
+    ChromeTexture::ALL
+        .iter()
+        .position(|item| *item == strength)
+        .unwrap_or(0)
+}
+
 /// Builds a Settings window sample for `shown`, optionally constrained to `width` logical px.
 pub fn window(t: &Theme, width: Option<f32>, shown: &Shown) -> AnyElement {
     let theme = match t.mode {
@@ -144,6 +151,11 @@ pub fn window(t: &Theme, width: Option<f32>, shown: &Shown) -> AnyElement {
     };
     let values = Values::default()
         .with(&Change::theme(theme))
+        .with(&Change::color_theme(t.color_theme))
+        .with(&Change {
+            field: Field::ChromeTexture,
+            value: Value::Pick(chrome_texture_pick(t.chrome_texture.strength)),
+        })
         .with(&Change::text(Field::EditorPath, r"C:\Tools\code.exe"));
     let (values, git) = git_sample(values, shown.field);
     let fold = shown

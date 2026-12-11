@@ -5,6 +5,7 @@ fn appearance_defaults() {
     let a = Settings::default().appearance;
     assert_eq!(a.mode, ThemeMode::System);
     assert_eq!(a.color_theme, ColorTheme::OpenSea);
+    assert_eq!(a.chrome_texture, ChromeTexture::Subtle);
     assert_eq!(a.light_theme, "Navo Light");
     assert_eq!(a.dark_theme, "Navo Dark");
     assert_eq!(a.font, "Inter");

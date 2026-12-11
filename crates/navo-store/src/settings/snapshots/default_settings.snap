@@ -5,6 +5,7 @@ expression: to_toml(&Settings::default())
 [appearance]
 mode = "system"
 color-theme = "open-sea"
+chrome-texture = "subtle"
 light-theme = "Navo Light"
 dark-theme = "Navo Dark"
 font = "Inter"

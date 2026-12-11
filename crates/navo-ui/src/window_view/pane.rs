@@ -142,7 +142,7 @@ impl NavoWindow {
             path,
             status: (!status.is_empty()).then_some(status),
         };
-        let header = self.pane_header(pane, parts, cx);
+        let header = self.pane_header(pane, parts, window, cx);
         let body = Self::pane_keys(div().key_context(PANE), cx)
             .flex()
             .flex_col()

@@ -16,6 +16,7 @@ impl Render for NavoWindow {
         #[cfg(test)]
         super::tests::mouse_cost::note_render();
         let trace = input_trace::frame(window, cx);
+        self.sync_reduce_motion(window, cx);
         self.sync_workspaces(window, cx);
         self.sync_path_edit(window, cx);
         self.sync_git();

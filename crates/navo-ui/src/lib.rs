@@ -60,7 +60,7 @@ pub use sidewise_kit::title_bar::{BrandMark, HeaderSearch, NavoTitleBar, window_
 pub use sidewise_kit::{Assets, UiError, application, init};
 pub(crate) use sidewise_kit::{assets, dialog_focus, host_os};
 pub use sidewise_kit::{
-    confirm_dialog, context_menu, kit_probe, languages, prelude, title_bar, tokens,
+    chrome_texture, confirm_dialog, context_menu, kit_probe, languages, prelude, title_bar, tokens,
 };
 pub use sidewise_ui::{compare_diff, compare_keys, compare_list, compare_visible, list_actions};
 pub use window_view::viewer_sdk;

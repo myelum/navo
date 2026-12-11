@@ -31,7 +31,7 @@ pub(super) fn shown_row(row: usize, shows_shortcuts: bool) -> usize {
 /// The page body: the shortcut list under the hint rows, or the page's rows.
 pub(super) fn content(
     look: &Look,
-    section: Section,
+    (section, hero): (Section, Option<AnyElement>),
     shortcuts: Option<AnyElement>,
     scroll: Option<&ScrollHandle>,
     window: &Window,
@@ -40,7 +40,7 @@ pub(super) fn content(
     match shortcuts {
         Some(list) => with_shortcuts(look, list, cx),
         None => {
-            let rows = super::view::content(look, section, scroll, window, cx);
+            let rows = super::view::content(look, section, hero, scroll, window, cx);
             page(look, section, rows.into_any_element())
         }
     }

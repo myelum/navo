@@ -96,11 +96,44 @@ fn trace_line_round_trips_as_json() {
         key_to_frame_ms: 12.5,
         ui_busy_ms: 7.25,
         disk_calls: 2,
+        chrome_tile_generations: 1,
+        chrome_live_tiles: 1,
+        chrome_peak_live_tiles: 1,
+        chrome_live_bytes: 65_536,
     };
     let mut bytes = Vec::new();
     write_record(&mut bytes, &record).unwrap();
     assert_eq!(bytes.last(), Some(&b'\n'));
     assert_eq!(serde_json::from_slice::<Record>(&bytes).unwrap(), record);
+}
+
+#[test]
+fn trace_line_serializes_chrome_tile_telemetry_fields() {
+    let record = Record {
+        action: "key:tab".into(),
+        key_to_frame_ms: 4.5,
+        ui_busy_ms: 1.25,
+        disk_calls: 0,
+        chrome_tile_generations: 3,
+        chrome_live_tiles: 1,
+        chrome_peak_live_tiles: 1,
+        chrome_live_bytes: 65_536,
+    };
+    let mut bytes = Vec::new();
+    write_record(&mut bytes, &record).unwrap();
+    let json = String::from_utf8(bytes).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap();
+    assert_eq!(parsed["chrome_tile_generations"], 3);
+    assert_eq!(parsed["chrome_live_tiles"], 1);
+    assert_eq!(parsed["chrome_peak_live_tiles"], 1);
+    assert_eq!(parsed["chrome_live_bytes"], 65_536);
+
+    let legacy = r#"{"action":"old","key_to_frame_ms":1.0,"ui_busy_ms":0.5,"disk_calls":0}"#;
+    let decoded: Record = serde_json::from_str(legacy).unwrap();
+    assert_eq!(decoded.chrome_tile_generations, 0);
+    assert_eq!(decoded.chrome_live_tiles, 0);
+    assert_eq!(decoded.chrome_peak_live_tiles, 0);
+    assert_eq!(decoded.chrome_live_bytes, 0);
 }
 
 #[gpui_kit::test]

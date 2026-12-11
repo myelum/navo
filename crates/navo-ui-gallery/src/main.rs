@@ -46,6 +46,7 @@ mod shortcuts_sample;
 mod strip_page;
 mod structured_sample;
 mod terminal_page;
+mod texture_audit;
 mod tokens_page;
 mod tokens_sample;
 mod tray_page;
@@ -57,14 +58,17 @@ mod window_samples;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod texture_matrix_tests;
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gallery::Gallery;
 use navo_ui::prelude::*;
-use navo_ui::tokens::Mode;
+use navo_ui::tokens::{ChromeTexture, ColorTheme, Mode};
 
 #[allow(
     clippy::print_stderr,
@@ -83,6 +87,32 @@ fn window_options(cx: &App) -> WindowOptions {
     }
 }
 
+fn write_contrast_report(path: &Path) -> Result<(), String> {
+    let report = texture_audit::evaluate_matrix();
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("creating {}: {error}", parent.display()))?;
+    }
+    std::fs::write(path, report.to_json())
+        .map_err(|error| format!("writing {}: {error}", path.display()))?;
+    if !report.passed() {
+        return Err(format!(
+            "contrast matrix failed: light text {:.2}:1 ({}), dark text {:.2}:1 ({}), light ctrl {:.2}:1 ({}), dark ctrl {:.2}:1 ({})",
+            report.min_light_text,
+            report.worst_light_text,
+            report.min_dark_text,
+            report.worst_dark_text,
+            report.min_light_control,
+            report.worst_light_control,
+            report.min_dark_control,
+            report.worst_dark_control,
+        ));
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let options = match options::parse_args(std::env::args().skip(1)) {
         Ok(options) => options,
@@ -91,12 +121,30 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    let json_path = options.contrast_json.clone().or_else(|| {
+        options
+            .texture_matrix_dir
+            .as_ref()
+            .map(|dir| dir.join("contrast-minima.json"))
+    });
+    if let Some(path) = json_path {
+        if let Err(error) = write_contrast_report(&path) {
+            report(&error);
+            return ExitCode::FAILURE;
+        }
+        if options.screenshot_dir.is_none() && options.texture_matrix_dir.is_none() {
+            return ExitCode::SUCCESS;
+        }
+    }
+    let initial_palette = options.palette.unwrap_or(ColorTheme::OpenSea);
+    let initial_texture = options.texture.unwrap_or(ChromeTexture::Off);
     let failed = Arc::new(AtomicBool::new(false));
     let run_failed = failed.clone();
     navo_ui::application().run(move |cx| {
         if let Err(error) = navo_ui::init(Mode::Light, cx) {
             report(&error.to_string());
         }
+        texture_audit::apply_theme_combo(initial_palette, Mode::Light, initial_texture, cx);
         navo_ui::clip_palette::bind_keys(cx);
         navo_ui::kit_keys::bind_confirm_dialog(cx);
         navo_ui::prompt_dialog::bind_keys(cx);
@@ -108,13 +156,13 @@ fn main() -> ExitCode {
             cx.new(|cx| Gallery::new(Mode::Light, window, cx))
         });
         let pages = options.pages;
-        match (opened, options.screenshot_dir) {
-            (Err(error), _) => {
+        match (opened, options.screenshot_dir, options.texture_matrix_dir) {
+            (Err(error), _, _) => {
                 report(&format!("could not open the gallery window: {error:#}"));
                 run_failed.store(true, Ordering::SeqCst);
                 cx.quit();
             }
-            (Ok((window, gallery)), Some(dir)) => {
+            (Ok((window, gallery)), Some(dir), None) => {
                 let shot = screenshot::Shot {
                     window,
                     gallery,
@@ -123,7 +171,10 @@ fn main() -> ExitCode {
                 };
                 screenshot::capture(shot, run_failed, cx);
             }
-            (Ok(_), None) => {}
+            (Ok((_, gallery)), None, Some(dir)) => {
+                screenshot::capture_texture_matrix(gallery, dir, run_failed, cx);
+            }
+            (Ok(_), _, _) => {}
         }
     });
     if failed.load(Ordering::SeqCst) {

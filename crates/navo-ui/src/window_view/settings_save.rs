@@ -43,6 +43,7 @@ pub(super) struct Saver {
     pub(super) problem: Option<SharedString>,
     pub(super) font_notice: Option<crate::status_bar::StatusNotice>,
     pub(super) edit_layout: super::EditLayout,
+    pub(super) last_reduce_motion: bool,
     #[cfg(test)]
     pub(super) disk_applies: usize,
 }
@@ -61,6 +62,7 @@ impl Saver {
             problem: None,
             font_notice: None,
             edit_layout: super::no_layout_edits(),
+            last_reduce_motion: false,
             #[cfg(test)]
             disk_applies: 0,
         }
@@ -161,6 +163,7 @@ impl NavoWindow {
             (
                 values.theme(),
                 values.color_theme(),
+                values.chrome_texture(),
                 values.density(),
                 values.syntax_theme(),
             )

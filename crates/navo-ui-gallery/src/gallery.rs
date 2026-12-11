@@ -2,7 +2,7 @@ use navo_ui::Focusable;
 use navo_ui::fkey_bar::{FKeyBar, KeyLayer};
 use navo_ui::prelude::*;
 use navo_ui::primitives::{Button, ButtonVariant, IconButton, IconName, ListScroll, SplitterState};
-use navo_ui::tokens::{self, Mode, Theme};
+use navo_ui::tokens::{self, ChromeTexture, ColorTheme, Mode, Theme};
 use navo_ui::window_view::{
     ArchiveView, BodyKeys, FontView, ImageView, PagedView, PdfView, ViewerBody,
 };
@@ -27,7 +27,7 @@ use crate::menu_page::{MenuPage, Shows as MenuShows};
 use crate::mouse_page::MousePage;
 use crate::operate_page::OperatePage;
 pub use crate::pages::{PAGES, Page};
-use crate::pane_page::PanePage;
+use crate::pane_page::{ChromeTexturesPage, PanePage};
 use crate::recent_page::RecentPage;
 use crate::strip_page::StripPage;
 use crate::structured_sample::{
@@ -116,6 +116,7 @@ pub struct Gallery {
     git_menu: [Entity<GitMenuPage>; 2],
     clip_palettes: [Entity<ClipPalettePage>; crate::clip_palette_page::COUNT],
     terminal: Entity<TerminalPage>,
+    chrome_textures: Entity<ChromeTexturesPage>,
     tab: usize,
     clicks: usize,
     scroll: ListScroll,
@@ -183,6 +184,7 @@ impl Gallery {
             git_menu: crate::git_menu_page::pages(cx),
             clip_palettes: crate::clip_palette_page::pages(window, cx),
             terminal: cx.new(TerminalPage::new),
+            chrome_textures: cx.new(ChromeTexturesPage::new),
             tab: 1,
             clicks: 0,
             scroll: ListScroll::new(),
@@ -191,8 +193,21 @@ impl Gallery {
     }
 
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        let current = tokens::current(cx);
+        let (palette, strength) = (current.color_theme, current.chrome_texture.strength);
+        self.set_theme_combo(palette, mode, strength, cx);
+    }
+
+    /// Switches the active gallery theme to `(palette, mode, strength)` and notifies listeners.
+    pub fn set_theme_combo(
+        &mut self,
+        palette: ColorTheme,
+        mode: Mode,
+        strength: ChromeTexture,
+        cx: &mut Context<Self>,
+    ) {
         self.mode = mode;
-        tokens::apply(mode, cx);
+        crate::texture_audit::apply_theme_combo(palette, mode, strength, cx);
         if let Some(image) = &self.image {
             image.update(cx, |image, cx| image.show_info(mode == Mode::Dark, cx));
         }
@@ -339,6 +354,9 @@ impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = tokens::current(cx).clone();
         let root = root(&t);
+        if self.page == Page::ChromeTextures {
+            return root.child(self.chrome_textures.clone());
+        }
         if let Some(sheet) = settings_element(self.page, &self.settings_windows)
             .or_else(|| crate::window_samples::fold_element(self.page, &self.fold_windows))
         {

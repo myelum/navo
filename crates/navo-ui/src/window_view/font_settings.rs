@@ -11,7 +11,7 @@ const MIN_FONT_SIZE: i64 = 10;
 const MAX_FONT_SIZE: i64 = 20;
 
 impl NavoWindow {
-    pub(super) fn apply_theme(&mut self, window: &Window, cx: &mut App) {
+    pub(in crate::window_view) fn apply_theme(&mut self, window: &Window, cx: &mut App) {
         let mode = self.values.theme().resolve(mode_of(window.appearance()));
         let look = tokens::ThemeLook {
             density: self.values.density(),
@@ -26,7 +26,21 @@ impl NavoWindow {
         let ratio = theme.typography.body / base;
         scale_heights(&mut theme, ratio);
         theme.scale(ui_scale(&self.values));
-        let theme = tokens::with_system_palette(&theme, tokens::system_palette);
+        let palette_read = tokens::effective_system_palette(cx);
+        let mut theme = tokens::with_system_palette(&theme, || palette_read);
+        let reduce_motion = cx.reduce_motion();
+        self.saver.last_reduce_motion = reduce_motion;
+        let effective_reduce_motion =
+            reduce_motion || tokens::effective_animations_enabled(cx) != Some(true);
+        theme.chrome_texture = tokens::resolve_chrome_texture(
+            chrome_texture_of(self.values.chrome_texture()),
+            palette_read,
+            effective_reduce_motion,
+            tokens::effective_transparency_effects(cx),
+        );
+        if !theme.chrome_texture.is_active() {
+            crate::chrome_texture::evict(cx);
+        }
         let backdrop = if theme.is_contrast {
             gpui_kit::WindowBackgroundAppearance::Opaque
         } else {
@@ -35,7 +49,7 @@ impl NavoWindow {
         window.set_background_appearance(backdrop);
         let typography = theme.typography.clone();
         let radius = theme.radii.md;
-        *cx.global_mut::<tokens::Theme>() = theme.clone();
+        cx.set_global(theme.clone());
         KitTheme::update(cx, |kit| {
             kit.font_family = typography.ui_font;
             kit.font_size = typography.body;
@@ -43,6 +57,20 @@ impl NavoWindow {
             tokens::map_contrast_colors(&theme, &mut kit.colors);
         });
         super::button_bar::raster_cache::clear_picker_cache(cx);
+    }
+
+    pub(super) fn sync_reduce_motion(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if cx.reduce_motion() != self.saver.last_reduce_motion {
+            self.apply_theme(window, cx);
+        }
+    }
+}
+
+fn chrome_texture_of(stored: navo_store::ChromeTexture) -> tokens::ChromeTexture {
+    match stored {
+        navo_store::ChromeTexture::Off => tokens::ChromeTexture::Off,
+        navo_store::ChromeTexture::Subtle => tokens::ChromeTexture::Subtle,
+        navo_store::ChromeTexture::Rich => tokens::ChromeTexture::Rich,
     }
 }
 

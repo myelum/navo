@@ -28,6 +28,14 @@ struct Record {
     key_to_frame_ms: f64,
     ui_busy_ms: f64,
     disk_calls: u32,
+    #[serde(default)]
+    chrome_tile_generations: u64,
+    #[serde(default)]
+    chrome_live_tiles: usize,
+    #[serde(default)]
+    chrome_peak_live_tiles: usize,
+    #[serde(default)]
+    chrome_live_bytes: usize,
 }
 
 struct Input {
@@ -142,18 +150,18 @@ impl State {
                 .entry(id)
                 .or_default()
                 .push(input.clone());
-            window.on_next_frame(move |_, _| state.finish_unpainted(id, &input));
+            window.on_next_frame(move |_, cx| state.finish_unpainted(id, &input, cx));
         });
     }
 
-    fn finish(&self, id: WindowId, render: Duration) {
+    fn finish(&self, id: WindowId, render: Duration, cx: &App) {
         let inputs = self.frames.borrow_mut().remove(&id).unwrap_or_default();
         for input in inputs {
-            self.record(&input.borrow(), render);
+            self.record(&input.borrow(), render, cx);
         }
     }
 
-    fn finish_unpainted(&self, id: WindowId, input: &PendingInput) {
+    fn finish_unpainted(&self, id: WindowId, input: &PendingInput, cx: &App) {
         let mut frames = self.frames.borrow_mut();
         let Some(pending) = frames.get_mut(&id) else {
             return;
@@ -166,16 +174,21 @@ impl State {
         };
         let input = pending.remove(at);
         drop(frames);
-        self.record(&input.borrow(), Duration::ZERO);
+        self.record(&input.borrow(), Duration::ZERO, cx);
     }
 
-    fn record(&self, input: &Input, render: Duration) {
+    fn record(&self, input: &Input, render: Duration, cx: &App) {
         let Some(frame) = input.frame else { return };
+        let tiles = crate::chrome_texture::stats(cx);
         let record = Record {
             action: input.action.clone(),
             key_to_frame_ms: (frame - input.started).as_secs_f64() * 1000.,
             ui_busy_ms: (input.dispatch + render).as_secs_f64() * 1000.,
             disk_calls: input.disk_calls,
+            chrome_tile_generations: tiles.generations,
+            chrome_live_tiles: tiles.live_tiles,
+            chrome_peak_live_tiles: tiles.peak_live_tiles,
+            chrome_live_bytes: tiles.live_bytes,
         };
         if let Err(error) = self.sender.send(Some(record)) {
             tracing::error!(%error, "input trace record could not be queued");

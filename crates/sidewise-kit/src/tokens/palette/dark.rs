@@ -102,6 +102,74 @@ const INK_AND_AMBER: Tokens = Tokens {
     info: lch(77., 0.12, 225.),
 };
 
+const PELAGIC_TIDE: Tokens = Tokens {
+    bg: lch(18.05, 0.0232, 241.0),
+    surface: lch(21.88, 0.0299, 241.7),
+    raised: lch(26.70, 0.0369, 240.6),
+    border: lch(35.92, 0.0472, 234.2),
+    selected: lch(33.94, 0.0470, 232.2),
+    text: lch(96.16, 0.0075, 186.9),
+    muted: lch(73.69, 0.0349, 198.8),
+    border_strong: lch(59.33, 0.0627, 221.7),
+    accent: lch(77.38, 0.0996, 197.8),
+    accent_text: lch(77.38, 0.0996, 197.8),
+    danger: lch(74.5, 0.1417, 21.2),
+    success: lch(76.52, 0.1204, 158.5),
+    warning: lch(80.79, 0.1229, 81.7),
+    info: lch(77.0, 0.11, 208.0),
+};
+
+const NORDIC_SLATE: Tokens = Tokens {
+    bg: lch(18.89, 0.0145, 253.2),
+    surface: lch(22.75, 0.0187, 252.0),
+    raised: lch(27.33, 0.0242, 253.7),
+    border: lch(36.95, 0.0353, 251.9),
+    selected: lch(34.23, 0.0345, 250.5),
+    text: lch(96.15, 0.0076, 241.7),
+    muted: lch(73.39, 0.0284, 237.7),
+    border_strong: lch(59.32, 0.0462, 248.6),
+    accent: lch(78.40, 0.0808, 225.3),
+    accent_text: lch(78.40, 0.0808, 225.3),
+    danger: lch(74.8, 0.1354, 21.0),
+    success: lch(76.39, 0.1103, 159.9),
+    warning: lch(80.50, 0.1149, 80.2),
+    info: lch(77.0, 0.11, 230.0),
+};
+
+const VERDANT_ARCHIVE: Tokens = Tokens {
+    bg: lch(18.06, 0.0158, 165.4),
+    surface: lch(22.84, 0.0227, 165.8),
+    raised: lch(28.19, 0.0290, 166.1),
+    border: lch(38.11, 0.0426, 165.1),
+    selected: lch(35.20, 0.0412, 165.9),
+    text: lch(96.12, 0.0092, 150.7),
+    muted: lch(74.61, 0.0408, 158.0),
+    border_strong: lch(61.14, 0.0580, 165.1),
+    accent: lch(78.53, 0.1119, 158.3),
+    accent_text: lch(78.53, 0.1119, 158.3),
+    danger: lch(75.5, 0.1353, 25.9),
+    success: lch(78.53, 0.1119, 158.3),
+    warning: lch(81.37, 0.1166, 84.7),
+    info: lch(77.0, 0.11, 178.0),
+};
+
+const GLACIER_BRASS: Tokens = Tokens {
+    bg: lch(19.64, 0.0168, 268.8),
+    surface: lch(24.00, 0.0243, 267.0),
+    raised: lch(28.92, 0.0293, 265.2),
+    border: lch(38.32, 0.0363, 265.8),
+    selected: lch(35.95, 0.0336, 264.0),
+    text: lch(95.33, 0.0103, 81.8),
+    muted: lch(73.8, 0.0058, 297.7),
+    border_strong: lch(60.69, 0.0318, 268.2),
+    accent: lch(80.73, 0.0912, 80.2),
+    accent_text: lch(80.73, 0.0912, 80.2),
+    danger: lch(75.5, 0.1328, 20.8),
+    success: lch(76.33, 0.1085, 156.7),
+    warning: lch(81.97, 0.1108, 83.9),
+    info: lch(77.0, 0.11, 256.0),
+};
+
 pub(super) fn tokens(theme: ColorTheme) -> Tokens {
     match theme {
         ColorTheme::OpenSea => OPEN_SEA,
@@ -110,5 +178,9 @@ pub(super) fn tokens(theme: ColorTheme) -> Tokens {
         ColorTheme::FineMesh => FINE_MESH,
         ColorTheme::Grain => GRAIN,
         ColorTheme::InkAndAmber => INK_AND_AMBER,
+        ColorTheme::PelagicTide => PELAGIC_TIDE,
+        ColorTheme::NordicSlate => NORDIC_SLATE,
+        ColorTheme::VerdantArchive => VERDANT_ARCHIVE,
+        ColorTheme::GlacierBrass => GLACIER_BRASS,
     }
 }

@@ -124,7 +124,7 @@ impl FileList {
     /// Sets whether the listing is loaded without an error, and how many entries the folder holds before any
     /// filter, so zero rows draw the empty line and a filter on an empty folder says the folder is empty.
     #[must_use]
-    pub(crate) fn listing(mut self, (is_finished, listed): (bool, u64)) -> Self {
+    pub fn listing(mut self, (is_finished, listed): (bool, u64)) -> Self {
         (self.is_finished, self.listed) = (is_finished, listed);
         self
     }
@@ -136,7 +136,7 @@ impl FileList {
     }
 
     #[must_use]
-    pub(crate) fn find_results(mut self, running: Option<bool>) -> Self {
+    pub fn find_results(mut self, running: Option<bool>) -> Self {
         self.find_results = running;
         self
     }
@@ -403,8 +403,10 @@ impl RenderOnce for FileList {
                     handler(&FileListAction::Filter(FilterEdit::Clear), window, cx);
                 }) as empty_line::ClearHandler
             });
+        let is_filtered = ctx.props.filter.is_some() && listed > 0;
+        let is_empty_folder = !is_filtered && ctx.find_results.is_none();
         let note = (is_finished && ctx.props.rows.is_empty()).then(|| {
-            empty_line::empty_line(&t, ctx.props.filter.is_some() && listed > 0, on_clear)
+            empty_line::empty_line(&t, is_filtered, is_empty_folder, on_clear, window, cx)
         });
         press::release_on(keys::register(div().id(self.id), &ctx), &ctx)
             .test_support()

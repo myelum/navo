@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod assets;
+pub mod chrome_texture;
 pub mod confirm_dialog;
 pub mod context_menu;
 pub mod dialog_focus;

@@ -34,7 +34,7 @@ fn a_missing_file_is_written_whole_and_every_default_recorded() {
             .replace("\n\n[experimental]\n", "\n")
     );
     let recorded = db.settings_defaults().unwrap();
-    assert_eq!(recorded.len(), 109);
+    assert_eq!(recorded.len(), 110);
     assert_eq!(
         recorded.get("files.sort").map(String::as_str),
         Some("\"name\"")
