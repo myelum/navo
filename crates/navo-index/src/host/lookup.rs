@@ -175,28 +175,35 @@ impl BatchLookup {
 
     /// Maps every live child of `parent` by name hash; the first of equal hashes wins.
     fn map(&mut self, table: &NameTable, parent: u32) -> Result<HashMap<u64, u32>, Expired> {
-        let mut map = HashMap::with_capacity(table.direct_child_count(parent));
-        for (at, child) in table.children(parent).enumerate() {
-            if at % CHECK_EVERY == CHECK_EVERY - 1 {
-                self.check()?;
-            }
-            #[cfg(test)]
-            {
-                self.visits += 1;
-            }
-            if let Some(name) = table.name(child) {
-                map.entry(self.hash(name)).or_insert(child);
-            }
+        let cap = table.direct_child_count_checked(parent, CHECK_EVERY, || self.check())?;
+        let mut map = HashMap::with_capacity(cap);
+        let folds = self.folds;
+        #[cfg(test)]
+        let mut visits = 0usize;
+        let result = table.visit_children_checked(
+            parent,
+            CHECK_EVERY,
+            || self.check(),
+            |child| {
+                #[cfg(test)]
+                {
+                    visits += 1;
+                }
+                if let Some(name) = table.name(child) {
+                    map.entry(hash_of(&key_for(folds, name))).or_insert(child);
+                }
+            },
+        );
+        #[cfg(test)]
+        {
+            self.visits += visits;
         }
+        result?;
         Ok(map)
     }
 
     fn key(&self, name: &str) -> Key {
-        if self.folds {
-            Key::Folded(ProviderPath::from_text(name).windows_fold_key())
-        } else {
-            Key::Exact(name.to_owned())
-        }
+        key_for(self.folds, name)
     }
 
     fn hash(&self, name: &str) -> u64 {
@@ -211,6 +218,14 @@ impl BatchLookup {
             self.expired = clock() >= *deadline;
         }
         if self.expired { Err(Expired) } else { Ok(()) }
+    }
+}
+
+fn key_for(folds: bool, name: &str) -> Key {
+    if folds {
+        Key::Folded(ProviderPath::from_text(name).windows_fold_key())
+    } else {
+        Key::Exact(name.to_owned())
     }
 }
 
@@ -293,6 +308,37 @@ mod tests {
             lookup.visits,
             FILES + 1,
             "children read beyond one map per folder"
+        );
+    }
+
+    #[test]
+    fn sparse_folder_map_honors_deadline_by_scanned_slots() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::time::{Duration, Instant};
+
+        let fs = FakeFs::new();
+        let mut table = NameTable::new();
+        let root = table.push(NO_PARENT, "tree", Flags::FOLDER).unwrap();
+        let other = table.push(root, "other", Flags::FOLDER).unwrap();
+        for at in 0..2_000 {
+            table
+                .push(other, &format!("f-{at}.txt"), Flags::NONE)
+                .unwrap();
+        }
+        let target = table.push(root, "target", Flags::FOLDER).unwrap();
+        table.push(target, "lone.txt", Flags::NONE).unwrap();
+
+        let base = Instant::now();
+        let ticks = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&ticks);
+        let clock: Clock =
+            Arc::new(move || base + Duration::from_millis(counter.fetch_add(1, Ordering::SeqCst)));
+        let mut lookup = BatchLookup::until(&fs.location("tree"), &clock, Duration::from_millis(3));
+        assert_eq!(
+            lookup.entry(&table, &fs.location("tree/target/lone.txt")),
+            Err(Expired),
+            "deadline must fire based on scanned slots even when the folder has only one child"
         );
     }
 }

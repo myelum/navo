@@ -115,12 +115,20 @@ fn first_folded_slice(matcher: &AhoCorasick, text: &str) -> Option<Range<usize>>
         }
     }
     let found = matcher.find(&folded)?;
+    Some(folded_span(text, &starts, found))
+}
+
+fn folded_span(text: &str, starts: &[usize], found: aho_corasick::Match) -> Range<usize> {
     let start = starts[found.start()];
-    let mut end = starts.get(found.end()).copied().unwrap_or(text.len());
-    if end <= start {
-        end = char_end(text, start);
+    if found.is_empty() {
+        return start..start;
     }
-    Some(start..end)
+    let last_start = starts[found.end() - 1];
+    let end = match starts.get(found.end()).copied() {
+        Some(next) if next > last_start => next,
+        _ => char_end(text, last_start),
+    };
+    start..end
 }
 
 fn rewind_chars(slice: &str, count: usize) -> Option<usize> {
@@ -167,13 +175,7 @@ fn push_folded(matcher: &AhoCorasick, text: &str, out: &mut Vec<Range<usize>>) {
         }
     }
     for found in matcher.find_iter(&folded) {
-        // The folded byte at `end` belongs to the char after the match, so its start is the end.
-        let start = starts[found.start()];
-        let mut end = starts.get(found.end()).copied().unwrap_or(text.len());
-        if end <= start {
-            end = char_end(text, start);
-        }
-        out.push(start..end);
+        out.push(folded_span(text, &starts, found));
     }
 }
 

@@ -55,6 +55,11 @@ pub(super) fn replace(shared: &Shared, index: NtfsIndex) {
 /// Streams a due published snapshot under a shared read lock (so concurrent queries keep reading)
 /// using elapsed time and epoch seconds; returns write errors. Writes nothing when the cursor is
 /// `Skip` or not at or before the index's own cursor.
+///
+/// Single-writer invariant: only the volume worker thread ever acquires `shared.write()`, and all
+/// pipe request handlers (`answer`, `totals`, `memory`, `manual_rebuild`) take only shared read
+/// locks, so holding `shared.read()` during streaming snapshot saves never blocks or writer-starves
+/// concurrent readers.
 pub(super) fn save_snapshot(
     input: SaveInput<'_>,
     clock: &mut SaveClock,

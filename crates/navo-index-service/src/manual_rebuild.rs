@@ -1,7 +1,7 @@
 //! Handles manual `QueryTerm::RebuildV1` requests with per-volume cooldown and in-flight checks.
 
+use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
-use std::sync::{RwLock, RwLockWriteGuard, TryLockError};
 use std::time::{Duration, Instant};
 
 use navo_index::pipe::{RebuildReply, Reply};
@@ -10,8 +10,6 @@ use super::answer::{ANSWER_BUDGET, READ_WAIT, SharedVolume, UPDATING, read_befor
 
 /// Minimum time between accepted manual rebuild requests per volume.
 pub(super) const MANUAL_REBUILD_COOLDOWN: Duration = Duration::from_secs(60);
-
-const WRITE_POLL: Duration = Duration::from_millis(1);
 
 /// Answers a `QueryTerm::RebuildV1` request using the default cooldown.
 pub(super) fn answer(volumes: &[SharedVolume], now: Instant) -> Reply {
@@ -50,7 +48,11 @@ pub(super) fn request_at(
         if state.manual_rebuild_requested.load(Ordering::Acquire) {
             already_queued = true;
         }
-        if let Some(last) = state.last_manual_rebuild {
+        if let Some(last) = *state
+            .last_manual_rebuild
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
             let elapsed = now.saturating_duration_since(last);
             if elapsed < cooldown {
                 let remaining = cooldown.saturating_sub(elapsed).as_secs().max(1);
@@ -81,31 +83,24 @@ pub(super) fn request_at(
     let mut scheduled = false;
     for volume in volumes {
         let deadline = (Instant::now() + READ_WAIT).min(overall);
-        if let Some(mut state) = write_before(&volume.shared, deadline) {
+        if let Some(state) = read_before(&volume.shared, deadline) {
             state
                 .manual_rebuild_requested
                 .store(true, Ordering::Release);
-            state.last_manual_rebuild = Some(now);
-            state.rebuild_due_at = None;
+            *state
+                .last_manual_rebuild
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(now);
+            *state
+                .rebuild_due_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
             scheduled = true;
         }
     }
     RebuildReply {
         accepted: scheduled,
         retry_after_s: 0,
-    }
-}
-
-fn write_before<T>(lock: &RwLock<T>, deadline: Instant) -> Option<RwLockWriteGuard<'_, T>> {
-    loop {
-        match lock.try_write() {
-            Ok(guard) => return Some(guard),
-            Err(TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                std::thread::sleep(WRITE_POLL);
-            }
-            Err(TryLockError::WouldBlock) => return None,
-        }
     }
 }
 
@@ -199,10 +194,32 @@ mod tests {
     fn manual_rebuild_clears_deferred_rebuild_wait() {
         let volume = ready_volume();
         let now = Instant::now();
-        volume.shared.write().unwrap().rebuild_due_at = Some(now + Duration::from_secs(300));
+        *volume.shared.read().unwrap().rebuild_due_at.lock().unwrap() =
+            Some(now + Duration::from_secs(300));
         let reply = request_at(std::slice::from_ref(&volume), now, MANUAL_REBUILD_COOLDOWN);
         assert!(reply.accepted);
-        assert_eq!(volume.shared.read().unwrap().rebuild_due_at, None);
+        assert_eq!(
+            *volume.shared.read().unwrap().rebuild_due_at.lock().unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn manual_rebuild_succeeds_while_snapshot_read_lock_is_held() {
+        let volume = ready_volume();
+        let _saving = volume.shared.read().unwrap();
+        let reply = request_at(
+            std::slice::from_ref(&volume),
+            Instant::now(),
+            MANUAL_REBUILD_COOLDOWN,
+        );
+        assert_eq!(
+            reply,
+            RebuildReply {
+                accepted: true,
+                retry_after_s: 0,
+            }
+        );
     }
 
     #[test]

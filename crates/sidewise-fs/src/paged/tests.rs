@@ -499,3 +499,38 @@ fn idle_paged_file_holds_zero_open_handles_and_detects_atomic_replace() {
         "post-replace probe and read must leave zero open handles"
     );
 }
+
+#[test]
+fn multi_page_read_reuses_one_ephemeral_handle_and_closes_it() {
+    let (_dir, path) = file_with(4 * PAGE);
+    let file = PagedFile::open(&path).expect("open paged file");
+    let got = read(&file, 0, 4 * PAGE_SIZE);
+    assert_eq!(got, expected(0, 4 * PAGE));
+    assert_eq!(file.disk_reads(), 4);
+    assert_eq!(
+        file.path_opens(),
+        1,
+        "a single multi-page read_at must open the file once instead of once per 64 KiB page"
+    );
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0);
+}
+
+#[test]
+fn cross_page_read_after_atomic_replace_never_splices_old_and_new_generations() {
+    let (dir, path) = file_with(2 * PAGE);
+    let file = PagedFile::open(&path).expect("open paged file");
+    // Prime page 0 into the cache while leaving page 1 uncached.
+    assert_eq!(read(&file, 0, 64), expected(0, 64));
+    assert_eq!(file.cached_pages(), 1);
+
+    let v2 = vec![0x5Au8; 2 * PAGE_SIZE];
+    replace_by_rename(&dir, &path, &v2);
+
+    // A read spanning cached page 0 and uncached page 1 must retry cleanly against V2.
+    let got = read(&file, PAGE - 32, 64);
+    assert_eq!(got, vec![0x5Au8; 64]);
+    assert!(file.take_rewritten());
+    #[cfg(target_os = "linux")]
+    assert_eq!(open_fds_for(&path), 0);
+}

@@ -51,7 +51,8 @@ pub(super) struct State {
     pub(super) builds: VolumeBuilds,
     pub(super) follow: FollowStats,
     /// Deadline of a deferred full rebuild, if one is waiting for the rebuild window.
-    pub(super) rebuild_due_at: Option<Instant>,
+    /// Behind `Mutex` so `QueryTerm::RebuildV1` clears it under a shared `State` read lock.
+    pub(super) rebuild_due_at: Mutex<Option<Instant>>,
     /// A successful journal batch skipped a cycle that still needs verification.
     pub(super) replay_inexact: bool,
     /// Latest 48-bit MFT record cursor written by the worker during a full build.
@@ -61,7 +62,7 @@ pub(super) struct State {
     /// Set by `QueryTerm::RebuildV1` and consumed by the volume worker on its next tick.
     pub(super) manual_rebuild_requested: AtomicBool,
     /// When the last manual rebuild request was accepted, used for cooldown rate limiting.
-    pub(super) last_manual_rebuild: Option<Instant>,
+    pub(super) last_manual_rebuild: Mutex<Option<Instant>>,
 }
 
 pub(super) type Shared = Arc<RwLock<State>>;
@@ -188,9 +189,11 @@ fn search(
 
 /// Builds the `StatusV2` per-volume detail from the live `State` and clamped `VolumeStatus`.
 fn volume_detail(state: &State, status: &VolumeStatus, now: Instant) -> VolumeDetail {
-    let rebuild_in_s = state
+    let rebuild_in_s = (*state
         .rebuild_due_at
-        .map(|due| u32::try_from(due.saturating_duration_since(now).as_secs()).unwrap_or(u32::MAX));
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner))
+    .map(|due| u32::try_from(due.saturating_duration_since(now).as_secs()).unwrap_or(u32::MAX));
     let volume_state = if status.has_blocking_error() {
         VolumeState::Stale
     } else if rebuild_in_s.is_some() {
@@ -465,7 +468,7 @@ mod tests {
                 errors: vec!["updating volume index: access denied".into()],
                 ..VolumeStatus::default()
             },
-            rebuild_due_at: Some(Instant::now() + Duration::from_secs(300)),
+            rebuild_due_at: Mutex::new(Some(Instant::now() + Duration::from_secs(300))),
             follow: FollowStats {
                 lag_bytes: 2 * 1024 * 1024,
                 ..FollowStats::default()
@@ -480,7 +483,7 @@ mod tests {
                 errors: vec![format!("{}4", pipe::SIZES_UNKNOWN_PREFIX)],
                 ..VolumeStatus::default()
             },
-            rebuild_due_at: Some(Instant::now() + Duration::from_secs(360)),
+            rebuild_due_at: Mutex::new(Some(Instant::now() + Duration::from_secs(360))),
             builds: VolumeBuilds {
                 full_builds: 2,
                 ..VolumeBuilds::default()

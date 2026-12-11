@@ -37,6 +37,7 @@ jobs:
         with:
           tool: cargo-nextest@0.9.148,cargo-llvm-cov@0.9.1,cargo-deny@0.20.2,cargo-audit@0.22.2,typos@1.51.1,taplo@0.10.0
       - run: cargo xtask gate --coverage
+      - run: cargo check --manifest-path fuzz/Cargo.toml --bins --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

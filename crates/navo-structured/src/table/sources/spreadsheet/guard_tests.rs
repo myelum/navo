@@ -397,3 +397,73 @@ fn single_pass_xlsx_and_ods_support_repeated_paging_and_budget_resets() {
         assert_eq!(page.rows, vec![vec!["Val1"]]);
     }
 }
+
+fn write_ods(dir: &Path, name: &str, content_xml: &str) -> PathBuf {
+    let bytes = write_zip_bytes(&[
+        (
+            "mimetype",
+            b"application/vnd.oasis.opendocument.spreadsheet",
+            CompressionMethod::Stored,
+        ),
+        (
+            "content.xml",
+            content_xml.as_bytes(),
+            CompressionMethod::Deflated,
+        ),
+    ]);
+    write_file(dir, name, &bytes)
+}
+
+#[test]
+fn ods_guard_rejects_value_and_formula_repeat_bombs_without_value_type() {
+    let dir = TempDir::new().unwrap();
+    let payload = "A".repeat(4_096);
+    let string_attr_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row table:number-rows-repeated="6000">
+      <table:table-cell table:number-columns-repeated="16384" office:string-value="{payload}"/>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#
+    );
+    let err =
+        SpreadsheetTableSource::open(write_ods(dir.path(), "attr_bomb.ods", &string_attr_xml))
+            .err()
+            .expect("expected TooLarge for string-value repeat bomb");
+    assert!(matches!(err, SourceError::TooLarge { .. }), "{err:?}");
+
+    let formula_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row table:number-rows-repeated="1000">
+      <table:table-cell table:number-columns-repeated="4096" table:formula="=1+1"/>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#;
+    let err = SpreadsheetTableSource::open(write_ods(dir.path(), "formula_bomb.ods", formula_xml))
+        .err()
+        .expect("expected TooLarge for formula repeat bomb");
+    assert!(matches!(err, SourceError::TooLarge { .. }), "{err:?}");
+}
+
+#[test]
+fn ods_guard_rejects_wide_16384_col_string_cloning_bomb() {
+    let dir = TempDir::new().unwrap();
+    let payload = "X".repeat(16_384);
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+  <office:body><office:spreadsheet><table:table table:name="S">
+    <table:table-row table:number-rows-repeated="488">
+      <table:table-cell table:number-columns-repeated="16384" office:value-type="string"><text:p>{payload}</text:p></table:table-cell>
+    </table:table-row>
+  </table:table></office:spreadsheet></office:body>
+</office:document-content>"#
+    );
+    let err = SpreadsheetTableSource::open(write_ods(dir.path(), "wide_string_bomb.ods", &xml))
+        .err()
+        .expect("expected TooLarge for wide string cloning bomb");
+    assert!(matches!(err, SourceError::TooLarge { .. }), "{err:?}");
+}

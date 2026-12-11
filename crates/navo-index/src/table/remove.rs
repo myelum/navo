@@ -91,13 +91,17 @@ impl NameTable {
         let Some((lo, hi)) = parent_range(deleted_parents) else {
             return matches;
         };
-        let span = (hi - lo) as usize + 1;
+        let width = hi - lo;
+        let span = width as usize + 1;
+        // Avoid allocating a multi-MiB bitmap when a few deleted folders span distant slot IDs.
+        if span > 65_536 && span > deleted_parents.len().saturating_mul(64) {
+            return self.find_descendant_files_sorted(deleted_parents, lo, hi);
+        }
         let mut bits = vec![0u64; span.div_ceil(64)];
         for &parent in deleted_parents {
             let offset = (parent - lo) as usize;
             bits[offset >> 6] |= 1u64 << (offset & 63);
         }
-        let width = hi - lo;
         for (slot, (&parent, &flag)) in self.parents.iter().zip(&self.flags).enumerate() {
             let offset = parent.wrapping_sub(lo);
             if offset <= width
@@ -108,6 +112,23 @@ impl NameTable {
             }
         }
         matches
+    }
+
+    fn find_descendant_files_sorted(&self, deleted_parents: &[u32], lo: u32, hi: u32) -> Vec<u32> {
+        let mut sorted = deleted_parents.to_vec();
+        sorted.sort_unstable();
+        self.parents
+            .iter()
+            .zip(&self.flags)
+            .enumerate()
+            .filter(|&(_, (&parent, &flag))| {
+                parent >= lo
+                    && parent <= hi
+                    && flag & Flags::DELETED == 0
+                    && sorted.binary_search(&parent).is_ok()
+            })
+            .map(|(slot, _)| slot as u32)
+            .collect()
     }
 }
 
@@ -120,4 +141,32 @@ fn parent_range(parents: &[u32]) -> Option<(u32, u32)> {
         hi = hi.max(id);
     }
     Some((lo, hi))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::NO_PARENT;
+
+    #[test]
+    fn sparse_distant_deleted_parents_remove_descendant_files_without_huge_bitmap() {
+        let mut table = NameTable::new();
+        let root = table.push(NO_PARENT, "C:", Flags::FOLDER).unwrap();
+        let top = table.push(root, "top", Flags::FOLDER).unwrap();
+        let f1 = table.push(top, "first.txt", Flags::NONE).unwrap();
+        let filler = table.push(root, "filler", Flags::FOLDER).unwrap();
+        for at in 0..70_000 {
+            table.push(filler, &format!("x{at}"), Flags::NONE).unwrap();
+        }
+        let deep = table.push(top, "deep", Flags::FOLDER).unwrap();
+        let f2 = table.push(deep, "second.txt", Flags::NONE).unwrap();
+
+        let removed = table.remove(top);
+        assert_eq!(removed, 4);
+        assert!(!table.is_live(top));
+        assert!(!table.is_live(deep));
+        assert!(!table.is_live(f1));
+        assert!(!table.is_live(f2));
+        assert!(table.is_live(filler));
+    }
 }

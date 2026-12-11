@@ -1,11 +1,18 @@
 use std::cell::RefCell;
-use std::fs::{self, File};
+#[cfg(not(windows))]
+use std::fs;
+use std::fs::File;
 use std::io::{Read, Write};
+#[cfg(not(windows))]
 use std::path::Path;
+#[cfg(not(windows))]
+use std::time::SystemTime;
 
 use navo_core::{FsError, FsErrorKind, Location};
 
-use super::{copied_source, error, identity, io_error, os_path};
+#[cfg(not(windows))]
+use super::{copied_source, identity, os_path};
+use super::{error, io_error};
 const CHUNK: usize = 1 << 20;
 
 thread_local! {
@@ -56,6 +63,7 @@ pub(super) fn pump<R: Read + ?Sized>(
 
 /// Streams `input` into `output` using the 1 MiB thread-local buffer while computing the BLAKE3
 /// digest of the copied bytes in-flight.
+#[cfg(not(windows))]
 pub(super) fn pump_hashed<R: Read + ?Sized>(
     input: &mut R,
     output: &mut File,
@@ -66,21 +74,80 @@ pub(super) fn pump_hashed<R: Read + ?Sized>(
     Ok((total, *hasher.finalize().as_bytes()))
 }
 
+#[cfg(not(windows))]
+#[derive(PartialEq, Eq)]
+struct SourceSnapshot {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    unix: (u64, u64, i64, i64),
+}
+
+#[cfg(not(windows))]
+impl SourceSnapshot {
+    fn from_meta(metadata: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        let unix = {
+            use std::os::unix::fs::MetadataExt;
+            (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            )
+        };
+        Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            unix,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn source_unchanged(
+    input: &File,
+    source_path: &Path,
+    before: &SourceSnapshot,
+    read: crate::CopiedSource,
+    total: u64,
+) -> bool {
+    if total != before.len || before.modified.is_none() || !read.proves() {
+        return false;
+    }
+    let Ok(after_meta) = input.metadata() else {
+        return false;
+    };
+    if SourceSnapshot::from_meta(&after_meta) != *before {
+        return false;
+    }
+    if copied_source(input, &after_meta).ok() != Some(read) {
+        return false;
+    }
+    fs::symlink_metadata(source_path)
+        .is_ok_and(|path_meta| SourceSnapshot::from_meta(&path_meta) == *before)
+}
+
 /// Copies `request.source` into the new file `request.target` in a single sequential read,
 /// computing the source BLAKE3 digest in-flight and capturing `CopiedSource` from that same open
-/// source handle.
+/// source handle. Returns `digest: None` if the source changed during the copy so verification
+/// falls back to re-hashing the source on disk.
+#[cfg(not(windows))]
 pub(super) fn copy_stream_hashed(
     request: crate::MoveCopy<'_>,
     mut control: crate::CopyControl<'_>,
-) -> Result<(u64, crate::CopiedSource, [u8; 32]), FsError> {
+) -> Result<(u64, crate::CopiedSource, Option<[u8; 32]>), FsError> {
     if control.cancel.is_cancelled() {
         return Err(error(FsErrorKind::Cancelled, request.target));
     }
-    let mut input = File::open(os_path(request.source)?)
-        .map_err(|failure| io_error(&failure, request.source))?;
+    let source_path = os_path(request.source)?;
+    let mut input =
+        File::open(&source_path).map_err(|failure| io_error(&failure, request.source))?;
     let metadata = input
         .metadata()
         .map_err(|failure| io_error(&failure, request.source))?;
+    let before = SourceSnapshot::from_meta(&metadata);
     let read =
         copied_source(&input, &metadata).map_err(|failure| io_error(&failure, request.source))?;
     let target_path = os_path(request.target)?;
@@ -98,11 +165,13 @@ pub(super) fn copy_stream_hashed(
     }
     let (total, hash) = pump_hashed(&mut input, &mut output, &mut control)
         .map_err(|failure| failure.located(request.source, request.target))?;
+    let digest = source_unchanged(&input, &source_path, &before, read, total).then_some(hash);
     finish_copied_output(output, &target_path, &metadata, strict_stamp)
         .map_err(|failure| io_error(&failure, request.target))?;
-    Ok((total, read, hash))
+    Ok((total, read, digest))
 }
 
+#[cfg(not(windows))]
 fn finish_copied_output(
     output: File,
     target_path: &Path,

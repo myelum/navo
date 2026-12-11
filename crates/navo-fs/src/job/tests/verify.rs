@@ -221,9 +221,11 @@ fn a_verified_copy_of_a_read_only_file_ends_done_and_stays_read_only() {
 struct CountingLocalFs {
     inner: LocalFs,
     source_path: String,
+    source_os_path: std::path::PathBuf,
     source_hash_calls: std::sync::atomic::AtomicUsize,
     target_uncached_calls: std::sync::atomic::AtomicUsize,
     corrupt_target_on_verify: std::sync::atomic::AtomicBool,
+    mutate_source_on_progress: std::sync::atomic::AtomicBool,
 }
 
 impl CountingLocalFs {
@@ -234,9 +236,28 @@ impl CountingLocalFs {
                 .path()
                 .to_text()
                 .to_owned(),
+            source_os_path: source.to_path_buf(),
             source_hash_calls: std::sync::atomic::AtomicUsize::new(0),
             target_uncached_calls: std::sync::atomic::AtomicUsize::new(0),
             corrupt_target_on_verify: std::sync::atomic::AtomicBool::new(false),
+            mutate_source_on_progress: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn maybe_mutate_source_in_place(&self, written: u64) {
+        use std::io::{Seek, SeekFrom, Write};
+        if written > 0
+            && self
+                .mutate_source_on_progress
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&self.source_os_path)
+                .expect("open source for in-place edit");
+            file.seek(SeekFrom::Start(0)).expect("seek source");
+            file.write_all(b"TORN_IN_PLACE!").expect("write torn bytes");
+            file.sync_all().expect("sync torn source");
         }
     }
 
@@ -290,7 +311,11 @@ impl ProviderOps for CountingLocalFs {
         progress: &mut dyn FnMut(u64),
         cancel: &CancelToken,
     ) -> Result<u64, FsError> {
-        self.inner.copy_file(source, target, progress, cancel)
+        let mut hook = |written: u64| {
+            self.maybe_mutate_source_in_place(written);
+            progress(written);
+        };
+        self.inner.copy_file(source, target, &mut hook, cancel)
     }
 
     fn copy_file_owned(
@@ -314,7 +339,17 @@ impl ProviderOps for CountingLocalFs {
         request: crate::MoveCopy<'_>,
         control: crate::CopyControl<'_>,
     ) -> Result<crate::VerifiedCopy, FsError> {
-        self.inner.copy_file_verified(request, control)
+        let mut hook = |written: u64| {
+            self.maybe_mutate_source_in_place(written);
+            (control.progress)(written);
+        };
+        self.inner.copy_file_verified(
+            request,
+            crate::CopyControl {
+                progress: &mut hook,
+                cancel: control.cancel,
+            },
+        )
     }
 
     fn copy_moved_file_verified(
@@ -445,8 +480,8 @@ fn verified_local_copy_streams_source_digest_without_rereading_source() {
     assert_eq!((count.verified(), count.unverified()), (1, 0));
     assert_eq!(
         spy.source_hashes(),
-        0,
-        "verified local copy must compute SourceDigest::Streamed in-flight without calling content_hash on source"
+        usize::from(cfg!(windows)),
+        "Unix verified local copy streams SourceDigest without re-reading source; Windows preserves CopyFile2"
     );
     assert_eq!(spy.target_uncached_hashes(), 1);
 }
@@ -467,7 +502,7 @@ fn verified_local_copy_detects_destination_corruption_without_rereading_source()
     let outcome = run_verified(&mut Harness::default(), &spy, (&plan, 0), Some(&count));
     assert_eq!(failure(&outcome), Some((0, FsErrorKind::VerifyFailed)));
     assert!(!target.exists(), "corrupted target must not be placed");
-    assert_eq!(spy.source_hashes(), 0);
+    assert_eq!(spy.source_hashes(), usize::from(cfg!(windows)));
     assert_eq!(spy.target_uncached_hashes(), 1);
     assert_eq!((count.verified(), count.unverified()), (0, 0));
 }
@@ -518,7 +553,7 @@ fn verified_local_move_streams_source_digest_and_keeps_source_on_corruption() {
     assert_eq!(failure(&failed), Some((0, FsErrorKind::VerifyFailed)));
     assert_eq!(std::fs::read(&source).expect("source preserved"), bytes);
     assert!(!target.exists());
-    assert_eq!(corrupt_spy.source_hashes(), 0);
+    assert_eq!(corrupt_spy.source_hashes(), usize::from(cfg!(windows)));
 
     // Clean move succeeds, removes source, and computes source digest in-flight.
     let ok_spy = CountingLocalFs::new(&source);
@@ -533,7 +568,7 @@ fn verified_local_move_streams_source_digest_and_keeps_source_on_corruption() {
     assert_eq!(std::fs::read(&target).expect("moved target"), bytes);
     assert!(!source.exists(), "unchanged move source must be removed");
     assert_eq!((ok_count.verified(), ok_count.unverified()), (1, 0));
-    assert_eq!(ok_spy.source_hashes(), 0);
+    assert_eq!(ok_spy.source_hashes(), usize::from(cfg!(windows)));
     assert_eq!(ok_spy.target_uncached_hashes(), 1);
 }
 
@@ -560,7 +595,35 @@ fn verified_local_strict_copy_and_empty_file_avoid_source_reread() {
         assert_eq!(outcome, JobOutcome::Done);
         assert_eq!(std::fs::read(&target).expect("read target"), payload);
         assert_eq!((count.verified(), count.unverified()), (1, 0));
-        assert_eq!(spy.source_hashes(), 0);
+        assert_eq!(spy.source_hashes(), usize::from(cfg!(windows)));
         assert_eq!(spy.target_uncached_hashes(), 1);
     }
+}
+
+#[test]
+fn verified_local_copy_catches_in_place_same_size_source_edit() {
+    let exe = std::env::current_exe().expect("current_exe");
+    let dir = tempfile::tempdir_in(exe.parent().expect("exe parent")).expect("tempdir");
+    let bytes = vec![b'A'; 2 * 1024 * 1024 + 4096];
+    let (source, target) = (
+        dir.path().join("torn_src.bin"),
+        dir.path().join("torn_dst.bin"),
+    );
+    std::fs::write(&source, &bytes).expect("write source");
+    let plan = local_plan(&source, &target, bytes.len() as u64);
+    let spy = CountingLocalFs::new(&source);
+    spy.mutate_source_on_progress
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let count = VerifyCount::default();
+
+    let outcome = run_verified(&mut Harness::default(), &spy, (&plan, 0), Some(&count));
+    assert!(
+        !spy.mutate_source_on_progress
+            .load(std::sync::atomic::Ordering::SeqCst),
+        "progress hook must have mutated source mid-copy"
+    );
+    assert_eq!(failure(&outcome), Some((0, FsErrorKind::VerifyFailed)));
+    assert!(!target.exists(), "torn copy must never be placed");
+    assert_eq!(spy.source_hashes(), 1);
+    assert_eq!(count.verified(), 0);
 }

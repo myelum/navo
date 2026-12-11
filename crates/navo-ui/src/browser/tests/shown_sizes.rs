@@ -294,3 +294,49 @@ fn volume_kind_is_cached_across_navigations_without_violating_non_local_policy()
         );
     }
 }
+
+#[test]
+fn unknown_volume_kind_is_not_cached_and_expired_entries_reprobe() {
+    let fs = FakeFs::new();
+    fs.add_file("first/sub/one.bin", 7);
+    fs.add_file("second/sub/one.bin", 7);
+    let fs = Arc::new(fs);
+    let step = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&step);
+    let mut browser = shown_at(&fs, "first", VolumeKind::Unknown, true);
+    browser.set_volume_kinds(Arc::new(move |_| {
+        match seen.fetch_add(1, Ordering::SeqCst) {
+            0 => VolumeKind::Unknown,
+            1 => VolumeKind::Ssd,
+            _ => VolumeKind::Network,
+        }
+    }));
+    browser.start();
+    settle(&mut browser);
+    assert_eq!(sizes(&browser), [0], "transient Unknown must not measure");
+
+    // Transient Unknown must not stay cached: navigating immediately re-probes and picks up Ssd.
+    assert!(
+        browser
+            .command(&Command::PaneNavigate {
+                location: fs.location("second"),
+            })
+            .is_ok()
+    );
+    settle(&mut browser);
+    assert_eq!(sizes(&browser), [7]);
+    assert_eq!(step.load(Ordering::SeqCst), 2);
+
+    // After TTL expiry, navigating back re-probes and stops walking a now-Network volume.
+    browser.expire_cached_volume_kinds();
+    assert!(
+        browser
+            .command(&Command::PaneNavigate {
+                location: fs.location("first"),
+            })
+            .is_ok()
+    );
+    settle(&mut browser);
+    assert_eq!(sizes(&browser), [0]);
+    assert_eq!(step.load(Ordering::SeqCst), 3);
+}

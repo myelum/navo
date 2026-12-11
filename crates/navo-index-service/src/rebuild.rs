@@ -323,7 +323,10 @@ impl Rebuilds {
             {
                 let mut state = shared.write().unwrap_or_else(PoisonError::into_inner);
                 state.builds.deferred_rebuilds += 1;
-                state.rebuild_due_at = Some(Instant::now() + wait_duration);
+                *state
+                    .rebuild_due_at
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(Instant::now() + wait_duration);
             }
             let wait = wait_duration.as_secs();
             let class = cause
@@ -375,7 +378,10 @@ impl Rebuilds {
             let mut state = shared.write().unwrap_or_else(PoisonError::into_inner);
             state.builds.full_builds += 1;
             state.builds.last_reason = Some(cause.reason);
-            state.rebuild_due_at = None;
+            *state
+                .rebuild_due_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
         }
         self.log
             .line(format_args!("full build start {}: {cause}", self.letter));

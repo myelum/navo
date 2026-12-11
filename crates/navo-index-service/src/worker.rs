@@ -237,7 +237,10 @@ impl Worker {
         self.clock.built(self.started.elapsed());
         let mut state = self.shared.write().unwrap_or_else(PoisonError::into_inner);
         state.follow.last_full_build = Some(Instant::now());
-        state.rebuild_due_at = None;
+        *state
+            .rebuild_due_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Attempts a regular full build and records its retry delay on error.

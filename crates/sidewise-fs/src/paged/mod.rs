@@ -326,36 +326,53 @@ impl PagedFile {
         Some(count)
     }
 
-    fn copy_from_page(&self, offset: u64, buf: &mut [u8]) -> Result<usize, String> {
+    fn copy_from_page(
+        &self,
+        offset: u64,
+        buf: &mut [u8],
+        opened: &mut Option<(File, bool)>,
+    ) -> Result<(usize, bool), String> {
         if self.past_end(offset) {
-            return Ok(0);
+            return Ok((0, false));
         }
         let number = offset / PAGE;
         let within = usize::try_from(offset % PAGE).unwrap_or(0);
         if let Some(count) = self.copy_cached(number, within, buf) {
-            return Ok(count);
+            return Ok((count, false));
         }
-        let file = self.open_ephemeral()?;
-        let stat = self.stat_file(&file);
-        #[cfg(test)]
-        self.stat_hook.run();
+        let mut fresh_stat = None;
+        if opened.is_none() {
+            let file = self.open_ephemeral()?;
+            let stat = self.stat_file(&file);
+            #[cfg(test)]
+            self.stat_hook.run();
+            fresh_stat = Some(stat);
+            *opened = Some((file, false));
+        }
+        let Some((file, stale)) = opened.as_mut() else {
+            return Ok((0, false));
+        };
         let mut bytes = vec![0u8; PAGE_SIZE];
-        let read = read_file(&file, number * PAGE, &mut bytes)?;
+        let read = read_file(file, number * PAGE, &mut bytes)?;
         bytes.truncate(read);
         let count = copy_out(&bytes, within, buf);
         let mut cache = self.cache();
         cache.reads += 1;
-        let outcome = self.apply(&mut cache, stat, Some(&file));
-        drop(file);
-        if outcome == Apply::Stale {
-            return Ok(count);
+        let mut replaced = false;
+        if let Some(stat) = fresh_stat {
+            let outcome = self.apply(&mut cache, stat, Some(file));
+            *stale = outcome == Apply::Stale;
+            replaced = outcome == Apply::Replaced;
+        }
+        if *stale {
+            return Ok((count, false));
         }
         cache.pages.retain(|page| page.number != number);
         if cache.pages.len() >= CACHE_PAGES {
             cache.pages.pop();
         }
         cache.pages.insert(0, Page { number, bytes });
-        Ok(count)
+        Ok((count, replaced))
     }
 }
 
@@ -394,9 +411,19 @@ impl ByteSource for PagedFile {
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<usize, String> {
+        let mut start_rev = self.revision();
+        let mut retried = false;
+        let mut opened = None;
         let mut filled = 0;
         while filled < buf.len() {
-            let count = self.copy_from_page(offset + filled as u64, &mut buf[filled..])?;
+            let (count, replaced) =
+                self.copy_from_page(offset + filled as u64, &mut buf[filled..], &mut opened)?;
+            if (replaced || self.revision() != start_rev) && filled > 0 && !retried {
+                filled = 0;
+                start_rev = self.revision();
+                retried = true;
+                continue;
+            }
             if count == 0 {
                 break;
             }

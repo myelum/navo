@@ -12,11 +12,14 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use super::guard::{
     MAX_ODS_EXPANDED_CELLS, MAX_SPREADSHEET_ROWS, MAX_ZIP_ENTRY_BYTES, is_size_limit_message,
 };
-use crate::table::MAX_COLUMNS;
 use crate::table::sources::SourceError;
 
 /// Maximum `meta.xml` size forwarded to `calamine` (matches `calamine`'s 1 MiB cap).
 const MAX_ODS_META_XML_BYTES: u64 = 1024 * 1024;
+/// Matches `calamine::Ods`'s internal column limit so wide repeated cells cannot undercount.
+const MAX_ODS_COLUMNS: usize = 16_384;
+/// Caps total expanded cell text/formula bytes `calamine::Ods` may clone across repeated rows/cols.
+const MAX_ODS_EXPANDED_PAYLOAD_BYTES: usize = 64 * 1024 * 1024;
 
 /// Copies bytes from `reader` into `writer` while enforcing a hard decompressed byte cap.
 struct CappedTeeReader<'a, R, W> {
@@ -220,6 +223,8 @@ fn scan_ods_xml<R: io::BufRead>(reader: R, path: &Path) -> Result<(), SourceErro
             Ok(Event::Start(event)) => handle_ods_start(&mut state, &event),
             Ok(Event::Empty(event)) => handle_ods_empty(&mut state, &event, path)?,
             Ok(Event::End(event)) => handle_ods_end(&mut state, event.name().as_ref(), path)?,
+            Ok(Event::Text(content)) => state.push_cell_text(&content),
+            Ok(Event::CData(content)) => state.push_cell_text(&content),
             Ok(Event::Eof) => return Ok(()),
             Ok(_) => {}
             Err(err) => {
@@ -245,13 +250,16 @@ struct OdsScanState {
     row_repeats: usize,
     cell_repeats: usize,
     cell_has_value: bool,
+    cell_payload_bytes: usize,
     row_non_empty: bool,
     row_cols: usize,
     row_non_empty_end: usize,
+    row_payload_bytes: usize,
     seen_non_empty_in_table: bool,
     table_max_cols: usize,
     pending_empty_rows: usize,
     total_expanded_cells: usize,
+    total_expanded_payload_bytes: usize,
 }
 
 impl OdsScanState {
@@ -267,12 +275,25 @@ impl OdsScanState {
         self.row_non_empty = false;
         self.row_cols = 0;
         self.row_non_empty_end = 0;
+        self.row_payload_bytes = 0;
     }
 
     fn start_cell(&mut self, event: &BytesStart<'_>) {
         self.in_cell = true;
         self.cell_repeats = xml_usize_attr(event, "table:number-columns-repeated").unwrap_or(1);
-        self.cell_has_value = has_xml_attr(event, "office:value-type");
+        let (has_value, payload_bytes) = ods_cell_attr_info(event);
+        self.cell_has_value = has_value;
+        self.cell_payload_bytes = payload_bytes;
+    }
+
+    fn push_cell_text(&mut self, content: &str) {
+        if !self.in_cell {
+            return;
+        }
+        if !content.trim().is_empty() {
+            self.cell_has_value = true;
+        }
+        self.cell_payload_bytes = self.cell_payload_bytes.saturating_add(content.len());
     }
 
     fn end_cell(&mut self) {
@@ -280,12 +301,17 @@ impl OdsScanState {
             return;
         }
         self.in_cell = false;
-        let step = self.cell_repeats.min(MAX_COLUMNS);
-        self.row_cols = self.row_cols.saturating_add(step).min(MAX_COLUMNS);
+        let step = self.cell_repeats.min(MAX_ODS_COLUMNS);
+        self.row_cols = self.row_cols.saturating_add(step).min(MAX_ODS_COLUMNS);
         if self.cell_has_value {
             self.row_non_empty = true;
             self.row_non_empty_end = self.row_cols;
+            let weight = self.cell_payload_bytes.max(16);
+            self.row_payload_bytes = self
+                .row_payload_bytes
+                .saturating_add(step.saturating_mul(weight));
         }
+        self.cell_payload_bytes = 0;
     }
 
     fn end_row(&mut self, path: &Path) -> Result<(), SourceError> {
@@ -312,15 +338,27 @@ impl OdsScanState {
         self.table_max_cols = self.table_max_cols.max(self.row_non_empty_end);
         let gap_cells = self.pending_empty_rows.saturating_mul(self.table_max_cols);
         let row_cells = self.row_repeats.saturating_mul(self.table_max_cols);
+        let row_payload = self.row_repeats.saturating_mul(self.row_payload_bytes);
         self.pending_empty_rows = 0;
         self.total_expanded_cells = self
             .total_expanded_cells
             .saturating_add(gap_cells)
             .saturating_add(row_cells);
+        self.total_expanded_payload_bytes = self
+            .total_expanded_payload_bytes
+            .saturating_add(row_payload);
         if self.total_expanded_cells > MAX_ODS_EXPANDED_CELLS {
             return Err(SourceError::TooLarge {
                 path: path.to_path_buf(),
                 detail: format!("ODS expanded cells exceed {MAX_ODS_EXPANDED_CELLS}"),
+            });
+        }
+        if self.total_expanded_payload_bytes > MAX_ODS_EXPANDED_PAYLOAD_BYTES {
+            return Err(SourceError::TooLarge {
+                path: path.to_path_buf(),
+                detail: format!(
+                    "ODS expanded cell payload exceeds {MAX_ODS_EXPANDED_PAYLOAD_BYTES} bytes"
+                ),
             });
         }
         Ok(())
@@ -375,9 +413,23 @@ fn xml_usize_attr(event: &BytesStart<'_>, target: &str) -> Option<usize> {
     None
 }
 
-fn has_xml_attr(event: &BytesStart<'_>, target: &str) -> bool {
-    event
-        .attributes()
-        .flatten()
-        .any(|attr| attr.key.as_ref() == target)
+fn ods_cell_attr_info(event: &BytesStart<'_>) -> (bool, usize) {
+    let mut has_value = false;
+    let mut payload_bytes = 0usize;
+    for attr in event.attributes().flatten() {
+        match attr.key.as_ref() {
+            "office:value-type"
+            | "calcext:value-type"
+            | "office:value"
+            | "office:boolean-value" => {
+                has_value = true;
+            }
+            "office:string-value" | "office:date-value" | "office:time-value" | "table:formula" => {
+                has_value = true;
+                payload_bytes = payload_bytes.saturating_add(attr.value.len());
+            }
+            _ => {}
+        }
+    }
+    (has_value, payload_bytes)
 }

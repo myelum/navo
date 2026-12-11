@@ -230,16 +230,50 @@ impl NameTable {
         (0..end).filter(move |&child| self.is_live(child) && self.parents[child as usize] == id)
     }
 
-    /// Number of live direct children of `id`, for sizing a single-folder lookup map without rehash.
-    pub(crate) fn direct_child_count(&self, id: u32) -> usize {
+    /// Exact live direct child count for sizing a lookup map without rehash spikes, polling
+    /// `check` every `check_every` scanned slots when a scan is needed.
+    pub(crate) fn direct_child_count_checked<E>(
+        &self,
+        id: u32,
+        check_every: usize,
+        check: impl FnMut() -> Result<(), E>,
+    ) -> Result<usize, E> {
         if !self.has_children(id) {
-            return 0;
+            return Ok(0);
         }
-        self.parents
-            .iter()
-            .zip(&self.flags)
-            .filter(|&(&parent, &bits)| parent == id && bits & Flags::DELETED == 0)
-            .count()
+        if self.is_live_folder(id) && !self.children.has_non_folder_parents() {
+            let [files, folders] = self.folder_counts(id);
+            if folders == 0 {
+                return Ok(files as usize);
+            }
+        }
+        let mut count = 0usize;
+        self.visit_children_checked(id, check_every, check, |_| count += 1)?;
+        Ok(count)
+    }
+
+    /// Visits live direct children of `id` in a single pass, polling `check` every `check_every`
+    /// scanned slots so callers under a write lock can honor deadlines even on sparse folders.
+    pub(crate) fn visit_children_checked<E>(
+        &self,
+        id: u32,
+        check_every: usize,
+        mut check: impl FnMut() -> Result<(), E>,
+        mut visit: impl FnMut(u32),
+    ) -> Result<(), E> {
+        if !self.has_children(id) {
+            return Ok(());
+        }
+        let step = check_every.max(1);
+        for (slot, (&parent, &bits)) in self.parents.iter().zip(&self.flags).enumerate() {
+            if slot % step == step - 1 {
+                check()?;
+            }
+            if parent == id && bits & Flags::DELETED == 0 {
+                visit(slot as u32);
+            }
+        }
+        Ok(())
     }
 
     /// Live entries at or below `id`.

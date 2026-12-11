@@ -419,3 +419,20 @@ fn compiled_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Compiled>();
 }
+
+#[test]
+fn folded_spans_do_not_truncate_trailing_dotted_capital_i() -> TestResult {
+    let compiled = Compiled::new(&FindQuery::parse("hi"))?;
+    let text = "h\u{0130}";
+    assert_eq!(compiled.first_span(text), Some(0..text.len()));
+    let mut out = Vec::new();
+    compiled.spans(text, &mut out);
+    assert_eq!(out, vec![0..text.len()]);
+
+    let embedded = "xxh\u{0130}yy";
+    assert_eq!(compiled.first_span(embedded), Some(2..5));
+    out.clear();
+    compiled.spans(embedded, &mut out);
+    assert_eq!(out, vec![2..5]);
+    Ok(())
+}

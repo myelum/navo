@@ -173,30 +173,35 @@ impl ProviderOps for LocalFs {
         }
     }
 
+    // On Windows, keep the `ProviderOps` default (`CopyFile2`) so verified copies/moves preserve
+    // NTFS alternate data streams (`Zone.Identifier`), file attributes, unbuffered I/O, and SMB
+    // server-side copy offload.
+    #[cfg(not(windows))]
     fn copy_file_verified(
         &self,
         request: crate::MoveCopy<'_>,
         control: crate::CopyControl<'_>,
     ) -> Result<crate::VerifiedCopy, FsError> {
-        super::copy_pump::copy_stream_hashed(request, control).map(|(written, _, hash)| {
+        super::copy_pump::copy_stream_hashed(request, control).map(|(written, _, digest)| {
             crate::VerifiedCopy {
                 written,
                 source: None,
-                digest: Some(hash),
+                digest,
             }
         })
     }
 
+    #[cfg(not(windows))]
     fn copy_moved_file_verified(
         &self,
         request: crate::MoveCopy<'_>,
         control: crate::CopyControl<'_>,
     ) -> Result<crate::VerifiedCopy, FsError> {
-        super::copy_pump::copy_stream_hashed(request, control).map(|(written, read, hash)| {
+        super::copy_pump::copy_stream_hashed(request, control).map(|(written, read, digest)| {
             crate::VerifiedCopy {
                 written,
                 source: Some(read),
-                digest: Some(hash),
+                digest,
             }
         })
     }

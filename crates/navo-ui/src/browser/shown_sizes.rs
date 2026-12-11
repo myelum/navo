@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use navo_core::{Tab, TabId, Window};
 use navo_fs::{
@@ -12,12 +13,14 @@ use super::{Browser, Message};
 
 const MOST_PER_LISTING: usize = 500;
 const DEFAULT_PAGE_ROWS: usize = 20;
+/// Short TTL so remounted drives or reassigned drive letters re-probe without session-long staleness.
+const KIND_CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// D7: with the setting on, the folders shown in a listing on a local drive measure themselves.
 pub(super) struct ShownSizes {
     is_on: bool,
     kind_of: Classifier,
-    known_kinds: HashMap<VolumeId, VolumeKind>,
+    known_kinds: HashMap<VolumeId, (VolumeKind, Instant)>,
     pub(super) fallbacks: HashMap<TabId, (OwnerId, Vec<String>)>,
 }
 
@@ -72,6 +75,7 @@ impl Browser {
             return;
         }
         self.sizes.shown.is_on = is_on;
+        self.sizes.shown.known_kinds.clear();
         let tabs: Vec<TabId> = self.sizes.work.keys().copied().collect();
         for tab in tabs {
             if is_on {
@@ -112,8 +116,18 @@ impl Browser {
         self.sizes.shown.known_kinds.clear();
     }
 
-    /// Uses a cached volume kind immediately when known; otherwise classifies the volume off the
-    /// UI thread and finishes planning when `Message::ShownKind` arrives.
+    #[cfg(test)]
+    pub(super) fn expire_cached_volume_kinds(&mut self) {
+        let expired = Instant::now()
+            .checked_sub(KIND_CACHE_TTL + Duration::from_secs(1))
+            .unwrap_or_else(Instant::now);
+        for (_, cached_at) in self.sizes.shown.known_kinds.values_mut() {
+            *cached_at = expired;
+        }
+    }
+
+    /// Uses a cached volume kind immediately when known and fresh; otherwise classifies the volume
+    /// off the UI thread and finishes planning when `Message::ShownKind` arrives.
     pub(super) fn plan_shown_sizes(&mut self, tab: TabId) {
         if !self.sizes.shown.is_on || !self.shows_folders(tab) {
             return;
@@ -127,9 +141,12 @@ impl Browser {
         else {
             return;
         };
-        if let Some(kind) = self.sizes.shown.known_kinds.get(&volume).copied() {
-            self.plan_known_shown_kind(tab, kind);
-            return;
+        if let Some((kind, cached_at)) = self.sizes.shown.known_kinds.get(&volume).copied() {
+            if cached_at.elapsed() < KIND_CACHE_TTL {
+                self.plan_known_shown_kind(tab, kind);
+                return;
+            }
+            self.sizes.shown.known_kinds.remove(&volume);
         }
         self.classify_shown_volume(tab, volume);
     }
@@ -183,7 +200,12 @@ impl Browser {
         };
         work.shown_pending = work.shown_pending.saturating_sub(1);
         let volume = volume_of(&work.location);
-        self.sizes.shown.known_kinds.insert(volume, kind);
+        if kind != VolumeKind::Unknown {
+            self.sizes
+                .shown
+                .known_kinds
+                .insert(volume, (kind, Instant::now()));
+        }
         if !self.sizes.shown.is_on || !is_local(kind) {
             return;
         }
