@@ -260,3 +260,37 @@ fn turning_the_setting_on_measures_the_shown_folders() {
     settle(&mut browser);
     assert_eq!(sizes(&browser), [1, 1, 1]);
 }
+
+#[test]
+fn volume_kind_is_cached_across_navigations_without_violating_non_local_policy() {
+    for (kind, expected_size) in [(VolumeKind::Ssd, 7), (VolumeKind::Network, 0)] {
+        let fs = FakeFs::new();
+        fs.add_file("first/sub/one.bin", 7);
+        fs.add_file("second/sub/one.bin", 7);
+        let fs = Arc::new(fs);
+        let probes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&probes);
+        let mut browser = shown_at(&fs, "first", kind, true);
+        browser.set_volume_kinds(Arc::new(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            kind
+        }));
+        browser.start();
+        settle(&mut browser);
+        assert_eq!(sizes(&browser), [expected_size], "{kind:?} first");
+        assert!(
+            browser
+                .command(&Command::PaneNavigate {
+                    location: fs.location("second"),
+                })
+                .is_ok()
+        );
+        settle(&mut browser);
+        assert_eq!(sizes(&browser), [expected_size], "{kind:?} second");
+        assert_eq!(
+            probes.load(Ordering::SeqCst),
+            1,
+            "{kind:?} volume must be classified only once across navigations"
+        );
+    }
+}

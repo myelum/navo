@@ -229,3 +229,92 @@ fn totals_profile_timeout_closes_the_volume_and_logs_once() {
         .unwrap_or_default();
     assert_eq!(log.matches("profile lookup timed out").count(), 1, "{log}");
 }
+
+#[test]
+fn repeated_totals_reuse_cached_folder_lookup_and_invalidate_on_mutation_or_swap() {
+    let volume = volume();
+    let first = answer(std::slice::from_ref(&volume), &["C:\\folder".into()])
+        .totals
+        .unwrap();
+    assert_eq!(first.totals[0].as_ref().unwrap().bytes, 100);
+    assert_eq!(
+        volume.shared.read().unwrap().search.folder_lookup_builds(),
+        1
+    );
+
+    // Repeated calls (including case/slash variants) hit the per-generation folder cache.
+    for path in ["C:\\folder", "c:/FOLDER/", "C:/folder\\"] {
+        let repeat = answer(std::slice::from_ref(&volume), &[path.into()])
+            .totals
+            .unwrap();
+        assert_eq!(repeat.totals[0].as_ref().unwrap().bytes, 100, "{path}");
+    }
+    assert_eq!(
+        volume.shared.read().unwrap().search.folder_lookup_builds(),
+        1,
+        "repeated totals queries must reuse the cached lookup without rebuilding FolderLookup"
+    );
+
+    // In-place file size updates are seen immediately even without forgetting the folder cache.
+    std::sync::Arc::make_mut(volume.shared.write().unwrap().index.as_mut().unwrap())
+        .table
+        .set_size(2, 250)
+        .unwrap();
+    let resized = answer(std::slice::from_ref(&volume), &["C:\\folder".into()])
+        .totals
+        .unwrap();
+    assert_eq!(resized.totals[0].as_ref().unwrap().bytes, 250);
+    assert_eq!(
+        volume.shared.read().unwrap().search.folder_lookup_builds(),
+        1
+    );
+
+    // Untracked in-place rename invalidates stale cache entries immediately.
+    std::sync::Arc::make_mut(volume.shared.write().unwrap().index.as_mut().unwrap())
+        .table
+        .rename(1, 0, "moved")
+        .unwrap();
+    let old = answer(std::slice::from_ref(&volume), &["C:\\folder".into()])
+        .totals
+        .unwrap();
+    assert_eq!(
+        old.totals,
+        [None],
+        "old path must not read a stale cache entry"
+    );
+    let moved = answer(std::slice::from_ref(&volume), &["C:\\moved".into()])
+        .totals
+        .unwrap();
+    assert_eq!(moved.totals[0].as_ref().unwrap().bytes, 250);
+
+    // Full index swap invalidates cached ids and caches the new generation cleanly.
+    let mut fresh = NameTable::new();
+    fresh.push(NO_PARENT, "C:", Flags::FOLDER).unwrap();
+    fresh.push(0, "moved", Flags::FOLDER).unwrap();
+    fresh.push(1, "file", Flags::NONE).unwrap();
+    fresh.set_size(2, 777).unwrap();
+    let header = Header {
+        volume_serial: 1,
+        journal_id: 2,
+        next_usn: 20,
+        root: "C:".into(),
+        built_at: 0,
+    };
+    let swapped =
+        NtfsIndex::restore((header, fresh, [(5, 0), (8, 1), (9, 2)].into()), 1, 2).unwrap();
+    crate::rebuild_session::replace(&volume.shared, swapped);
+    let after_swap = answer(std::slice::from_ref(&volume), &["C:\\moved".into()])
+        .totals
+        .unwrap();
+    assert_eq!(after_swap.totals[0].as_ref().unwrap().bytes, 777);
+    let builds_after_swap = volume.shared.read().unwrap().search.folder_lookup_builds();
+    let cached_again = answer(std::slice::from_ref(&volume), &["C:\\moved".into()])
+        .totals
+        .unwrap();
+    assert_eq!(cached_again.totals[0].as_ref().unwrap().bytes, 777);
+    assert_eq!(
+        volume.shared.read().unwrap().search.folder_lookup_builds(),
+        builds_after_swap,
+        "new generation must reuse its cached lookup on repeat queries"
+    );
+}

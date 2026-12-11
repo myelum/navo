@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 use std::time::Instant;
 
 use navo_index::pipe::{self, CancelToken, Hit, Request};
@@ -10,6 +10,38 @@ use navo_store::Search;
 use super::profiles::{PROFILE_LOOKUP_BUDGET, ProfileIds, ProfileScope, TimeoutNotice};
 
 const MAX_DEPTH: usize = 4096;
+const MAX_CACHED_FOLDERS: usize = 16_384;
+
+/// Identifies one `NameTable` generation so cached folder ids never cross table swaps or resizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TableStamp {
+    ptr: usize,
+    slots: u32,
+    live: usize,
+}
+
+impl TableStamp {
+    fn of(table: &NameTable) -> Self {
+        Self {
+            ptr: std::ptr::from_ref(table).addr(),
+            slots: table.slots(),
+            live: table.len(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct FolderIdCache {
+    stamp: Option<TableStamp>,
+    entries: HashMap<String, u32>,
+}
+
+impl FolderIdCache {
+    fn clear(&mut self) {
+        self.stamp = None;
+        self.entries.clear();
+    }
+}
 
 pub(super) struct SearchIndex {
     config: Search,
@@ -21,9 +53,15 @@ pub(super) struct SearchIndex {
     /// filled under the read lock); `forget_profile_ids` empties it whenever the table changes.
     /// Never holds `Closed`.
     profile_cache: OnceLock<(usize, ProfileIds)>,
+    /// Resolved normalized folder paths -> table ids for the current table generation, bounded
+    /// by `MAX_CACHED_FOLDERS` and cleared on every table mutation/replacement.
+    folder_ids: RwLock<FolderIdCache>,
     /// Counts profile scope resolutions, so tests can prove a cache hit.
     #[cfg(test)]
     resolutions: std::sync::atomic::AtomicUsize,
+    /// Counts fresh `FolderLookup` constructions for totals queries, so tests can prove reuse.
+    #[cfg(test)]
+    folder_lookups: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for SearchIndex {
@@ -46,8 +84,11 @@ impl SearchIndex {
             profiles: None,
             timeouts: None,
             profile_cache: OnceLock::new(),
+            folder_ids: RwLock::new(FolderIdCache::default()),
             #[cfg(test)]
             resolutions: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            folder_lookups: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
@@ -93,9 +134,59 @@ impl SearchIndex {
         Cow::Owned(ids)
     }
 
-    /// Drops the cached profile ids; call it under the write lock before the table changes.
+    /// Drops the cached profile and folder lookup ids; call it under the write lock before the
+    /// table changes.
     pub fn forget_profile_ids(&mut self) {
         self.profile_cache.take();
+        self.folder_ids
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// Returns a cached folder table id for `normalized_path` when the cache matches `table`.
+    pub fn cached_folder_id(&self, table: &NameTable, normalized_path: &str) -> Option<u32> {
+        let cache = self
+            .folder_ids
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        (cache.stamp == Some(TableStamp::of(table)))
+            .then(|| cache.entries.get(normalized_path).copied())
+            .flatten()
+    }
+
+    /// Stores newly resolved `(normalized_path, id)` pairs for `table`, resetting when the table
+    /// generation changed or the cache would outgrow `MAX_CACHED_FOLDERS`.
+    pub fn cache_folder_ids(&self, table: &NameTable, found: Vec<(String, u32)>) {
+        if found.is_empty() {
+            return;
+        }
+        let stamp = TableStamp::of(table);
+        let mut cache = self
+            .folder_ids
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let stale = cache.stamp != Some(stamp);
+        let full = cache.entries.len().saturating_add(found.len()) > MAX_CACHED_FOLDERS;
+        if stale || full {
+            cache.entries.clear();
+            cache.stamp = Some(stamp);
+        }
+        cache.entries.extend(found);
+    }
+
+    /// Records a fresh `FolderLookup` build for totals queries.
+    #[cfg(test)]
+    pub fn note_folder_lookup(&self) {
+        self.folder_lookups
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How many times totals queries constructed a fresh `FolderLookup`.
+    #[cfg(test)]
+    pub fn folder_lookup_builds(&self) -> usize {
+        self.folder_lookups
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// How many times the profile scope was mapped to table ids.

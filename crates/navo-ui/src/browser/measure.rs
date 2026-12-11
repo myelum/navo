@@ -21,6 +21,9 @@ pub enum TotalsState {
     Unavailable,
 }
 
+/// One `(input_index, state)` entry delivered by `FolderTotalsSource::query_many_chunks`.
+type ChunkItem = (usize, TotalsState);
+
 /// Where folder totals come from; the existing fixtures answer with `Option<FolderTotals>`.
 pub trait FolderTotalsSource: Send + Sync {
     fn query(&self, folder: &Location) -> TotalsState;
@@ -35,6 +38,25 @@ pub trait FolderTotalsSource: Send + Sync {
     /// between requests once `cancel` fires; the default asks one by one and ignores it.
     fn query_many(&self, folders: &[Location], _cancel: &CancelToken) -> Vec<TotalsState> {
         measure_many::each(self, folders)
+    }
+
+    /// Totals for many folders, calling `deliver` with `(input_index, state)` pairs as each
+    /// transport chunk resolves. The default runs `query_many` once.
+    fn query_many_chunks(
+        &self,
+        folders: &[Location],
+        cancel: &CancelToken,
+        deliver: &mut dyn FnMut(&[ChunkItem]),
+    ) {
+        if folders.is_empty() {
+            return;
+        }
+        let chunk: Vec<ChunkItem> = self
+            .query_many(folders, cancel)
+            .into_iter()
+            .enumerate()
+            .collect();
+        deliver(&chunk);
     }
 }
 

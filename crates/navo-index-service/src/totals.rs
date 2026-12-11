@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 use navo_index::pipe::{FolderTotals, FolderTotalsReply, Reply, folder_paths_within_limits};
-use navo_index::table::{FolderLookup, FolderLookupExpired};
+use navo_index::table::{FolderLookup, FolderLookupExpired, NameTable};
 
 use super::answer::{SharedVolume, State, read_before};
 use super::profiles::ProfileIds;
@@ -74,6 +74,7 @@ fn answer_volume(
         return VolumeAnswer::Expired;
     };
     let mut lookup = None;
+    let mut outcome = VolumeAnswer::Continue;
     for (path, total) in paths.iter().zip(&mut answering.totals) {
         if !matches_volume(&state, path) {
             continue;
@@ -94,10 +95,16 @@ fn answer_volume(
         match total_for_path(&mut lookup, &state, path, deadline) {
             Ok(Some(found)) => *total = Some(found),
             Ok(None) => {}
-            Err(FolderLookupExpired) => return VolumeAnswer::Expired,
+            Err(FolderLookupExpired) => {
+                outcome = VolumeAnswer::Expired;
+                break;
+            }
         }
     }
-    VolumeAnswer::Continue
+    if let (Some(index), Some(lookup)) = (&state.index, lookup) {
+        state.search.cache_folder_ids(&index.table, lookup.resolved);
+    }
+    outcome
 }
 
 /// Returns an unavailable reply with one empty position per validated path.
@@ -127,28 +134,98 @@ fn matches_volume(state: &State, path: &str) -> bool {
         && matches!(path.as_bytes().get(root.len()), None | Some(b'/' | b'\\'))
 }
 
-/// One volume's folder lookup and the profile ids it hides, made once per request.
+/// One volume's lazy folder lookup, cached profile ids, and newly resolved folder ids for this
+/// request; the underlying `FolderLookup` is only constructed on a cache miss.
 struct VolumeLookup<'a> {
-    folders: FolderLookup<'a>,
+    folders: Option<FolderLookup<'a>>,
     profiles: Cow<'a, ProfileIds>,
+    resolved: Vec<(String, u32)>,
 }
 
-/// Builds the volume's lookup and takes its profile ids (cached per table) before `deadline`;
-/// `None` without an index. A scope that runs out of time comes back `Closed` and is logged once.
+/// Takes the volume's cached profile ids before `deadline` and defers constructing
+/// `FolderLookup` until a requested path misses `SearchIndex`'s per-generation folder cache.
 fn volume_lookup(state: &State, deadline: Instant) -> Option<VolumeLookup<'_>> {
     let table = &state.index.as_ref()?.table;
     let profiles = state.search.profile_ids(table, deadline);
     Some(VolumeLookup {
-        folders: table.folder_lookup(),
+        folders: None,
         profiles,
+        resolved: Vec::new(),
     })
+}
+
+/// Normalizes a folder path the way `FolderLookup` folds segments (trailing slashes trimmed,
+/// forward slashes normalized to `\`, lowercased).
+fn normalize_folder_path(path: &str) -> String {
+    path.trim_end_matches(['/', '\\'])
+        .replace('/', "\\")
+        .to_lowercase()
+}
+
+fn folds_to(name: &str, folded: &str) -> bool {
+    if name.is_ascii() {
+        folded.is_ascii() && name.eq_ignore_ascii_case(folded)
+    } else {
+        name.to_lowercase() == folded
+    }
+}
+
+/// Verifies in O(depth) that `id` is still a live folder rooted at slot 0 whose ancestor names
+/// match `normalized`; protects against even untracked in-place renames.
+fn matches_cached_path(table: &NameTable, id: u32, normalized: &str) -> bool {
+    if table.totals(id).is_none() {
+        return false;
+    }
+    let mut current = Some(id);
+    let mut last = id;
+    for part in normalized.rsplit('\\') {
+        let Some(at) = current else {
+            return false;
+        };
+        let Some(name) = table.name(at) else {
+            return false;
+        };
+        if !folds_to(name, part) {
+            return false;
+        }
+        last = at;
+        current = table.parent(at);
+    }
+    current.is_none() && last == 0
+}
+
+fn resolve_folder_id<'a>(
+    lookup: &mut VolumeLookup<'a>,
+    state: &'a State,
+    table: &'a NameTable,
+    path: &str,
+    deadline: Instant,
+) -> Result<Option<u32>, FolderLookupExpired> {
+    let key = normalize_folder_path(path);
+    if let Some(id) = state
+        .search
+        .cached_folder_id(table, &key)
+        .filter(|&id| matches_cached_path(table, id, &key))
+    {
+        return Ok(Some(id));
+    }
+    let folders = lookup.folders.get_or_insert_with(|| {
+        #[cfg(test)]
+        state.search.note_folder_lookup();
+        table.folder_lookup()
+    });
+    let found = folders.find_folder(path, deadline)?;
+    if let Some(id) = found {
+        lookup.resolved.push((key, id));
+    }
+    Ok(found)
 }
 
 /// Looks up a matched full-generation path, failing when its deadline expires; a path at or
 /// under a folder the profile scope hides is treated as missing.
-fn total_for_path(
-    lookup: &mut Option<VolumeLookup<'_>>,
-    state: &State,
+fn total_for_path<'a>(
+    lookup: &mut Option<VolumeLookup<'a>>,
+    state: &'a State,
     path: &str,
     deadline: Instant,
 ) -> Result<Option<FolderTotals>, FolderLookupExpired> {
@@ -157,16 +234,12 @@ fn total_for_path(
     }
     let complete =
         state.status.progress.is_none() && state.status.errors.is_empty() && state.index.is_some();
-    let id = match lookup {
-        Some(VolumeLookup { folders, profiles }) => {
-            folders.find_folder(path, deadline)?.filter(|&id| {
-                state
-                    .index
-                    .as_ref()
-                    .is_none_or(|index| !profiles.hides_path(&index.table, id))
-            })
+    let id = match (lookup, state.index.as_ref()) {
+        (Some(lookup), Some(index)) => {
+            resolve_folder_id(lookup, state, &index.table, path, deadline)?
+                .filter(|&id| !lookup.profiles.hides_path(&index.table, id))
         }
-        None => None,
+        _ => None,
     };
     let found = state
         .index

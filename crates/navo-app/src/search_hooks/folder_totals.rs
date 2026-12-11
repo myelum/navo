@@ -13,9 +13,37 @@ fn service_reply(paths: &[String]) -> Option<FolderTotalsReply> {
     Client::folder_totals_reply(paths, Instant::now() + Duration::from_millis(40)).ok()
 }
 
+type ChunkItem = (usize, TotalsState);
+
 /// The index service as a totals source; the reply function is injected so tests need no pipe.
 struct ServiceTotals {
     reply: fn(&[String]) -> Option<FolderTotalsReply>,
+}
+
+impl ServiceTotals {
+    fn query_chunks(
+        &self,
+        folders: &[Location],
+        cancel: &CancelToken,
+        mut deliver: impl FnMut(&[ChunkItem]),
+    ) -> Vec<TotalsState> {
+        let mut answers = vec![TotalsState::Unavailable; folders.len()];
+        let mut requests = 0;
+        for chunk in chunks(folders) {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let paths: Vec<String> = chunk
+                .iter()
+                .map(|&i| folders[i].as_str().to_owned())
+                .collect();
+            requests += 1;
+            let resolved = resolve_chunk(&chunk, (self.reply)(&paths), &mut answers);
+            deliver(&resolved);
+        }
+        log_counts(&answers, requests);
+        answers
+    }
 }
 
 impl FolderTotalsSource for ServiceTotals {
@@ -33,28 +61,41 @@ impl FolderTotalsSource for ServiceTotals {
     /// request makes only its own chunk `Unavailable`. Once `cancel` fires, no further chunk is
     /// sent and the rest stay `Unavailable`. Keeps the input's length and order.
     fn query_many(&self, folders: &[Location], cancel: &CancelToken) -> Vec<TotalsState> {
-        let mut answers = vec![TotalsState::Unavailable; folders.len()];
-        let mut requests = 0;
-        for chunk in chunks(folders) {
-            if cancel.is_cancelled() {
-                break;
-            }
-            let paths: Vec<String> = chunk
-                .iter()
-                .map(|&i| folders[i].as_str().to_owned())
-                .collect();
-            requests += 1;
-            let Some(reply) = (self.reply)(&paths) else {
-                continue;
-            };
-            let mut totals = reply.totals.into_iter();
-            for &index in &chunk {
-                answers[index] = state(totals.next().flatten(), reply.busy);
-            }
-        }
-        log_counts(&answers, requests);
-        answers
+        self.query_chunks(folders, cancel, |_| {})
     }
+
+    /// Streams each pipe chunk to `deliver` as soon as its reply arrives, before later chunks run.
+    fn query_many_chunks(
+        &self,
+        folders: &[Location],
+        cancel: &CancelToken,
+        deliver: &mut dyn FnMut(&[ChunkItem]),
+    ) {
+        let _ = self.query_chunks(folders, cancel, |chunk| deliver(chunk));
+    }
+}
+
+/// Applies one pipe reply onto `answers` and returns the `(index, state)` pairs for streaming.
+fn resolve_chunk(
+    chunk: &[usize],
+    reply: Option<FolderTotalsReply>,
+    answers: &mut [TotalsState],
+) -> Vec<ChunkItem> {
+    let Some(reply) = reply else {
+        return chunk
+            .iter()
+            .map(|&index| (index, TotalsState::Unavailable))
+            .collect();
+    };
+    let mut totals = reply.totals.into_iter();
+    chunk
+        .iter()
+        .map(|&index| {
+            let answer = state(totals.next().flatten(), reply.busy);
+            answers[index] = answer.clone();
+            (index, answer)
+        })
+        .collect()
 }
 
 /// Turns one positional reply entry into a state: totals are `Ready`, none while busy is `Busy`.
@@ -401,6 +442,34 @@ mod tests {
         assert_eq!(
             count_line(&answers, 2),
             "folder totals: folders=5 requests=2 complete=2 busy=1 unavailable=1 incomplete=1"
+        );
+    }
+
+    #[test]
+    fn query_many_chunks_delivers_first_pipe_chunk_before_later_requests() {
+        SENT.with(|sent| sent.borrow_mut().clear());
+        let cancel = CancelToken::new();
+        let mut seen_requests_at_delivery = Vec::new();
+        let mut delivered_counts = Vec::new();
+        ServiceTotals { reply: recording }.query_many_chunks(
+            &numbered(150),
+            &cancel,
+            &mut |chunk| {
+                seen_requests_at_delivery.push(SENT.with(|sent| sent.borrow().len()));
+                delivered_counts.push(chunk.len());
+                cancel.cancel();
+            },
+        );
+        assert_eq!(
+            seen_requests_at_delivery,
+            [1],
+            "first chunk must be delivered right after request 1 before request 2 runs"
+        );
+        assert_eq!(delivered_counts, [64]);
+        assert_eq!(
+            SENT.with(|sent| sent.borrow().len()),
+            1,
+            "cancelling after the first chunk must stop later chunks"
         );
     }
 }
