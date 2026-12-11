@@ -11,7 +11,7 @@ use crate::table::{Flags, NAME_END, NO_PARENT, NameTable};
 
 const ORACLE_SLOTS: u32 = 2_000;
 const PEAK_SLOTS: u32 = 300_000;
-const PEAK_PER_LIVE: usize = 40;
+const PEAK_PER_LIVE: usize = 32;
 
 /// The single-pass compaction before the column-by-column rewrite, kept as the oracle.
 fn compact_reference(table: &mut NameTable) -> Remap {
@@ -35,13 +35,16 @@ fn compact_reference(table: &mut NameTable) -> Remap {
         fresh.names.push(NAME_END);
         fresh.parents.push(parent);
         fresh.flags.push(table.flags[id as usize]);
-        fresh.bytes.push(table.bytes[id as usize]);
+        fresh.bytes.push(table.bytes.at(id));
         if let Ok(at) = table.counts.binary_search_by_key(&id, |&(slot, _)| slot) {
             fresh.counts.push((fresh.slots() - 1, table.counts[at].1));
         }
     }
     fresh.live = next as usize;
-    match table.children.remapped(&map, &fresh.parents) {
+    let flags = &fresh.flags;
+    match table.children.remapped(&map, &fresh.parents, |id| {
+        Flags::is_live_folder(flags[id as usize])
+    }) {
         Some(children) => fresh.children = children,
         None => {
             tracing::error!("child lists disagree with parents during compaction; rebuilt");
@@ -94,8 +97,12 @@ fn seeded(seed: u64) -> NameTable {
             7 if pick != 0 => {
                 t.remove(pick);
             }
-            8..=10 => {
+            8..=9 => {
                 let _ = t.set_size(pick, u64::from(rng.below(1 << 20)));
+            }
+            10 => {
+                let huge = u64::from(u32::MAX) - 1 + u64::from(rng.below(4));
+                let _ = t.set_size(pick, huge);
             }
             _ => {
                 if let Some(parent) = live_folder(&t, &folders, &mut rng) {
@@ -111,7 +118,7 @@ fn assert_same(seed: u64, expected: &NameTable, actual: &NameTable) {
     assert_eq!(expected.raw_parts(), actual.raw_parts(), "seed {seed}");
     let totals = |t: &NameTable| {
         let (bytes, counts) = t.stored_totals();
-        (bytes.to_vec(), counts.collect::<Vec<_>>())
+        (bytes.collect::<Vec<_>>(), counts.collect::<Vec<_>>())
     };
     assert_eq!(totals(expected), totals(actual), "seed {seed}");
     assert_eq!(expected.len(), actual.len(), "seed {seed}");

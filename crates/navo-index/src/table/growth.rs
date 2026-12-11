@@ -52,10 +52,10 @@ impl NameTable {
         self.offsets.try_reserve_exact(additional)?;
         self.parents.try_reserve_exact(additional)?;
         self.flags.try_reserve_exact(additional)?;
-        self.bytes.try_reserve_exact(additional)?;
+        self.bytes.try_reserve_total(entries)?;
         self.counts
             .try_reserve_exact(folders.saturating_sub(self.counts.len()))?;
-        self.children.try_reserve_total(entries, folders)?;
+        self.children.try_reserve_total(folders)?;
         Ok(())
     }
 
@@ -82,7 +82,7 @@ impl NameTable {
         trim_column(&mut self.offsets, slack);
         trim_column(&mut self.parents, slack);
         trim_column(&mut self.flags, slack);
-        trim_column(&mut self.bytes, slack);
+        self.bytes.trim_slack(slack);
         trim_column(&mut self.counts, slack);
         self.children.trim_slack(slack);
     }
@@ -104,7 +104,11 @@ impl NameTable {
             && within(self.offsets.capacity(), self.offsets.len())
             && within(self.parents.capacity(), self.parents.len())
             && within(self.flags.capacity(), self.flags.len())
-            && within(self.bytes.capacity(), self.bytes.len())
+            && self
+                .bytes
+                .spares()
+                .into_iter()
+                .all(|(capacity, len)| within(capacity, len))
             && within(self.counts.capacity(), self.counts.len())
             && self
                 .children
@@ -178,14 +182,12 @@ mod tests {
         ] {
             assert!(after - before <= step(before), "{name} {before} -> {after}");
         }
-        let children = table.children.capacities();
-        for (name, (before, after)) in [
-            ("children.first", (old.children[0], children[0])),
-            ("children.next", (old.children[1], children[1])),
-            ("children.previous", (old.children[2], children[2])),
-        ] {
-            assert!(after - before <= step(before), "{name} {before} -> {after}");
-        }
+        let children = table.children.capacity();
+        assert!(
+            children - old.children <= step(old.children),
+            "children.nodes {} -> {children}",
+            old.children
+        );
     }
 
     #[test]
@@ -199,10 +201,7 @@ mod tests {
         assert_eq!(table.bytes.capacity(), 100_000);
         assert_eq!(table.counts.capacity(), 10_000);
         assert_eq!(table.names.capacity(), 100_000);
-        let [(first, _), (next, _), (previous, _)] = table.children.spares();
-        assert!((10_000..=100_000).contains(&first));
-        assert_eq!(next, 100_000);
-        assert_eq!(previous, 100_000);
+        assert_eq!(table.children.capacity(), 10_000);
     }
 
     #[test]
@@ -222,9 +221,11 @@ mod tests {
         ] {
             assert!(capacity <= len + len / 16, "{capacity} for {len}");
         }
-        for capacity in small.children.capacities() {
-            assert!(capacity <= len + len / 16, "{capacity} for {len}");
-        }
+        assert!(
+            small.children.capacity() <= len + len / 16,
+            "{} for {len}",
+            small.children.capacity()
+        );
 
         let mut table = table(1_000);
         let names = table.live_name_bytes();
@@ -291,7 +292,7 @@ mod tests {
         flags: usize,
         bytes: usize,
         counts: usize,
-        children: [usize; 3],
+        children: usize,
     }
 
     impl OldLengths {
@@ -303,7 +304,7 @@ mod tests {
                 flags: table.flags.capacity(),
                 bytes: table.bytes.capacity(),
                 counts: table.counts.capacity(),
-                children: table.children.capacities(),
+                children: table.children.capacity(),
             }
         }
     }

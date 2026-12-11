@@ -1,6 +1,6 @@
 //! Direct tests for the rebuild-session hint and actual-swap helpers.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Barrier, RwLock};
 
 use navo_index::{
     file::Header,
@@ -8,10 +8,7 @@ use navo_index::{
     table::{Flags, NO_PARENT, NameTable},
 };
 
-use super::super::{
-    answer::{Shared, State},
-    batch,
-};
+use super::super::answer::{Shared, State};
 use super::{rebuild_hint, replace};
 
 /// Builds a published root plus `files` distinct files; invalid fixture data panics.
@@ -36,40 +33,58 @@ fn index(prefix: &str, files: usize) -> NtfsIndex {
 /// Publishes one index with no pending progress.
 fn shared(index: NtfsIndex) -> Shared {
     Arc::new(RwLock::new(State {
-        index: Some(Arc::new(index)),
+        index: Some(Box::new(index)),
         ..State::default()
     }))
 }
 
 #[test]
-fn replace_publishes_the_new_index_and_leaves_old_readers_intact() {
+fn replace_publishes_the_new_index_after_active_readers_finish() {
     let shared = shared(index("old", 1));
-    let old_reader = batch::published(&shared).unwrap();
     shared.write().unwrap().status.progress = Some(7);
-    replace(&shared, index("new", 1));
-    let current = batch::published(&shared).unwrap();
-    assert_eq!(current.table.name(1), Some("new-0000.txt"));
-    assert_eq!(old_reader.table.name(1), Some("old-0000.txt"));
-    assert_eq!(shared.read().unwrap().status.progress, None);
+    let entered = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let state = shared.read().unwrap();
+            entered.wait();
+            assert_eq!(
+                state.index.as_deref().unwrap().table.name(1),
+                Some("old-0000.txt")
+            );
+        });
+        entered.wait();
+        replace(&shared, index("new", 1));
+        reader.join().unwrap();
+    });
+    let state = shared.read().unwrap();
+    assert_eq!(
+        state.index.as_deref().unwrap().table.name(1),
+        Some("new-0000.txt")
+    );
+    assert_eq!(state.status.progress, None);
 }
 
 #[test]
 fn rebuild_hint_follows_the_published_index_before_and_after_replace() {
     let shared = shared(index("old", 2));
     let before = rebuild_hint(&shared);
-    let old = batch::published(&shared).unwrap();
-    assert_eq!(before.entries, old.table.len() + old.table.len() / 16);
-    assert_eq!(
-        before.folders,
-        old.table.folder_count() + old.table.folder_count() / 16
-    );
-    assert_eq!(
-        before.name_bytes,
-        old.table.live_name_bytes() + old.table.live_name_bytes() / 16
-    );
+    {
+        let state = shared.read().unwrap();
+        let old = state.index.as_deref().unwrap();
+        assert_eq!(before.entries, old.table.len() + old.table.len() / 16);
+        assert_eq!(
+            before.folders,
+            old.table.folder_count() + old.table.folder_count() / 16
+        );
+        assert_eq!(
+            before.name_bytes,
+            old.table.live_name_bytes() + old.table.live_name_bytes() / 16
+        );
+    }
     replace(&shared, index("new", 32));
     let after = rebuild_hint(&shared);
-    let new = batch::published(&shared).unwrap();
+    let state = shared.read().unwrap();
+    let new = state.index.as_deref().unwrap();
     assert_eq!(after.entries, new.table.len() + new.table.len() / 16);
     assert!(after.entries > before.entries);
 }

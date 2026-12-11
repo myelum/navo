@@ -7,7 +7,10 @@ mod flags;
 mod folder_lookup;
 mod growth;
 mod memory;
+mod remove;
+mod restore;
 mod search_storage;
+mod sizes;
 mod totals;
 
 use std::ops::Range;
@@ -15,11 +18,12 @@ use std::ops::Range;
 use crate::fuzzy::{Fuzzy, Match};
 
 pub use change::TableChange;
-use children::Children;
+use children::{AddedEntry, Children, MovedEntry};
 pub use flags::Flags;
 pub(crate) use flags::StoredFlags;
 pub use folder_lookup::{FolderLookup, FolderLookupExpired};
 pub use memory::TableMemory;
+pub(crate) use sizes::SizeColumn;
 pub use totals::Totals;
 
 pub const NO_PARENT: u32 = u32::MAX;
@@ -47,7 +51,7 @@ pub struct NameTable {
     parents: Vec<u32>,
     flags: Vec<StoredFlags>,
     children: Children,
-    bytes: Vec<u64>,
+    bytes: SizeColumn,
     counts: Vec<(u32, [u32; 2])>,
     live: usize,
 }
@@ -75,7 +79,7 @@ impl NameTable {
             parents: Vec::with_capacity(entries),
             flags: Vec::with_capacity(entries),
             children: Children::with_capacity(entries),
-            bytes: Vec::with_capacity(entries),
+            bytes: SizeColumn::with_capacity(entries),
             counts: Vec::new(),
             live: 0,
         }
@@ -107,101 +111,6 @@ impl NameTable {
         (&self.names, &self.offsets, &self.parents, &self.flags)
     }
 
-    pub(crate) fn from_raw_parts(
-        names: String,
-        arrays: (Vec<u32>, Vec<u32>, Vec<StoredFlags>),
-        totals: (Vec<u64>, Vec<(u32, [u32; 2])>),
-    ) -> Option<Self> {
-        let (offsets, parents, flags) = arrays;
-        if offsets.len() != parents.len()
-            || offsets.len() != flags.len()
-            || offsets.len() != totals.0.len()
-            || u32::try_from(offsets.len()).is_err()
-            || u32::try_from(names.len()).is_err()
-            || (!names.is_empty() && !names.ends_with(NAME_END))
-            || flags.iter().any(|bits| bits & !Flags::VALID != 0)
-        {
-            return None;
-        }
-        if offsets.iter().any(|&offset| {
-            let at = offset as usize;
-            at >= names.len()
-                || !names.is_char_boundary(at)
-                || (at != 0 && names.as_bytes()[at - 1] != 0)
-        }) {
-            return None;
-        }
-        let live = flags
-            .iter()
-            .filter(|&&bits| bits & Flags::DELETED == 0)
-            .count();
-        let mut table = Self {
-            bytes: Vec::new(),
-            counts: Vec::new(),
-            names,
-            live_names: None,
-            offsets,
-            parents,
-            flags,
-            children: Children::default(),
-            live,
-        };
-        if !table.valid_structure() {
-            return None;
-        }
-        table.relink();
-        if !table.restore_totals(totals.0, totals.1) {
-            return None;
-        }
-        Some(table)
-    }
-
-    pub(crate) fn valid_structure(&self) -> bool {
-        if self.slots() == 0 {
-            return true;
-        }
-        let root_live = self.is_live(0);
-        if root_live
-            && (self.parents[0] != NO_PARENT
-                || self
-                    .flags(0)
-                    .is_none_or(|flags| !flags.contains(Flags::FOLDER)))
-        {
-            return false;
-        }
-        if self.live_ids().any(|id| {
-            let parent = self.parents[id as usize];
-            if parent == NO_PARENT {
-                return id != 0;
-            }
-            self.flags(parent)
-                .is_none_or(|flags| !flags.contains(Flags::FOLDER))
-        }) {
-            return false;
-        }
-        let mut state = Vec::new();
-        if state.try_reserve_exact(self.parents.len()).is_err() {
-            return false;
-        }
-        state.resize(self.parents.len(), 0u8);
-        for start in self.live_ids() {
-            let mut id = start;
-            while id != NO_PARENT && state[id as usize] == 0 {
-                state[id as usize] = 1;
-                id = self.parents[id as usize];
-            }
-            if id != NO_PARENT && state[id as usize] == 1 {
-                return false;
-            }
-            id = start;
-            while id != NO_PARENT && state[id as usize] == 1 {
-                state[id as usize] = 2;
-                id = self.parents[id as usize];
-            }
-        }
-        true
-    }
-
     pub fn push(&mut self, parent: u32, name: &str, flags: Flags) -> Result<u32, TableError> {
         let id = self.slots();
         if id == NO_PARENT {
@@ -221,26 +130,37 @@ impl NameTable {
         self.parents.push(parent);
         growth::grow_column(&mut self.flags);
         self.flags.push(Flags::from_stored(flags.stored()).stored());
-        growth::grow_column(&mut self.bytes);
         self.bytes.push(0);
-        if flags.contains(Flags::FOLDER) {
+        let is_folder = flags.contains(Flags::FOLDER);
+        if is_folder {
             growth::grow_column(&mut self.counts);
             self.counts.push((id, [0; 2]));
         }
-        self.children.reserve_for_push();
-        self.children
-            .add(id, &self.parents, flags.contains(Flags::FOLDER));
+        let parent_is_folder = self.is_live_folder(parent);
+        let entry = AddedEntry {
+            id,
+            parent,
+            is_folder,
+            parent_is_folder,
+            slots: self.parents.len(),
+        };
+        let flags_slice = &self.flags;
+        let ready = self.children.add(entry, &self.parents, |child| {
+            Flags::is_live_folder(flags_slice[child as usize])
+        });
         self.live += 1;
-        let mut descendants = Totals::default();
-        for child in self.children.of(id) {
-            let totals = self.contribution(child);
-            descendants.bytes += totals.bytes;
-            descendants.files += totals.files;
-            descendants.folders += totals.folders;
-        }
-        self.bytes[id as usize] = descendants.bytes;
-        if let Some(counts) = self.folder_counts_mut(id) {
-            *counts = [descendants.files, descendants.folders];
+        if !ready.is_empty() {
+            let mut descendants = Totals::default();
+            for child in ready {
+                let totals = self.contribution(child);
+                descendants.bytes += totals.bytes;
+                descendants.files += totals.files;
+                descendants.folders += totals.folders;
+            }
+            self.bytes.set(id, descendants.bytes);
+            if let Some(counts) = self.folder_counts_mut(id) {
+                *counts = [descendants.files, descendants.folders];
+            }
         }
         let contribution = self.contribution(id);
         self.adjust_ancestors(parent, contribution, true);
@@ -266,27 +186,18 @@ impl NameTable {
         let contribution = self.contribution(id);
         self.adjust_ancestors(self.parents[id as usize], contribution, false);
         let from = std::mem::replace(&mut self.parents[id as usize], parent);
-        self.children.reparent(id, from, parent);
+        let moved = MovedEntry {
+            child: id,
+            from,
+            to: parent,
+            is_folder: self.is_live_folder(id),
+            from_is_folder: self.is_live_folder(from),
+            to_is_folder: self.is_live_folder(parent),
+            slots: self.parents.len(),
+        };
+        self.children.reparent(moved);
         self.adjust_ancestors(parent, contribution, true);
         Ok(())
-    }
-
-    pub fn remove(&mut self, id: u32) -> usize {
-        if !self.is_live(id) {
-            return 0;
-        }
-        self.adjust_ancestors(self.parents[id as usize], self.contribution(id), false);
-        self.children.detach(id, self.parents[id as usize]);
-        let mut subtree = vec![id];
-        let mut removed = 0;
-        while let Some(at) = subtree.pop() {
-            if self.is_live(at) {
-                self.mark_deleted(at);
-                removed += 1;
-                subtree.extend(self.children.of(at));
-            }
-        }
-        removed
     }
 
     pub fn name(&self, id: u32) -> Option<&str> {
@@ -300,12 +211,53 @@ impl NameTable {
 
     /// Tests whether removal of this live entry would follow any child links.
     pub(crate) fn has_children(&self, id: u32) -> bool {
-        self.is_live(id) && self.children.first_child(id).is_some()
+        if !self.is_live(id) {
+            return false;
+        }
+        if self.is_live_folder(id) {
+            return self.folder_counts(id) != [0, 0] || self.children.first_child(id).is_some();
+        }
+        self.children.is_non_folder_parent(id)
     }
 
-    /// Live children of `id` in their linked order.
+    /// Live direct children of `id` (folders and files).
     pub(crate) fn children(&self, id: u32) -> impl Iterator<Item = u32> + '_ {
-        self.children.of(id)
+        let end = if self.has_children(id) {
+            self.slots()
+        } else {
+            0
+        };
+        (0..end).filter(move |&child| self.is_live(child) && self.parents[child as usize] == id)
+    }
+
+    /// Number of live direct children of `id`, for sizing a single-folder lookup map without rehash.
+    pub(crate) fn direct_child_count(&self, id: u32) -> usize {
+        if !self.has_children(id) {
+            return 0;
+        }
+        self.parents
+            .iter()
+            .zip(&self.flags)
+            .filter(|&(&parent, &bits)| parent == id && bits & Flags::DELETED == 0)
+            .count()
+    }
+
+    /// Live entries at or below `id`.
+    pub(crate) fn subtree_len(&self, id: u32) -> usize {
+        if !self.is_live(id) {
+            return 0;
+        }
+        if !self.children.has_non_folder_parents() {
+            let [files, folders] = self.folder_counts(id);
+            return 1 + files as usize + folders as usize;
+        }
+        let mut count = 0;
+        let mut pending = vec![id];
+        while let Some(at) = pending.pop() {
+            count += 1;
+            pending.extend(self.children(at));
+        }
+        count
     }
 
     pub fn parent(&self, id: u32) -> Option<u32> {
@@ -364,6 +316,12 @@ impl NameTable {
             .is_some_and(|bits| bits & Flags::DELETED == 0)
     }
 
+    pub(super) fn is_live_folder(&self, id: u32) -> bool {
+        self.flags
+            .get(id as usize)
+            .is_some_and(|&bits| Flags::is_live_folder(bits))
+    }
+
     fn relink(&mut self) {
         let flags = &self.flags;
         self.children = Children::rebuild(
@@ -378,10 +336,11 @@ impl NameTable {
             self.live_names = Some(live - (self.name_unchecked(id).len() as u64 + 1));
         }
         self.flags[id as usize] |= Flags::DELETED;
-        self.bytes[id as usize] = 0;
+        self.bytes.set(id, 0);
         if let Some(counts) = self.folder_counts_mut(id) {
             *counts = [0; 2];
         }
+        self.children.remove_non_folder_parent(id);
         self.live -= 1;
     }
 

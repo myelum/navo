@@ -166,9 +166,33 @@ mod tests {
         (table, needle)
     }
 
+    fn wide_folders_table() -> (NameTable, u32) {
+        let mut table = NameTable::new();
+        table.push(NO_PARENT, "C:", Flags::FOLDER).unwrap();
+        let needle = table.push(0, "Ä", Flags::FOLDER).unwrap();
+        for at in 0..1000 {
+            table.push(0, &format!("dir-{at}"), Flags::FOLDER).unwrap();
+        }
+        (table, needle)
+    }
+
+    #[test]
+    fn folder_lookup_skips_files_in_a_wide_folder() {
+        let (table, needle) = wide_table();
+        let mut lookup = table.folder_lookup();
+        let mut checks = 0;
+        let result = lookup.find_before("C:/ä", &mut || {
+            checks += 1;
+            false
+        });
+        assert_eq!(result, Ok(Some(needle)));
+        // Start + depth-0 + 1 folder child + end = 4 checks even with 1,000 sibling files.
+        assert_eq!(checks, 4);
+    }
+
     #[test]
     fn deadline_interrupts_a_large_child_scan_without_caching_partial_results() {
-        let (table, needle) = wide_table();
+        let (table, needle) = wide_folders_table();
         let mut lookup = table.folder_lookup();
         let mut checks = 0;
         let result = lookup.find_before("C:/ä", &mut || {

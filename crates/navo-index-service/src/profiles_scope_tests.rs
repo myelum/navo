@@ -109,7 +109,7 @@ pub(super) fn volume(root: &str, files: &[&str], scope: Option<ProfileScope>) ->
     };
     let index = NtfsIndex::restore((header, table, frns.collect()), 1, 2).unwrap();
     SharedVolume::new(State {
-        index: Some(Arc::new(index)),
+        index: Some(Box::new(index)),
         status: VolumeStatus {
             root: root.into(),
             ..VolumeStatus::default()

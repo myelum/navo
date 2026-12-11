@@ -543,13 +543,7 @@ fn reserve_append(table: &mut NameTable, walked: &NameTable, name: &str) -> Resu
 
 /// Live entries at or below `old`, for the limit check before the subtree goes.
 fn subtree_len(table: &NameTable, old: u32) -> usize {
-    let mut count = 0;
-    let mut pending = vec![old];
-    while let Some(id) = pending.pop() {
-        count += 1;
-        pending.extend(table.children(id));
-    }
-    count
+    table.subtree_len(old)
 }
 
 fn append_children(table: &mut NameTable, root: u32, walked: &NameTable) -> Result<(), String> {

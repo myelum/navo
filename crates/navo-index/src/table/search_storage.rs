@@ -7,7 +7,7 @@ impl NameTable {
     /// Callers must expose only shared access afterward; mutation is unsupported.
     pub fn retain_search_columns(&mut self) {
         self.children = super::Children::default();
-        self.bytes = Vec::new();
+        self.bytes = super::SizeColumn::default();
         self.counts = Vec::new();
     }
 }
@@ -99,7 +99,14 @@ mod tests {
             "search storage must release all non-search allocated bytes"
         );
         assert_eq!(table.children.memory_bytes(), 0);
-        assert_eq!((table.bytes.capacity(), table.counts.capacity()), (0, 0));
+        assert_eq!(
+            (
+                table.bytes.capacity(),
+                table.bytes.large_capacity(),
+                table.counts.capacity()
+            ),
+            (0, 0, 0)
+        );
         assert_eq!(retained_storage(&table), storage);
         assert_eq!((table.len(), table.slots()), counts);
         for (id, expected) in (0..table.slots()).zip(entries) {

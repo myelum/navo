@@ -263,10 +263,10 @@ impl Rebuilds {
             return Ok(None);
         }
         self.replay.unresolved_batch(start);
-        let index = super::batch::published(shared);
-        let unresolved = unresolved.classify(index.as_deref());
-        // Release the published index before the rebuild request, which may swap it.
-        drop(index);
+        let unresolved = {
+            let state = shared.read().unwrap_or_else(PoisonError::into_inner);
+            unresolved.classify(state.index.as_deref())
+        };
         let cause = Cause {
             reason: BuildReason::UnresolvedChanges,
             unresolved: Some(unresolved),

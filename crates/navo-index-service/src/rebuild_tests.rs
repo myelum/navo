@@ -8,7 +8,7 @@ use navo_index::table::{Flags, NO_PARENT, NameTable};
 use navo_index::usn::{FrnMap, UsnBatch, UsnRecord};
 
 use super::super::answer::{Shared, State};
-use super::super::batch::{apply_batch, published};
+use super::super::batch::apply_batch;
 use super::super::config::Drive;
 use super::super::lifecycle::restore_or_enumerate;
 use super::super::search::SearchIndex;
@@ -36,7 +36,7 @@ fn a_failed_verification_keeps_the_published_index_and_reschedules() {
     let shared = shared();
     let (directory, log) = logged();
     let mut rebuilds = Rebuilds::new('C', log);
-    let original = published(&shared).unwrap();
+    let original_ptr = std::ptr::from_ref(shared.read().unwrap().index.as_deref().unwrap());
     let now = Instant::now();
     let due = now + 10 * MINUTE;
     rebuilds.schedule_verification(now, "build_cycle");
@@ -49,20 +49,22 @@ fn a_failed_verification_keeps_the_published_index_and_reschedules() {
             .expect("verification failure must allow the follow tick")
             .is_none()
     );
-    let live = published(&shared).unwrap();
-    assert!(Arc::ptr_eq(&original, &live));
-    assert_eq!(live.position.next_usn, 100);
-    let search = SearchIndex::new(&navo_store::Search {
-        drives: vec!["C:\\".into()],
-        ..Default::default()
-    });
-    let request = Request {
-        terms: vec![QueryTerm::Name("kept".into())],
-    };
-    let hits = search.hits(&live.table, &request, &CancelToken::new());
-    assert_eq!(hits[0].path, "C:\\kept.txt");
+    {
+        let state = shared.read().unwrap();
+        let live = state.index.as_deref().unwrap();
+        assert_eq!(std::ptr::from_ref(live), original_ptr);
+        assert_eq!(live.position.next_usn, 100);
+        let search = SearchIndex::new(&navo_store::Search {
+            drives: vec!["C:\\".into()],
+            ..Default::default()
+        });
+        let request = Request {
+            terms: vec![QueryTerm::Name("kept".into())],
+        };
+        let hits = search.hits(&live.table, &request, &CancelToken::new());
+        assert_eq!(hits[0].path, "C:\\kept.txt");
+    }
     assert_eq!(rebuilds.take_retry_delay(), None);
-    drop((original, live));
 
     let changes = follow(&shared, 120, vec![record(7, 5, 0x100)]);
     assert!(changes.is_empty());
@@ -162,7 +164,7 @@ fn shared() -> Shared {
     };
     let index = NtfsIndex::restore((header, table, ids), 42, 7).unwrap();
     Arc::new(RwLock::new(State {
-        index: Some(Arc::new(index)),
+        index: Some(Box::new(index)),
         ..State::default()
     }))
 }

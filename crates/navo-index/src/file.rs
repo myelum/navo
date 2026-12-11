@@ -119,7 +119,7 @@ pub fn load_with_ids(path: &Path) -> Result<(Header, NameTable, FrnMap), FileErr
     let flags = input.values(lengths.entries, |bytes| {
         StoredFlags::try_from(u16::from_le_bytes(bytes)).unwrap_or(StoredFlags::MAX)
     })?;
-    let sizes = input.values(lengths.entries, u64::from_le_bytes)?;
+    let sizes = input.sizes(lengths.entries)?;
     let (counts, bad_non_folder_counts) = input.folder_counts(&flags)?;
     let (ids, repeated) = input.ids(lengths.references)?;
     if input.checksum() != expected_checksum {

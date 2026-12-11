@@ -175,7 +175,7 @@ impl BatchLookup {
 
     /// Maps every live child of `parent` by name hash; the first of equal hashes wins.
     fn map(&mut self, table: &NameTable, parent: u32) -> Result<HashMap<u64, u32>, Expired> {
-        let mut map = HashMap::new();
+        let mut map = HashMap::with_capacity(table.direct_child_count(parent));
         for (at, child) in table.children(parent).enumerate() {
             if at % CHECK_EVERY == CHECK_EVERY - 1 {
                 self.check()?;

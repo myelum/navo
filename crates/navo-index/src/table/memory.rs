@@ -20,7 +20,7 @@ impl NameTable {
             tree: self.parents.capacity() * size_of::<u32>()
                 + self.flags.capacity() * size_of::<StoredFlags>()
                 + self.children.memory_bytes(),
-            totals: self.bytes.capacity() * size_of::<u64>()
+            totals: self.bytes.memory_bytes()
                 + self.counts.capacity() * size_of::<(u32, [u32; 2])>(),
         }
     }
@@ -36,12 +36,12 @@ impl NameTable {
             ("offsets", self.offsets.capacity() * size_of::<u32>()),
             ("parents", self.parents.capacity() * size_of::<u32>()),
             ("flags", self.flags.capacity() * size_of::<StoredFlags>()),
-            ("bytes", self.bytes.capacity() * size_of::<u64>()),
             (
                 "counts",
                 self.counts.capacity() * size_of::<(u32, [u32; 2])>(),
             ),
         ];
+        columns.extend(self.bytes.column_bytes());
         columns.extend(self.children.column_bytes());
         columns
     }
@@ -85,11 +85,26 @@ mod tests {
 
     #[test]
     fn a_table_with_entries_reports_every_part() {
-        let parts = table(10).memory_parts();
+        let mut built = table(10);
+        built.shrink_to_fit();
+        let parts = built.memory_parts();
         assert!(parts.names >= 10 * "file-0.txt".len());
-        assert!(parts.tree >= 12 * (size_of::<u32>() * 4 + size_of::<StoredFlags>()));
-        assert!(parts.totals >= 12 * size_of::<u64>());
-        assert_eq!(parts.total(), table(10).memory_bytes());
+        assert!(parts.tree >= 12 * (size_of::<u32>() + size_of::<StoredFlags>()));
+        assert!(parts.totals >= 12 * size_of::<u32>());
+        assert_eq!(parts.total(), built.memory_bytes());
+    }
+
+    #[test]
+    fn folder_only_children_and_packed_sizes_save_twelve_bytes_per_file() {
+        let mut built = table(100_000);
+        built.shrink_to_fit();
+        let bytes_per_slot = built.bytes.memory_bytes() as f64 / built.slots() as f64;
+        assert!(bytes_per_slot <= 4.01, "bytes: {bytes_per_slot:.3} B/slot");
+        assert!(
+            built.children.memory_bytes() <= 64,
+            "two folders only: {} B",
+            built.children.memory_bytes()
+        );
     }
 
     #[test]

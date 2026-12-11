@@ -117,10 +117,15 @@ fn rebuild_reference(t: &mut NameTable) {
         if t.flags(id)
             .is_some_and(|flags| flags.contains(Flags::FOLDER))
         {
-            t.bytes[id as usize] = 0;
+            t.bytes.set(id, 0);
         }
     }
-    let mut remaining: Vec<_> = (0..t.slots()).map(|id| t.children.of(id).count()).collect();
+    let mut remaining = vec![0usize; t.slots() as usize];
+    for id in t.live_ids() {
+        if let Some(parent) = t.parent(id) {
+            remaining[parent as usize] += 1;
+        }
+    }
     let mut ready: Vec<_> = t
         .live_ids()
         .filter(|&id| remaining[id as usize] == 0)
@@ -131,7 +136,7 @@ fn rebuild_reference(t: &mut NameTable) {
         };
         let totals = t.contribution(id);
         let at = parent as usize;
-        t.bytes[at] = t.bytes[at].saturating_add(totals.bytes);
+        t.bytes.add_saturating(parent, totals.bytes);
         if let Some(counts) = t.folder_counts_mut(parent) {
             counts[0] += totals.files;
             counts[1] += totals.folders;
@@ -188,13 +193,13 @@ fn seeded(seed: u64) -> NameTable {
 
 fn totals_of(t: &NameTable) -> (Vec<u64>, Vec<[u32; 2]>) {
     let (bytes, counts) = t.stored_totals();
-    (bytes.to_vec(), counts.collect())
+    (bytes.collect(), counts.collect())
 }
 
 /// Wrong folder sums, so only a rebuild can bring the right ones back.
 fn scramble(t: &mut NameTable) {
     for id in t.counted_folders().collect::<Vec<_>>() {
-        t.bytes[id as usize] = 7;
+        t.bytes.set(id, 7);
     }
     for (_, counts) in &mut t.counts {
         *counts = [9, 9];
@@ -327,11 +332,12 @@ fn byte_only_ancestor_updates_match_a_full_rebuild() {
 
 #[test]
 fn a_self_looping_link_and_a_missing_child_fail_the_rebuild() {
-    let (mut looped, [_, _, ann, notes, docs]) = tree();
-    assert_eq!(looped.children.of(ann).collect::<Vec<_>>(), [docs, notes]);
+    let (mut looped, [_, _, ann, _, docs]) = tree();
+    assert_eq!(looped.children.of(ann).collect::<Vec<_>>(), [docs]);
     looped.children.set_next(docs, docs);
     assert!(!looped.rebuild_totals());
     let (mut missing, _) = tree();
-    missing.children.detach(notes, ann);
+    let slots = missing.slots() as usize;
+    missing.children.detach_folder(docs, ann, slots);
     assert!(!missing.rebuild_totals());
 }

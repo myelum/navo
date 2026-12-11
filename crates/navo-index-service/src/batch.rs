@@ -1,6 +1,6 @@
 //! Applies journal changes to the published index and records dropped changes.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use navo_index::ntfs::{BatchApply, NtfsError, NtfsIndex, UnresolvedChange};
@@ -11,14 +11,6 @@ use super::answer::Shared;
 const STEP_CHANGES: usize = 256;
 const HOLD: Duration = Duration::from_millis(5);
 const YIELD: Duration = Duration::from_millis(3);
-
-pub(super) fn published(shared: &Shared) -> Option<Arc<NtfsIndex>> {
-    shared
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .index
-        .clone()
-}
 
 /// Applies `batch` to the published index in short write slices and returns unresolved changes.
 /// `stop` is polled before each slice; a stop returns `Cancelled` with the cursor unmoved, and the
@@ -95,30 +87,14 @@ fn step_for(
     Ok(false)
 }
 
-/// Runs `change` on the published index under the write lock, copying it when a reader still
-/// holds it; drops the cached profile ids first, since any change may move a profile folder.
+/// Runs `change` on the published index in place under the write lock; drops the cached profile
+/// ids first, since any change may move a profile folder.
+///
+/// Readers borrow the index only under `RwLockReadGuard`, so mutation never clones `NtfsIndex`.
 fn with_index<T>(shared: &Shared, change: impl FnOnce(&mut NtfsIndex) -> T) -> Option<T> {
     let mut state = shared.write().unwrap_or_else(PoisonError::into_inner);
     state.search.forget_profile_ids();
-    let will_copy = state
-        .index
-        .as_ref()
-        .is_some_and(|index| Arc::strong_count(index) > 1);
-    if will_copy {
-        state.follow.index_copies += 1;
-    }
-    let index = state.index.as_mut()?;
-    let index = match Arc::get_mut(index) {
-        Some(index) => index,
-        None => {
-            tracing::warn!(
-                table_bytes = index.table.memory_bytes(),
-                id_bytes = index.ids.memory_bytes(),
-                "a reader still holds the index; the batch copied it"
-            );
-            Arc::make_mut(index)
-        }
-    };
+    let index = state.index.as_deref_mut()?;
     Some(change(index))
 }
 

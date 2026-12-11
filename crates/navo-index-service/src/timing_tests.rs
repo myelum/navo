@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Barrier, mpsc};
+use std::sync::{Barrier, mpsc};
 use std::time::{Duration, Instant};
 
 use navo_index::file;
@@ -8,7 +8,7 @@ use navo_index::pipe::{Reply, Request};
 use navo_index::usn::Resume;
 
 use super::answer::{Shared, SharedVolume};
-use super::batch::{apply_batch, published};
+use super::batch::apply_batch;
 use super::config::Drive;
 use super::lifecycle::restore_or_enumerate;
 
@@ -64,7 +64,7 @@ impl StartupFixture {
         reached.send(()).unwrap();
         continued.recv_timeout(WAIT).unwrap();
         let mut state = shared.write().unwrap();
-        let index = Arc::make_mut(state.index.as_mut().unwrap());
+        let index = state.index.as_deref_mut().unwrap();
         assert_eq!(index.position.next_usn, 100);
         if matches!(self.case, Start::Stale) {
             assert!(index.apply_batch(self.catchup).unwrap().is_empty());
@@ -169,7 +169,7 @@ fn verify_startup(case: Start, replies: &[Reply; 4], elapsed: [Duration; 7]) {
 fn publish(shared: &super::answer::Shared, index: NtfsIndex, progress: Option<u8>) -> Duration {
     let mut state = shared.write().unwrap();
     let started = Instant::now();
-    state.index = Some(Arc::new(index));
+    state.index = Some(Box::new(index));
     state.status.progress = progress;
     drop(state);
     started.elapsed()
@@ -334,11 +334,12 @@ fn snapshot_save_lock_and_pipe_answers_within_50ms() {
     let during = during_operation(&volume, "snapshot save", |begin| {
         begin.wait();
         let started = Instant::now();
-        let index = published(&volume.shared).unwrap();
+        let state = volume.shared.read().unwrap();
+        let index = state.index.as_deref().unwrap();
         let held = started.elapsed();
         report("snapshot save", "read lock held", held);
         within("snapshot save read lock", held, ANSWER_BUDGET);
-        save(&path, &index);
+        save(&path, index);
         started.elapsed()
     });
     report("snapshot save", "save finished in", during.elapsed);

@@ -47,7 +47,7 @@ fn shared() -> Shared {
     let ids: FrnMap = [(5, root), (10, docs), (11, file)].into();
     let index = NtfsIndex::restore((header(100), table, ids), 42, 7).unwrap();
     Arc::new(RwLock::new(State {
-        index: Some(Arc::new(index)),
+        index: Some(Box::new(index)),
         ..State::default()
     }))
 }

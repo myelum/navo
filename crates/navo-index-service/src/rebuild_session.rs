@@ -1,10 +1,6 @@
 //! Snapshot persistence shared by the volume worker and rebuild lifecycle.
 
-use std::{
-    path::Path,
-    sync::{Arc, PoisonError},
-    time::Duration,
-};
+use std::{path::Path, sync::PoisonError, time::Duration};
 
 use navo_index::{
     file::{self, Header},
@@ -48,21 +44,23 @@ pub(super) fn replace(shared: &Shared, index: NtfsIndex) {
     let mut state = shared.write().unwrap_or_else(PoisonError::into_inner);
     state.search.forget_profile_ids();
     state.status.progress = None;
-    let old = state.index.replace(Arc::new(index));
+    let old = state.index.replace(Box::new(index));
     drop(old);
     // Trim only after the old index is gone, so the copy does not double the rebuild peak.
-    if let Some(index) = state.index.as_mut().and_then(Arc::get_mut) {
+    if let Some(index) = state.index.as_deref_mut() {
         index.table.trim_slack();
     }
 }
 
-/// Streams a due published snapshot using elapsed time and epoch seconds; returns write errors.
-/// Writes nothing when the cursor is `Skip` or not at or before the index's own cursor.
+/// Streams a due published snapshot under a shared read lock (so concurrent queries keep reading)
+/// using elapsed time and epoch seconds; returns write errors. Writes nothing when the cursor is
+/// `Skip` or not at or before the index's own cursor.
 pub(super) fn save_snapshot(
     input: SaveInput<'_>,
     clock: &mut SaveClock,
 ) -> Result<Option<usize>, file::FileError> {
-    let Some(index) = super::batch::published(input.shared) else {
+    let state = input.shared.read().unwrap_or_else(PoisonError::into_inner);
+    let Some(index) = state.index.as_deref() else {
         return Ok(None);
     };
     let snapshot = index.snapshot();
@@ -111,7 +109,7 @@ mod tests {
         table.push(NO_PARENT, "C:", Flags::FOLDER).unwrap();
         let index = NtfsIndex::restore((header.clone(), table, [(5, 0)].into()), 42, 7).unwrap();
         let shared = Arc::new(RwLock::new(State {
-            index: Some(Arc::new(index)),
+            index: Some(Box::new(index)),
             ..State::default()
         }));
         let drive = Drive {
@@ -175,7 +173,11 @@ mod tests {
         input.stopping = true;
         assert_eq!(save_snapshot(input, &mut clock).unwrap(), Some(1));
         clock.changed(Duration::ZERO);
-        Arc::get_mut(shared.write().unwrap().index.as_mut().unwrap())
+        shared
+            .write()
+            .unwrap()
+            .index
+            .as_deref_mut()
             .unwrap()
             .make_search_only();
         assert_eq!(save_snapshot(input, &mut clock).unwrap(), None);

@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-use super::{NAME_END, NO_PARENT, NameTable};
+use super::{Flags, NAME_END, NO_PARENT, NameTable};
 
 /// Old table id to new id. Stores `new + 1`, so a removed slot needs no reserved id.
 pub struct Remap(Vec<Option<NonZeroU32>>);
@@ -49,7 +49,7 @@ impl NameTable {
         (self.names, self.offsets) = self.kept_names(&map, live);
         self.live_names = Some(self.names.len() as u64);
         self.flags = kept(&self.flags, &map, live, |flags| flags);
-        self.bytes = kept(&self.bytes, &map, live, |bytes| bytes);
+        self.bytes.compact(&map, live);
         self.parents = kept(&self.parents, &map, live, |parent| {
             map.get(parent).unwrap_or(NO_PARENT)
         });
@@ -61,7 +61,10 @@ impl NameTable {
             None => false,
         });
         self.live = live;
-        match self.children.remapped(&map, &self.parents) {
+        let flags = &self.flags;
+        match self.children.remapped(&map, &self.parents, |id| {
+            Flags::is_live_folder(flags[id as usize])
+        }) {
             Some(children) => self.children = children,
             None => {
                 tracing::error!("child lists disagree with parents during compaction; rebuilt");
@@ -159,10 +162,11 @@ mod tests {
 
         let (names, offsets, parents, flags) = table.raw_parts();
         let (bytes, _) = table.stored_totals();
+        let bytes: Vec<u64> = bytes.collect();
         let mut loaded = NameTable::from_raw_parts(
             names.to_owned(),
             (offsets.to_vec(), parents.to_vec(), flags.to_vec()),
-            (bytes.to_vec(), table.sparse_counts()),
+            (bytes, table.sparse_counts()),
         )
         .unwrap();
         assert_eq!(loaded.live_names, None);
@@ -187,10 +191,12 @@ mod tests {
         t.remove(notes);
         let map = t.compact();
         let (names, offsets, parents, flags) = t.raw_parts();
+        let (bytes, _) = t.stored_totals();
+        let bytes: Vec<u64> = bytes.collect();
         let mut loaded = NameTable::from_raw_parts(
             names.to_owned(),
             (offsets.to_vec(), parents.to_vec(), flags.to_vec()),
-            (t.stored_totals().0.to_vec(), t.sparse_counts()),
+            (bytes, t.sparse_counts()),
         )
         .unwrap();
         let users = map.get(users).unwrap();

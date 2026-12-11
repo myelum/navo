@@ -29,7 +29,7 @@ fn volume_at(root: &str) -> SharedVolume {
     };
     let index = NtfsIndex::restore((header, table, [(5, 0), (8, 1), (9, 2)].into()), 1, 2).unwrap();
     SharedVolume::new(State {
-        index: Some(std::sync::Arc::new(index)),
+        index: Some(Box::new(index)),
         status: navo_index::pipe::VolumeStatus {
             root: root.into(),
             ..Default::default()
@@ -133,7 +133,13 @@ fn total_path_components_are_capped_before_taking_the_read_lock() {
 #[test]
 fn service_folder_paths_match_unicode_names() {
     let volume = volume();
-    std::sync::Arc::make_mut(volume.shared.write().unwrap().index.as_mut().unwrap())
+    volume
+        .shared
+        .write()
+        .unwrap()
+        .index
+        .as_deref_mut()
+        .unwrap()
         .table
         .rename(1, 0, "Ä")
         .unwrap();
@@ -145,7 +151,12 @@ fn service_folder_paths_match_unicode_names() {
 #[test]
 fn search_only_totals_preserve_healthy_positions_and_search_hits() {
     let volumes = [volume(), volume_at("D:")];
-    std::sync::Arc::get_mut(volumes[0].shared.write().unwrap().index.as_mut().unwrap())
+    volumes[0]
+        .shared
+        .write()
+        .unwrap()
+        .index
+        .as_deref_mut()
         .unwrap()
         .make_search_only();
     let request = Request {
@@ -181,7 +192,12 @@ fn search_only_totals_preserve_healthy_positions_and_search_hits() {
 #[test]
 fn timeout_after_partial_mixed_work_keeps_resolved_totals_and_drops_busy() {
     let volumes = [volume(), volume_at("D:"), volume_at("E:")];
-    std::sync::Arc::get_mut(volumes[0].shared.write().unwrap().index.as_mut().unwrap())
+    volumes[0]
+        .shared
+        .write()
+        .unwrap()
+        .index
+        .as_deref_mut()
         .unwrap()
         .make_search_only();
     let _writer = volumes[2].shared.write().unwrap();

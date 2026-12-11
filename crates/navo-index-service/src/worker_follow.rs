@@ -96,10 +96,15 @@ fn note_metadata_parents(shared: &Shared, volume: &mut Volume, journal: &UsnBatc
     if journal.records.is_empty() {
         return;
     }
-    // The published index is dropped before the batch applies, so the apply never copies it.
-    let found = journal_batch::published(shared)
-        .map(|index| volume.metadata_parents(journal, &index))
-        .unwrap_or_default();
+    // Hold only the read lock while inspecting metadata parents; it drops before write-locking.
+    let found = {
+        let state = shared.read().unwrap_or_else(PoisonError::into_inner);
+        state
+            .index
+            .as_deref()
+            .map(|index| volume.metadata_parents(journal, index))
+            .unwrap_or_default()
+    };
     if !found.is_empty() {
         journal_batch::note_metadata_folders(shared, found);
     }

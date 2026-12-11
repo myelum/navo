@@ -1,7 +1,7 @@
 use std::io::{self, BufWriter, Read, Write};
 
 use super::FileError;
-use crate::table::{Flags, NameTable, StoredFlags};
+use crate::table::{Flags, NameTable, SizeColumn, StoredFlags};
 use crate::usn::FrnMap;
 use std::collections::TryReserveError;
 
@@ -40,7 +40,7 @@ impl Body<'_> {
             out.write_all(&u16::from(flag).to_le_bytes())?;
         }
         let (sizes, counts) = self.table.stored_totals();
-        for &size in sizes {
+        for size in sizes {
             out.write_all(&size.to_le_bytes())?;
         }
         for [files, folders] in counts {
@@ -136,6 +136,13 @@ impl<R: Read> CheckedReader<R> {
             Ok(())
         })?;
         Ok(values)
+    }
+
+    /// Streams the per-slot `u64` sizes section straight into packed `SizeColumn` storage.
+    pub fn sizes(&mut self, count: u32) -> Result<SizeColumn, FileError> {
+        let mut sizes = SizeColumn::try_with_capacity(count as usize)?;
+        self.each::<8>(count, |bytes| sizes.push_exact(u64::from_le_bytes(bytes)))?;
+        Ok(sizes)
     }
 
     /// Streams the per-slot counts section, retaining only live folders in ascending ID order.

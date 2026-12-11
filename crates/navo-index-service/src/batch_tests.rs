@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Barrier, RwLock};
 
 use navo_index::file::Header;
 use navo_index::ntfs::{NtfsError, NtfsIndex, UnresolvedChange};
@@ -8,7 +8,7 @@ use navo_index::table::{Flags, NO_PARENT, NameTable, TableChange};
 use navo_index::usn::{FrnMap, UsnBatch, UsnRecord};
 
 use super::super::answer::{Shared, State};
-use super::{apply_batch, apply_in_slices, note_metadata_folders, published};
+use super::{apply_batch, apply_in_slices, note_metadata_folders};
 
 const FILES: u32 = 20_000;
 
@@ -39,7 +39,7 @@ fn index() -> NtfsIndex {
 
 fn shared(index: Option<NtfsIndex>) -> Shared {
     Arc::new(RwLock::new(State {
-        index: index.map(Arc::new),
+        index: index.map(Box::new),
         ..State::default()
     }))
 }
@@ -147,7 +147,8 @@ fn a_stop_between_slices_returns_before_the_cursor_moves() {
         2,
         "the batch stops at the first slice after the stop"
     );
-    let index = published(&shared).unwrap();
+    let state = shared.read().unwrap();
+    let index = state.index.as_deref().unwrap();
     assert_eq!(
         index.position.next_usn, 100,
         "the cursor never passes changes not applied"
@@ -160,19 +161,36 @@ fn a_stop_between_slices_returns_before_the_cursor_moves() {
 }
 
 #[test]
-fn a_saved_copy_stays_whole_while_a_batch_applies() {
+fn a_concurrent_reader_sees_a_whole_snapshot_and_the_batch_mutates_in_place_without_cloning() {
     let shared = shared(Some(index()));
-    let saved = published(&shared).unwrap();
-    let before = names(&saved);
-    apply_batch(&shared, creates(), never).unwrap();
-    assert_eq!(names(&saved), before);
-    assert_eq!(saved.position.next_usn, 100);
-    assert!(saved.snapshot().is_some());
+    let (before_ptr, before_names) = {
+        let state = shared.read().unwrap();
+        let index = state.index.as_deref().unwrap();
+        (std::ptr::from_ref(index), names(index))
+    };
+    let reader_entered = Barrier::new(2);
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            let state = shared.read().unwrap();
+            reader_entered.wait();
+            let index = state.index.as_deref().unwrap();
+            assert_eq!(index.position.next_usn, 100);
+            assert_eq!(names(index), before_names);
+            assert!(index.snapshot().is_some());
+        });
+        reader_entered.wait();
+        apply_batch(&shared, creates(), never).unwrap();
+        reader.join().unwrap();
+    });
     let state = shared.read().unwrap();
+    let index = state.index.as_deref().unwrap();
     assert_eq!(
-        state.index.as_ref().unwrap().table.len(),
-        FILES as usize + 2
+        std::ptr::from_ref(index),
+        before_ptr,
+        "batch must mutate NtfsIndex in place without cloning"
     );
+    assert_eq!(state.follow.index_copies, 0);
+    assert_eq!(index.table.len(), FILES as usize + 2);
 }
 
 #[test]
@@ -263,7 +281,7 @@ fn a_cycle_skipped_replay_move_marks_follow_inexact() {
 #[test]
 fn a_stale_cursor_changes_nothing() {
     let shared = shared(Some(index()));
-    let before = names(&published(&shared).unwrap());
+    let before = names(shared.read().unwrap().index.as_deref().unwrap());
     let stale = UsnBatch {
         next_usn: 90,
         ..creates()
@@ -272,25 +290,31 @@ fn a_stale_cursor_changes_nothing() {
         apply_batch(&shared, stale, never),
         Err(NtfsError::Reenumerate("cursor"))
     ));
-    assert_eq!(names(&published(&shared).unwrap()), before);
+    assert_eq!(
+        names(shared.read().unwrap().index.as_deref().unwrap()),
+        before
+    );
 }
 
 #[test]
 fn a_batch_without_an_index_changes_nothing() {
     let shared = shared(None);
     assert!(apply_batch(&shared, creates(), never).unwrap().is_empty());
-    assert!(published(&shared).is_none());
+    assert!(shared.read().unwrap().index.is_none());
 }
 
 #[test]
 fn a_batch_after_the_reader_is_dropped_updates_in_place() {
     let shared = shared(Some(index()));
-    let reader = published(&shared).unwrap();
-    let before = Arc::as_ptr(&reader);
-    drop(reader);
+    let before = {
+        let state = shared.read().unwrap();
+        std::ptr::from_ref(state.index.as_deref().unwrap())
+    };
     apply_batch(&shared, creates(), never).unwrap();
-    let after = published(&shared).unwrap();
-    assert_eq!(Arc::as_ptr(&after), before);
+    let state = shared.read().unwrap();
+    let after = state.index.as_deref().unwrap();
+    assert_eq!(std::ptr::from_ref(after), before);
+    assert_eq!(state.follow.index_copies, 0);
     assert_eq!(after.ids.len(), 2 + FILES as usize);
 }
 
@@ -311,7 +335,7 @@ fn churn_files(count: u32, reason: u32, next_usn: i64) -> UsnBatch {
 }
 
 #[test]
-fn ids_a_reader_took_before_a_compacting_batch_still_name_the_same_files() {
+fn a_compacting_batch_replaces_ids_in_place_without_cloning_and_keeps_paths_consistent() {
     let files = navo_index::ntfs::COMPACT_MIN_SLOTS + 1_000;
     let shared = shared(Some(index()));
     assert!(
@@ -319,23 +343,29 @@ fn ids_a_reader_took_before_a_compacting_batch_still_name_the_same_files() {
             .unwrap()
             .is_empty()
     );
-    let reader = published(&shared).unwrap();
     let kept = u128::from(files - 1) + 100;
-    let held = reader.ids[&kept];
-    let path = reader.table.path(held);
-    assert!(
-        path.as_deref()
-            .is_some_and(|path| path.ends_with(&format!("c{}.txt", files - 1)))
-    );
+    let (before_ptr, held, path) = {
+        let state = shared.read().unwrap();
+        let reader = state.index.as_deref().unwrap();
+        let held = reader.ids[&kept];
+        let path = reader.table.path(held);
+        assert!(
+            path.as_deref()
+                .is_some_and(|path| path.ends_with(&format!("c{}.txt", files - 1)))
+        );
+        (std::ptr::from_ref(reader), held, path)
+    };
     apply_batch(&shared, churn_files(files - 10, 0x200, 300), never).unwrap();
-    let after = published(&shared).unwrap();
+    let state = shared.read().unwrap();
+    let after = state.index.as_deref().unwrap();
+    assert_eq!(std::ptr::from_ref(after), before_ptr);
+    assert_eq!(state.follow.index_copies, 0);
     assert_eq!(
         after.table.slots() as usize,
         after.table.len(),
         "the batch compacted"
     );
     assert_ne!(after.ids[&kept], held);
-    assert_eq!(reader.table.path(held), path);
     assert_eq!(after.table.path(after.ids[&kept]), path);
 }
 

@@ -43,7 +43,9 @@ pub(super) struct FollowStats {
 #[derive(Default)]
 pub(super) struct State {
     /// The published index; whoever changes or replaces it calls `search.forget_profile_ids()`.
-    pub(super) index: Option<Arc<NtfsIndex>>,
+    /// Stored behind `Box` (never `Arc`) so readers hold bounded `RwLockReadGuard`s and USN
+    /// batches always mutate in place without an `Arc::make_mut` full-index clone.
+    pub(super) index: Option<Box<NtfsIndex>>,
     pub(super) status: VolumeStatus,
     pub(super) search: SearchIndex,
     pub(super) builds: VolumeBuilds,
@@ -402,7 +404,7 @@ mod tests {
             .read()
             .index;
         let entries = index.table.len() as u64;
-        volume.shared.write().unwrap().index = Some(Arc::new(index));
+        volume.shared.write().unwrap().index = Some(Box::new(index));
         let built = status_of(&volume);
         assert_eq!((built.entries, built.total_files), (entries, Some(entries)));
         assert!(entries > 10, "the fixture must outgrow the estimate");

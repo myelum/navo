@@ -611,7 +611,10 @@ fn format_v3_bytes_are_unchanged() {
     assert_eq!(loaded_header, header);
     assert_eq!(loaded_table.raw_parts(), table.raw_parts());
     let (sizes, counts) = table.stored_totals();
-    assert_eq!(loaded_table.stored_totals().0, sizes);
+    assert_eq!(
+        loaded_table.stored_totals().0.collect::<Vec<_>>(),
+        sizes.collect::<Vec<_>>()
+    );
     assert_eq!(
         loaded_table.stored_totals().1.collect::<Vec<_>>(),
         counts.collect::<Vec<_>>()

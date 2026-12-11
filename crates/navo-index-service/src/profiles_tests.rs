@@ -2,8 +2,6 @@
 //! the profiles root whole, hides other profiles' totals, and reads the scope from a fake
 //! registry.
 
-use std::sync::Arc;
-
 use navo_index::file::Header;
 use navo_index::ntfs::NtfsIndex;
 use navo_index::pipe::{CancelToken, QueryTerm, Request, VolumeStatus};
@@ -21,7 +19,7 @@ const SID: &str = "S-1-5-21-1-2-3-1001";
 /// A `C:` volume with `Users\{me,other,Public}`, one sized `.txt` file in each.
 fn volume(scope: Option<ProfileScope>) -> SharedVolume {
     SharedVolume::new(State {
-        index: Some(Arc::new(profile_index(&[]))),
+        index: Some(Box::new(profile_index(&[]))),
         status: VolumeStatus {
             root: "C:".into(),
             ..VolumeStatus::default()

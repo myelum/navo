@@ -160,7 +160,7 @@ mod tests {
                 root: "D:".into(),
                 ..VolumeStatus::default()
             },
-            index: Some(std::sync::Arc::new(index)),
+            index: Some(Box::new(index)),
             follow: FollowStats {
                 errors: 3,
                 index_copies: 2,

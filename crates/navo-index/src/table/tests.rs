@@ -389,7 +389,7 @@ fn assert_budget(count: u32) {
         "{count} entries: {per_entry:.6} bytes/entry"
     )
     .unwrap();
-    assert!(per_entry <= 54.0, "{per_entry} bytes per entry");
+    assert!(per_entry <= 42.0, "{per_entry} bytes per entry");
     let last = count - 1;
     assert!(
         t.path_with(last, '\\')
