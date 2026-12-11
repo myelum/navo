@@ -154,9 +154,14 @@ fn exclusive_publish_preserves_preexisting_and_concurrent_destination_files() {
 
     // 2. Concurrent destination created right before exclusive publish is preserved intact.
     let raced = dir.path().join("raced.zip");
-    let raced_clone = raced.clone();
+    let raced_dir = fs::canonicalize(dir.path()).expect("canon dir");
+    let raced_name = raced.file_name().expect("raced name").to_os_string();
     let mut hook = |dest: &Path| {
-        assert_eq!(dest, raced_clone.as_path());
+        assert_eq!(
+            fs::canonicalize(dest.parent().expect("dest parent")).expect("canon dest parent"),
+            raced_dir
+        );
+        assert_eq!(dest.file_name(), Some(raced_name.as_os_str()));
         fs::write(dest, b"concurrent-winner-bytes").expect("create concurrent file");
     };
     let err = compress_to_zip_with_hooks(

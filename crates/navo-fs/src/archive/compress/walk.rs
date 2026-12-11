@@ -61,9 +61,14 @@ pub(super) fn validate_destination(target: &Location) -> Result<ValidatedTarget,
     refuse_reserved(target).map_err(CompressError::fs)?;
     let _ = mutation_location(target).map_err(CompressError::fs)?;
     let path = os_path(target).map_err(CompressError::fs)?;
-    if path
-        .components()
-        .any(|component| matches!(component, std::path::Component::ParentDir))
+    let has_parent_segment = target
+        .as_str()
+        .split(['/', '\\'])
+        .any(|segment| segment == "..");
+    if has_parent_segment
+        || path
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
     {
         return Err(CompressError::UnsafeName {
             name: target.as_str().to_owned(),
