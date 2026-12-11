@@ -246,6 +246,11 @@ fn totals_profile_timeout_closes_the_volume_and_logs_once() {
     assert_eq!(log.matches("profile lookup timed out").count(), 1, "{log}");
 }
 
+fn mutate_table(volume: &SharedVolume, f: impl FnOnce(&mut NameTable)) {
+    let mut state = volume.shared.write().unwrap();
+    f(&mut state.index.as_deref_mut().unwrap().table);
+}
+
 #[test]
 fn repeated_totals_reuse_cached_folder_lookup_and_invalidate_on_mutation_or_swap() {
     let volume = volume();
@@ -272,10 +277,7 @@ fn repeated_totals_reuse_cached_folder_lookup_and_invalidate_on_mutation_or_swap
     );
 
     // In-place file size updates are seen immediately even without forgetting the folder cache.
-    std::sync::Arc::make_mut(volume.shared.write().unwrap().index.as_mut().unwrap())
-        .table
-        .set_size(2, 250)
-        .unwrap();
+    mutate_table(&volume, |table| table.set_size(2, 250).unwrap());
     let resized = answer(std::slice::from_ref(&volume), &["C:\\folder".into()])
         .totals
         .unwrap();
@@ -286,10 +288,7 @@ fn repeated_totals_reuse_cached_folder_lookup_and_invalidate_on_mutation_or_swap
     );
 
     // Untracked in-place rename invalidates stale cache entries immediately.
-    std::sync::Arc::make_mut(volume.shared.write().unwrap().index.as_mut().unwrap())
-        .table
-        .rename(1, 0, "moved")
-        .unwrap();
+    mutate_table(&volume, |table| table.rename(1, 0, "moved").unwrap());
     let old = answer(std::slice::from_ref(&volume), &["C:\\folder".into()])
         .totals
         .unwrap();
